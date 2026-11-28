@@ -63,9 +63,10 @@ class Viewer {
   // `smoothLighting: false` is the game's Smooth Lighting: Off; `nameTags: false` hides players' names,
   // as the game does with the HUD hidden.
   // `weatherTicks`: the tick the rain and the snow stand at (default: `gameTime`, so they fall as it advances).
-  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, precipitation = rain, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true } = {}) {
+  // `biome`: the biome the camera is in, for a viewer without a world of its own to ask (the browser page).
+  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, precipitation = rain, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, biome } = {}) {
     this.environmentInputs = timeline ? { timeline, dimension, ticks, rain, thunder } : null
-    this.cameraBiome = this.biomeAtCamera()
+    this.cameraBiome = biome ?? this.biomeAtCamera()
     const env = timeline ? computeEnvironment({ ...this.environmentInputs, biome: this.biomeColors?.[this.cameraBiome] }) : { ...DAYLIGHT, rain, thunder }
     this.environment = env
     // Options.updateEntityViewScale: render distance over 8 chunks, between 1 and 2.5 (Entity Distance at 100%)
@@ -106,6 +107,8 @@ class Viewer {
   // The environment again when the camera has moved into another biome (the sky's colour is the biome's)
   followBiome () {
     if (!this.biomeColors || !this.environmentInputs) return
+    // (without a world to ask, the biome is the one setEnvironment was told)
+    if (!this.lightSource || typeof this.lightSource.biomeAt !== 'function') return
     const biome = this.biomeAtCamera()
     if (biome === this.cameraBiome) return
     this.cameraBiome = biome

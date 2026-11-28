@@ -85,6 +85,13 @@ Options:
 * `viewDistance` view radius, in chunks, default: `6`
 * `firstPerson` is the view first person ? default: `false`
 * `port` the port for the webserver, default: `3000`
+* `prefix` a path the server's routes sit under; `host` the interface it listens on (all by default)
+* the game's own data, as the headless renderer (`lib/renderProcess.js`) takes it, all optional: `models`
+  (the models file's path: the page fetches it from `models.json` beside itself, compressed, before it
+  connects), `timeline` and `moon` (the day and moon timelines), `dimension` (the dimension type),
+  `biomes` (the biome files by name). With them the page draws entities, block entities and items with
+  the game's models, and the time of day, weather, sky, fog and biome colours the bot is in; without them,
+  the built-in shapes in constant daylight (`lib/webGameData.js`, `lib/pageGameData.js`)
 
 Players are rendered with their skin, wide or slim, and cape when the server sends skin data (online-mode servers).
 
@@ -104,6 +111,13 @@ Options:
 * `center` a vec3 to center the view on, default: `new Vec3(0, 0, 0)`
 * `viewDistance` view radius, in chunks, default: `6`
 * `port` the port for the webserver, default: `3000`
+* `prefix` a path the server's routes sit under; `host` the interface it listens on (all by default)
+* the game's own data, as the headless renderer (`lib/renderProcess.js`) takes it, all optional: `models`
+  (the models file's path: the page fetches it from `models.json` beside itself, compressed, before it
+  connects), `timeline` and `moon` (the day and moon timelines), `dimension` (the dimension type),
+  `biomes` (the biome files by name). With them the page draws entities, block entities and items with
+  the game's models, and the time of day, weather, sky, fog and biome colours the bot is in; without them,
+  the built-in shapes in constant daylight (`lib/webGameData.js`, `lib/pageGameData.js`)
 
 [example](https://github.com/PrismarineJS/prismarine-viewer/blob/master/examples/standalone.js)
 
@@ -192,8 +206,8 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   here. The real client writes a file about itself (a client mod asks every `EntityRenderer`,
   `BlockEntityRenderer` and the item
   renderer what it submits: part trees, cubes, pose matrices, textures, tints, render types), and
-  `viewer/lib/gameModels.js` builds it part by part. Give the renderer the file (`init`'s `models`, or
-  `loadGameModels(file)`). An entity's metadata picks its model (young, a sheep's colour and whether it
+  `viewer/lib/gameModels.js` builds it part by part. Give the renderer the file (`init`'s `models`, the web
+  server's `models` option, or `loadGameModels(file)`). An entity's metadata picks its model (young, a sheep's colour and whether it
   is shorn, a villager's type and trade, cats, wolves, cows and the other registry variants, horses,
   armour stand parts and pose); heads turn and nod and limbs swing by what the file says of each part;
   item frames, paintings, boats, minecarts with their loads, experience orbs; banners, heads, bells,
