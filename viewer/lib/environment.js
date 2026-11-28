@@ -31,22 +31,43 @@ function lerpValue (t, a, b) {
   return [lerp(t, ca[0], cb[0]), lerp(t, ca[1], cb[1]), lerp(t, ca[2], cb[2])]
 }
 
+// A CSS-style cubic bezier easing through (0,0), (x1,y1), (x2,y2), (1,1): the progress y at time x
+function cubicBezier ([x1, y1, x2, y2], x) {
+  const at = (a, b, t) => 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t
+  let low = 0
+  let high = 1
+  for (let i = 0; i < 24; i++) {
+    const mid = (low + high) / 2
+    if (at(x1, x2, mid) < x) low = mid
+    else high = mid
+  }
+  return at(y1, y2, (low + high) / 2)
+}
+
 // The value of a keyframed track at a time of day. Keyframes wrap around the period; between two
-// keyframes the value is interpolated linearly ('constant' ease holds the earlier one).
+// keyframes the value is interpolated, linearly unless the track names an ease ('constant' holds the
+// earlier one, { cubic_bezier } bends the progress). Two keyframes at the same tick are a jump: the
+// later one is the value from that tick on (the sun's angle goes 360 -> 0 at noon).
 function sampleTrack (track, ticks, period = 24000) {
-  const frames = [...track.keyframes].sort((a, b) => a.ticks - b.ticks)
+  const frames = track.keyframes
   if (frames.length === 0) return undefined
   if (frames.length === 1) return frames[0].value
   const time = ((ticks % period) + period) % period
-  let next = frames.findIndex((frame) => frame.ticks > time)
-  if (next === -1) next = 0
-  const after = frames[next]
-  const before = frames[(next - 1 + frames.length) % frames.length]
-  if (track.ease === 'constant') return before.value
-  const span = (after.ticks - before.ticks + period) % period
-  if (span === 0) return before.value
+  let before = null
+  let after = null
+  for (const frame of frames) {
+    if (frame.ticks <= time && (before === null || frame.ticks >= before.ticks)) before = frame
+    if (frame.ticks > time && (after === null || frame.ticks < after.ticks)) after = frame
+  }
+  // wrap: before the first keyframe the last one still holds; after the last, the first comes next
+  if (before === null) before = frames.reduce((a, f) => (f.ticks >= a.ticks ? f : a))
+  if (after === null) after = frames.reduce((a, f) => (f.ticks < a.ticks ? f : a))
+  if (track.ease === 'constant' || (typeof before.value === 'string' && !before.value.startsWith('#'))) return before.value
+  const span = ((after.ticks - before.ticks + period) % period) || period
   const passed = (time - before.ticks + period) % period
-  return lerpValue(passed / span, before.value, after.value)
+  let progress = passed / span
+  if (track.ease && track.ease.cubic_bezier) progress = cubicBezier(track.ease.cubic_bezier, progress)
+  return lerpValue(progress, before.value, after.value)
 }
 
 // Combine a base value with a track's value by the track's modifier
@@ -73,8 +94,8 @@ function blendToGray (color, brightness, factor) {
 // What full rain and full thunder do to each attribute (WeatherAttributes.RAIN / THUNDER)
 const NIGHT_SKY_LIGHT_COLOR = [0x7a / 255, 0x7a / 255, 1]
 const WEATHER = {
-  rain: { skyGray: [0.6, 0.75], fogMultiply: [0.5, 0.5, 0.6], skyLightFactor: [0.24, 0.3125], skyLightColorAlpha: 0.3125 },
-  thunder: { skyGray: [0.24, 0.94], fogMultiply: [0.25, 0.25, 0.3], skyLightFactor: [0.24, 0.52734375], skyLightColorAlpha: 0.52734375 }
+  rain: { skyGray: [0.6, 0.75], cloudGray: [0.24, 0.5], fogMultiply: [0.5, 0.5, 0.6], skyLightFactor: [0.24, 0.3125], skyLightColorAlpha: 0.3125 },
+  thunder: { skyGray: [0.24, 0.94], cloudGray: [0.095, 0.94], fogMultiply: [0.25, 0.25, 0.3], skyLightFactor: [0.24, 0.52734375], skyLightColorAlpha: 0.52734375 }
 }
 
 function applyWeather (env, weather, level) {
@@ -88,12 +109,23 @@ function applyWeather (env, weather, level) {
     // FloatModifier.ALPHA_BLEND: lerp(alpha, base, value)
     skyLightFactor: lerp(level, env.skyLightFactor, lerp(weather.skyLightFactor[1], env.skyLightFactor, weather.skyLightFactor[0])),
     // ColorModifier.ALPHA_BLEND towards the night sky-light colour
-    skyLightColor: mix(env.skyLightColor, mix3(weather.skyLightColorAlpha, env.skyLightColor, NIGHT_SKY_LIGHT_COLOR))
+    skyLightColor: mix(env.skyLightColor, mix3(weather.skyLightColorAlpha, env.skyLightColor, NIGHT_SKY_LIGHT_COLOR)),
+    cloudColor: mix(env.cloudColor, blendToGray(env.cloudColor, weather.cloudGray[0], weather.cloudGray[1])),
+    // stars are overridden to 0 in rain
+    starBrightness: lerp(level, env.starBrightness, 0)
   }
 }
 
 function mix3 (t, a, b) {
   return [lerp(t, a[0], b[0]), lerp(t, a[1], b[1]), lerp(t, a[2], b[2])]
+}
+
+// The moon's phase at a world time: a name such as 'full_moon', from the moon timeline
+// (data/minecraft/timeline/moon.json, its visual/moon_phase track over eight days)
+function moonPhaseAt (moonTimeline, worldTicks) {
+  const track = moonTimeline?.tracks?.['minecraft:visual/moon_phase']
+  if (!track) return 'full_moon'
+  return sampleTrack({ ...track, ease: 'constant' }, worldTicks, moonTimeline.period_ticks ?? 192000)
 }
 
 // The environment at a moment.
@@ -113,7 +145,13 @@ function computeEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0
     skyLightFactor: at('visual/sky_light_factor', 1),
     skyLightColor: parseColor(at('visual/sky_light_color', '#ffffff')),
     ambientColor: parseColor(attributes['minecraft:visual/ambient_light_color'] ?? '#0a0a0a'),
+    // degrees, as the game's tracks give them
     sunAngle: at('visual/sun_angle', 0),
+    moonAngle: at('visual/moon_angle', 180),
+    starAngle: at('visual/star_angle', 0),
+    starBrightness: at('visual/star_brightness', 0),
+    cloudColor: parseColor(at('visual/cloud_color', attributes['minecraft:visual/cloud_color'] ?? '#ccffffff')),
+    cloudHeight: attributes['minecraft:visual/cloud_height'] ?? 192.33,
     rain,
     thunder
   }
@@ -167,6 +205,6 @@ vec3 mcLightmap(vec2 light) {
 `
 
 // What the scene looked like before this module existed: constant daylight
-const DAYLIGHT = { skyColor: parseColor('#78a7ff'), fogColor: parseColor('#c0d8ff'), skyLightFactor: 1, skyLightColor: [1, 1, 1], ambientColor: parseColor('#0a0a0a'), sunAngle: 0, rain: 0, thunder: 0 }
+const DAYLIGHT = { skyColor: parseColor('#78a7ff'), fogColor: parseColor('#c0d8ff'), skyLightFactor: 1, skyLightColor: [1, 1, 1], ambientColor: parseColor('#0a0a0a'), sunAngle: 0, moonAngle: 180, starAngle: 0, starBrightness: 0, cloudColor: [1, 1, 1], cloudHeight: 192.33, rain: 0, thunder: 0 }
 
-module.exports = { parseColor, sampleTrack, applyModifier, blendToGray, computeEnvironment, lightmapColor, LIGHTMAP_GLSL, DAYLIGHT, BLOCK_LIGHT_TINT }
+module.exports = { cubicBezier, moonPhaseAt, parseColor, sampleTrack, applyModifier, blendToGray, computeEnvironment, lightmapColor, LIGHTMAP_GLSL, DAYLIGHT, BLOCK_LIGHT_TINT }

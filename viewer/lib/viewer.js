@@ -7,6 +7,7 @@ const { getVersion } = require('./version')
 const { Vec3 } = require('vec3')
 const { computeEnvironment, lightmapColor, DAYLIGHT } = require('./environment')
 const { Rain } = require('./rain')
+const { Sky } = require('./sky')
 
 class Viewer {
   constructor (renderer) {
@@ -29,6 +30,8 @@ class Viewer {
     this.primitives = new Primitives(this.scene, this.camera)
 
     this.rain = new Rain(this.scene)
+    this.sky = new Sky(this.scene)
+    this.skyState = {}
     this.environment = DAYLIGHT
 
     this.domElement = renderer.domElement
@@ -40,7 +43,8 @@ class Viewer {
   // (data/minecraft/timeline/day.json and data/minecraft/dimension_type/<dimension>.json); `ticks` is the
   // time of day, `rain` and `thunder` the 0..1 levels the server reports. `fogDistance` is in blocks.
   // `precipitation` is how much rain to draw (default: the rain level; pass 0 when the camera is under cover).
-  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, precipitation = rain } = {}) {
+  // `moonPhase` is a phase name (see moonPhaseAt) and `gameTime` the world's age in ticks (cloud drift).
+  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, precipitation = rain, moonPhase = 'full_moon', gameTime = 0 } = {}) {
     const env = timeline ? computeEnvironment({ timeline, dimension, ticks, rain, thunder }) : { ...DAYLIGHT, rain, thunder }
     this.environment = env
     this.scene.background = new THREE.Color(...env.skyColor)
@@ -53,6 +57,7 @@ class Viewer {
     this.ambientLight.color.setRGB(open[0] * 0.8, open[1] * 0.8, open[2] * 0.8)
     this.directionalLight.color.setRGB(open[0], open[1], open[2])
     this.rain.setLevel(precipitation)
+    this.skyState = timeline ? { moonPhase, gameTime } : null
     return env
   }
 
@@ -74,6 +79,7 @@ class Viewer {
     this.version = version
     this.world.setVersion(version, assetsVersion)
     this.entities.setVersion(assetsVersion)
+    this.sky.setVersion(assetsVersion)
     this.primitives.clear()
     return true
   }
@@ -169,6 +175,7 @@ class Viewer {
     this.entities.animate()
     if (this.lightSource) this.entities.setLight((pos) => this.entityLightAt(pos))
     this.rain.update(this.camera)
+    if (this.skyState) this.sky.update(this.camera, this.environment, this.skyState)
   }
 
   async waitForChunksToRender () {
