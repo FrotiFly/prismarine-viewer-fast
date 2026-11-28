@@ -143,3 +143,16 @@ Stop the server and disconnect users.
 ## Tests
 
 `npm run jestTest -- -t "1.9.4"`
+
+## Day/night, weather and light
+
+`viewer.setEnvironment({ timeline, dimension, ticks, rain, thunder, fogDistance, precipitation })` sets the
+sky and fog colour, the light and the rain for a time of day. `timeline` and `dimension` are the game's own
+data files (`data/minecraft/timeline/day.json` and `data/minecraft/dimension_type/<name>.json`, Minecraft
+1.21.11 and later); they are not shipped here. Without a timeline the scene stays at constant daylight.
+
+Blocks are lit per face from the chunk's block light and sky light through a port of the game's lightmap
+shader (`viewer/lib/environment.js`), so caves are dark, torches glow and night dims only what the sky
+lights. Verified against Minecraft 26.1.2: the day timeline, the rain and thunder modifiers
+(`WeatherAttributes`) and `lightmap.fsh`. Not modelled: the sun, moon, stars and clouds, smooth lighting,
+sunrise/sunset tint, and rain is drawn as streaks rather than the game's textured columns.

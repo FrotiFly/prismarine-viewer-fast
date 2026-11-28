@@ -229,6 +229,19 @@ function buildRotationMatrix (axis, degree) {
   return matrix
 }
 
+// The light a face shows is the light of the space it faces: [block, sky], each 0..1.
+// Outside loaded chunks there is no data: assume open sky, as the game does past the world's edge.
+function lightAt (world, pos) {
+  const light = world.getLight ? world.getLight(pos) : null
+  if (!light) return [0, 1]
+  return [light.block / 15, light.sky / 15]
+}
+
+// Give every vertex added since the last call the same light (used for liquids and as a safety net)
+function padLights (lights, positions, light) {
+  while (lights.length / 2 < positions.length / 3) lights.push(light[0], light[1])
+}
+
 function renderElement (world, cursor, element, doAO, attr, globalMatrix, globalShift, block, biome) {
   const cullIfIdentical = block.name.indexOf('glass') >= 0
 
@@ -258,6 +271,9 @@ function renderElement (world, cursor, element, doAO, attr, globalMatrix, global
     const sv = eFace.texture.sv
 
     const ndx = Math.floor(attr.positions.length / 3)
+    // A face flush with the block's side is lit by the neighbouring space; an inset one by the block's own
+    // (a full cube holds no light itself, so its faces always take the neighbour's)
+    const faceLight = lightAt(world, (eFace.cullface || block.isCube) ? cursor.plus(new Vec3(...dir)) : cursor)
 
     let tint = [1, 1, 1]
     if (eFace.tintindex !== undefined) {
@@ -348,6 +364,7 @@ function renderElement (world, cursor, element, doAO, attr, globalMatrix, global
       }
 
       attr.colors.push(tint[0] * light, tint[1] * light, tint[2] * light)
+      attr.lights.push(faceLight[0], faceLight[1])
     }
 
     if (doAO && aos[0] + aos[3] >= aos[1] + aos[2]) {
@@ -372,8 +389,10 @@ function getSectionGeometry (sx, sy, sz, world, blocksStates) {
     positions: [],
     normals: [],
     colors: [],
+    lights: [],
     uvs: [],
     animations: [],
+    t_lights: [],
     t_positions: [],
     t_normals: [],
     t_colors: [],
@@ -420,6 +439,15 @@ function getSectionGeometry (sx, sy, sz, world, blocksStates) {
             }
           }
         }
+        // Liquids (and anything else that did not light its own vertices) take the brighter of the
+        // block's own space and the one above it, which is what lights a liquid's surface
+        if (attr.lights.length / 2 < attr.positions.length / 3 || attr.t_lights.length / 2 < attr.t_positions.length / 3) {
+          const own = lightAt(world, cursor)
+          const above = lightAt(world, cursor.offset(0, 1, 0))
+          const light = [Math.max(own[0], above[0]), Math.max(own[1], above[1])]
+          padLights(attr.lights, attr.positions, light)
+          padLights(attr.t_lights, attr.t_positions, light)
+        }
       }
     }
   }
@@ -439,18 +467,21 @@ function getSectionGeometry (sx, sy, sz, world, blocksStates) {
   attr.positions.push(...attr.t_positions)
   attr.normals.push(...attr.t_normals)
   attr.colors.push(...attr.t_colors)
+  attr.lights.push(...attr.t_lights)
   attr.uvs.push(...attr.t_uvs)
   attr.animations.push(...attr.t_animations)
 
   delete attr.t_positions
   delete attr.t_normals
   delete attr.t_colors
+  delete attr.t_lights
   delete attr.t_uvs
   delete attr.t_animations
 
   attr.positions = new Float32Array(attr.positions)
   attr.normals = new Float32Array(attr.normals)
   attr.colors = new Float32Array(attr.colors)
+  attr.lights = new Float32Array(attr.lights)
   attr.uvs = new Float32Array(attr.uvs)
   attr.animations = new Float32Array(attr.animations)
 

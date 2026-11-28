@@ -1,4 +1,5 @@
 /* global Worker */
+const { LIGHTMAP_GLSL, BLOCK_LIGHT_TINT } = require('./environment')
 const THREE = require('three')
 const Vec3 = require('vec3').Vec3
 const { loadTexture, loadJSON } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
@@ -34,12 +35,28 @@ class WorldRenderer {
     // carries (frames, frametime, framestep) and the shader steps down the run
     // in ticks. The step is per-vertex rather than a uniform because tiles keep
     // their native resolution, so frame height varies across the atlas.
-    this.uniforms = { time: { value: 0 } }
+    // Each vertex also carries its (block light, sky light); the game's lightmap turns that pair into a
+    // colour that depends on the time of day and the weather (see environment.js)
+    this.uniforms = {
+      time: { value: 0 },
+      mcSkyFactor: { value: 1 },
+      mcBlockFactor: { value: 1.4 },
+      mcBrightness: { value: 0.5 },
+      mcSkyLightColor: { value: new THREE.Color(1, 1, 1) },
+      mcAmbientColor: { value: new THREE.Color(0x0a0a0a) },
+      mcBlockLightTint: { value: new THREE.Color(...BLOCK_LIGHT_TINT) },
+      // The colour the scene's lights currently carry (they light entities); divided back out of the
+      // world, whose light comes from the lightmap alone
+      mcSceneLight: { value: new THREE.Color(1, 1, 1) }
+    }
     this.material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms)
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', 'attribute vec3 animation;\nuniform float time;\n#include <common>')
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_UV\nvUv.y += mod(floor(time / animation.y), animation.x) * animation.z;\n#endif')
+        .replace('#include <common>', 'attribute vec3 animation;\nattribute vec2 light;\nvarying vec2 vMcLight;\nuniform float time;\n#include <common>')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMcLight = light;\n#ifdef USE_UV\nvUv.y += mod(floor(time / animation.y), animation.x) * animation.z;\n#endif')
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', 'varying vec2 vMcLight;\nuniform vec3 mcSceneLight;\n' + LIGHTMAP_GLSL + '\n#include <common>')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mcLightmap(vMcLight) / max(mcSceneLight, vec3(0.001));')
     }
 
     this.workers = []
@@ -66,6 +83,7 @@ class WorldRenderer {
           geometry.setAttribute('position', new THREE.BufferAttribute(data.geometry.positions, 3))
           geometry.setAttribute('normal', new THREE.BufferAttribute(data.geometry.normals, 3))
           geometry.setAttribute('color', new THREE.BufferAttribute(data.geometry.colors, 3))
+          geometry.setAttribute('light', new THREE.BufferAttribute(data.geometry.lights, 2))
           geometry.setAttribute('uv', new THREE.BufferAttribute(data.geometry.uvs, 2))
           geometry.setAttribute('animation', new THREE.BufferAttribute(data.geometry.animations, 3))
           geometry.setIndex(data.geometry.indices)
@@ -82,6 +100,14 @@ class WorldRenderer {
       if (worker.on) worker.on('message', (data) => { worker.onmessage({ data }) })
       this.workers.push(worker)
     }
+  }
+
+  // Apply an environment from computeEnvironment() to the world's lightmap
+  setEnvironment (env, sceneLight = [1, 1, 1]) {
+    this.uniforms.mcSceneLight.value.setRGB(...sceneLight)
+    this.uniforms.mcSkyFactor.value = env.skyLightFactor
+    this.uniforms.mcSkyLightColor.value.setRGB(...env.skyLightColor)
+    this.uniforms.mcAmbientColor.value.setRGB(...env.ambientColor)
   }
 
   resetWorld () {
