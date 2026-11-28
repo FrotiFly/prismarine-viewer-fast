@@ -9,6 +9,50 @@ const { loadImage } = safeRequire('node-canvas-webgl/lib')
 const { createCanvas } = safeRequire('canvas')
 const THREE = require('three')
 const path = require('path')
+const fs = safeRequire('fs')
+
+// Newer game versions moved many entity textures (entity/pig/pig.png became entity/pig/pig_temperate.png,
+// entity/bat.png became entity/bat/bat.png, entity/steve.png became entity/player/wide/steve.png).
+// When the expected file is missing, look for the same picture by name among that version's textures:
+// first as given, then the temperate variant, nearest directory first.
+const textureIndexes = {}
+function textureIndex (root) {
+  if (!textureIndexes[root]) {
+    const index = {}
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walk(full)
+        else if (entry.name.endsWith('.png')) (index[entry.name] ??= []).push(full)
+      }
+    }
+    try { walk(root) } catch (err) {}
+    textureIndexes[root] = index
+  }
+  return textureIndexes[root]
+}
+
+function resolveTexture (file) {
+  if (fs.existsSync(file)) return file
+  // .../public/textures/<version>/<kind>/...: search within the same kind (entity, items)
+  const match = /^(.*[\\/]textures[\\/][^\\/]+[\\/][^\\/]+)[\\/]/.exec(file)
+  if (!match) return file
+  const index = textureIndex(match[1])
+  const base = path.basename(file, '.png')
+  // (the plain player model is the wide-armed one, which the game keeps under player/wide)
+  const wide = (candidate) => (candidate.includes(`${path.sep}wide${path.sep}`) ? 0 : 1)
+  const near = (candidates) => [...candidates].sort((a, b) => commonPrefix(b, file) - commonPrefix(a, file) || wide(a) - wide(b) || a.length - b.length)[0]
+  for (const name of [`${base}.png`, `${base}_temperate.png`]) {
+    if (index[name]) return near(index[name])
+  }
+  return file
+}
+
+function commonPrefix (a, b) {
+  let i = 0
+  while (i < a.length && i < b.length && a[i] === b[i]) i++
+  return i
+}
 
 const textureCache = {}
 // todo not ideal, export different functions for browser and node
@@ -21,7 +65,7 @@ function loadTexture (texture, cb) {
     cb(textureCache[texture])
   } else {
     // bundled textures are files under public/; player skins are http(s) URLs
-    const src = /^https?:\/\//.test(texture) ? texture : path.resolve(__dirname, '../../public/' + texture)
+    const src = /^https?:\/\//.test(texture) ? texture : resolveTexture(path.resolve(__dirname, '../../public/' + texture))
     loadImage(src).then(image => {
       textureCache[texture] = new THREE.CanvasTexture(image)
       cb(textureCache[texture])
@@ -55,4 +99,4 @@ function loadJSON (json, cb) {
   cb(require(path.resolve(__dirname, '../../public/' + json)))
 }
 
-module.exports = { loadTexture, loadPixels, loadJSON }
+module.exports = { loadTexture, loadPixels, loadJSON, resolveTexture }
