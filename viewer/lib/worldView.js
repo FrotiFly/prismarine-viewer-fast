@@ -42,6 +42,37 @@ function droppedItemName (registry, entity) {
   }
 }
 
+// The entity metadata that decides how an entity is drawn, by the names minecraft-data gives the keys
+// (gameModels.js picks the model from them)
+const LOOK_KEYS = new Set(['baby', 'wool', 'villager_data', 'variant', 'type_variant', 'type', 'client_flags', 'head_pose', 'body_pose',
+  'left_arm_pose', 'right_arm_pose', 'left_leg_pose', 'right_leg_pose', 'rotation', 'painting_variant', 'size'])
+
+// { meta: { key: value }, frameItem } for an entity: its look-deciding metadata and, for an item frame,
+// the name of the item in it (null for none). Empty when the entity has no metadata yet.
+function entityLook (registry, entity) {
+  const keys = registry.entitiesByName?.[entity.name]?.metadataKeys
+  if (!keys || !entity.metadata) return {}
+  const meta = {}
+  let frameItem
+  for (let index = 0; index < keys.length; index++) {
+    const value = entity.metadata[index]
+    if (value === undefined) continue
+    if (LOOK_KEYS.has(keys[index])) meta[keys[index]] = value
+    if (keys[index] === 'item' && (entity.name === 'item_frame' || entity.name === 'glow_item_frame')) {
+      const id = value && typeof value === 'object' && value.itemCount !== 0 && value.present !== false ? (value.itemId ?? value.blockId) : undefined
+      frameItem = id === undefined || id < 0 ? null : (registry.items[id]?.name ?? null)
+    }
+  }
+  return frameItem === undefined ? { meta } : { meta, frameItem }
+}
+
+// What an entity holds and wears, by mineflayer's slots (0 main hand, 1 off hand, 2 feet, 3 legs,
+// 4 chest, 5 head): item names, null for an empty slot. Undefined for an entity with nothing on.
+function entityEquipment (entity) {
+  if (!entity.equipment || !entity.equipment.some(Boolean)) return undefined
+  return Array.from({ length: 6 }, (_, slot) => entity.equipment[slot]?.name ?? null)
+}
+
 // The section indexes (0 = the lowest section of the world) a light packet carries data for.
 // Light masks cover one section below and one above the world, so bit i is section i - 1; each
 // mask is a list of 64-bit words, given as [high, low] 32-bit halves or as BigInts.
@@ -98,14 +129,22 @@ class WorldView extends EventEmitter {
       // 'move': botPosition,
       entitySpawn: function (e) {
         if (e === bot.entity) return
-        worldView.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) })
+        worldView.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...entityLook(bot.registry, e), equipment: entityEquipment(e), ...playerSkin(bot, e) })
       },
       entityUpdate: function (e) {
         const itemName = droppedItemName(bot.registry, e)
         if (itemName !== undefined) worldView.emitter.emit('entity', { id: e.id, pos: e.position, itemName })
+        else if (e !== bot.entity && e.name !== 'item') {
+          // (metadata arrives after the spawn, and changes: a sheep is shorn, a frame is given an item)
+          const look = entityLook(bot.registry, e)
+          if (look.meta && (Object.keys(look.meta).length > 0 || look.frameItem !== undefined)) worldView.emitter.emit('entity', { id: e.id, ...look })
+        }
       },
       entityMoved: function (e) {
-        worldView.emitter.emit('entity', { id: e.id, pos: e.position, pitch: e.pitch, yaw: e.yaw })
+        worldView.emitter.emit('entity', { id: e.id, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw })
+      },
+      entityEquip: function (e) {
+        if (e !== bot.entity) worldView.emitter.emit('entity', { id: e.id, equipment: Array.from({ length: 6 }, (_, slot) => e.equipment[slot]?.name ?? null) })
       },
       entityAttach: function (e) {
         worldView.emitter.emit('entity', { id: e.id, riding: true })
@@ -183,7 +222,7 @@ class WorldView extends EventEmitter {
     for (const id in bot.entities) {
       const e = bot.entities[id]
       if (e && e !== bot.entity) {
-        this.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) })
+        this.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...entityLook(bot.registry, e), equipment: entityEquipment(e), ...playerSkin(bot, e) })
       }
     }
   }

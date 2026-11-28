@@ -76,7 +76,8 @@ function installShading (THREE) {
     'vLightFront = vec3( PI * min( 1.0, ( max( 0.0, mcLightDots.x ) + max( 0.0, mcLightDots.y ) ) * 0.6 + 0.4 ) );',
     'vIndirectFront = vec3( 0.0 );',
     '#ifdef DOUBLE_SIDED',
-    '\tvLightBack = vec3( PI * min( 1.0, ( max( 0.0, - mcLightDots.x ) + max( 0.0, - mcLightDots.y ) ) * 0.6 + 0.4 ) );',
+    // (entity.vsh lights a vertex by its normal whichever side is seen: the back of a face is lit as its front)
+    '\tvLightBack = vLightFront;',
     '\tvIndirectBack = vec3( 0.0 );',
     '#endif'
   ].join('\n')

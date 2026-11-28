@@ -79,6 +79,8 @@ class Viewer {
     this.rain.setLevel(columns ? 0 : precipitation)
     this.skyState = timeline ? { moonPhase, gameTime, clouds } : null
     this.world.animationTicks = animationTicks
+    // (with the animated textures held at a moment, dropped items are held at the start of their spin)
+    this.entities.stillItems = animationTicks !== undefined
     this.weatherTicks = weatherTicks
     this.updateFog()
     return env
@@ -357,7 +359,7 @@ class Viewer {
   update () {
     TWEEN.update()
     this.world.update()
-    this.entities.animate()
+    this.entities.animate(this.camera)
     this.followBiome()
     this.updateFog()
     if (this.lightSource) {

@@ -1,0 +1,182 @@
+/* eslint-env jest */
+const THREE = require('three')
+global.THREE = THREE
+const gameModels = require('../viewer/lib/gameModels')
+const { gameModelKey, hangingPosition } = require('../viewer/lib/entities')
+const { isBlockEntity } = require('../viewer/lib/blockEntities')
+
+// One polygon of the cube table: a normal, then x y z u v for four corners
+const SQUARE = [0, 0, -1, 0, 0, 0, 0, 0, 16, 0, 0, 1, 0, 16, 16, 0, 1, 1, 0, 16, 0, 0, 1]
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+const part = (n, extra = {}) => ({ n, p: [0, 0, 0, 0, 0, 0], ...extra })
+
+// A models file as the client's ModelDumper writes it, cut down to what is tested
+function fixture () {
+  const walk = Array.from({ length: 8 }, (_, phase) => [phase === 2 ? 1 : 0, 0, 0])
+  const body = { rt: 'entity_cutout', cull: false, m: IDENTITY, tex: 'minecraft:textures/entity/cow/cow.png', root: part('root', { k: [part('head', { c: [0], ly: [0, 1, 0], lp: [1, 0, 0] }), part('body', { c: [0] }), part('right_arm', { c: [0], w: walk }), part('hat', { c: [0], h: 1 })] }) }
+  const armour = (tex, shown) => ({ rt: 'armor_cutout_no_cull', cull: false, m: IDENTITY, tex, root: part('root', { k: ['head', 'body', 'right_arm', 'right_leg'].map(n => part(n, { c: [0], h: shown.includes(n) ? undefined : 1 })) }) })
+  return {
+    cubes: [SQUARE],
+    entities: {
+      cow: { width: 0.9, height: 1.4, box: [0.9, 1.4, 0.9], renderer: 'CowRenderer', layers: [body] },
+      'cow#baby': { width: 0.45, height: 0.7, box: [0.45, 0.7, 0.45], renderer: 'CowRenderer', layers: [body] },
+      'cow#cold': { width: 0.9, height: 1.4, box: [0.9, 1.4, 0.9], renderer: 'CowRenderer', layers: [body] },
+      'cow#warm': { width: 0.9, height: 1.4, box: [0.9, 1.4, 0.9], renderer: 'CowRenderer', layers: [body] },
+      'sheep#c14': { width: 0.9, height: 1.3, box: [0.9, 1.3, 0.9], renderer: 'SheepRenderer', layers: [body] },
+      'painting#kebab': { width: 0.5, height: 0.5, box: [1, 1, 0.0625], renderer: 'PaintingRenderer', layers: [{ rt: 'entity_solid_z_offset_forward', cull: true, quads: { 'minecraft:textures/painting/kebab.png': new Array(48).fill(0) } }] },
+      'painting#pool': { width: 0.5, height: 0.5, box: [2, 1, 0.0625], renderer: 'PaintingRenderer', layers: [{ rt: 'entity_solid_z_offset_forward', cull: true, quads: { 'minecraft:textures/painting/pool.png': new Array(48).fill(0) } }] },
+      experience_orb: { width: 0.5, height: 0.5, box: [0.5, 0.5, 0.5], renderer: 'ExperienceOrbRenderer', layers: [{ rt: 'entity_translucent', cull: true, quads: { 'minecraft:textures/entity/experience/experience_orb.png': new Array(48).fill(0) } }] },
+      'armor#iron': { width: 0.5, height: 2, box: [0.5, 2, 0.5], renderer: 'ArmorStandRenderer', layers: [body, armour('minecraft:textures/entity/equipment/humanoid/iron.png', ['head']), armour('minecraft:textures/entity/equipment/humanoid/iron.png', ['body', 'right_arm']), armour('minecraft:textures/entity/equipment/humanoid_leggings/iron.png', ['body', 'right_leg']), armour('minecraft:textures/entity/equipment/humanoid/iron.png', ['right_leg'])] },
+      item: { width: 0.25, height: 0.25, box: [0.25, 0.25, 0.25], renderer: 'ItemEntityRenderer', layers: [] }
+    },
+    blockModels: [[body]],
+    blocks: { 'minecraft:bell[attachment=floor,facing=north,powered=false]': 0 },
+    items: {
+      stone: { layers: [{ rt: 'item_cutout', cull: true, m: IDENTITY, quads: { 'minecraft:textures/block/stone.png': new Array(48).fill(0) } }], fixed: [[2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1]], hand: [IDENTITY] },
+      diamond: { flat: true, ground: [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 1], fixed: [IDENTITY], hand: [IDENTITY] }
+    }
+  }
+}
+
+beforeEach(() => gameModels.setGameModels(fixture()))
+afterAll(() => gameModels.setGameModels(null))
+
+describe('the game\'s own models, read from the file the client wrote', () => {
+  test('texture names become the viewer\'s paths (blocks and items in the plural)', () => {
+    expect(gameModels.texturePath('26.1', 'minecraft:textures/entity/cow/cow.png')).toBe('textures/26.1/entity/cow/cow.png')
+    expect(gameModels.texturePath('26.1', 'minecraft:textures/block/stone.png')).toBe('textures/26.1/blocks/stone.png')
+    expect(gameModels.texturePath('26.1', 'minecraft:textures/item/diamond.png')).toBe('textures/26.1/items/diamond.png')
+  })
+
+  test('a block state is named with its properties in order', () => {
+    expect(gameModels.blockStateKey('bell', { powered: 'false', facing: 'north', attachment: 'floor' })).toBe('minecraft:bell[attachment=floor,facing=north,powered=false]')
+    expect(gameModels.blockStateKey('stone')).toBe('minecraft:stone[]')
+    expect(gameModels.hasGameBlockModel('bell', { powered: 'false', facing: 'north', attachment: 'floor' })).toBe(true)
+    expect(gameModels.hasGameBlockModel('bell', { powered: 'true', facing: 'north', attachment: 'floor' })).toBe(false)
+  })
+
+  test('a block with a model in the file is a block entity; none is without the file', () => {
+    expect(isBlockEntity('bell')).toBe(true)
+    expect(isBlockEntity('stone')).toBe(false)
+    expect(isBlockEntity('chest')).toBe(true)
+    gameModels.setGameModels(null)
+    expect(isBlockEntity('bell')).toBe(false)
+    expect(gameModels.gameBlockMesh('bell', {}, '26.1')).toBe(null)
+  })
+
+  test('a type\'s variants are listed in the registry\'s order, its young apart', () => {
+    expect(gameModels.variantNames('cow')).toEqual(['cold', 'warm'])
+    expect(gameModels.variantNames('painting')).toEqual(['kebab', 'pool'])
+    expect(gameModels.hasGameModel('item')).toBe(false) // nothing drawn for it
+    expect(gameModels.gameModelBox('painting#pool')).toEqual([2, 1, 0.0625])
+  })
+
+  test('an entity is built part by part, half a turn from the file\'s pose, hidden parts hidden', () => {
+    const mesh = gameModels.gameEntityMesh('cow', '26.1')
+    expect(mesh.children[0].rotation.y).toBeCloseTo(Math.PI)
+    expect(Object.keys(mesh.gameModel.parts).sort()).toEqual(['body', 'hat', 'head', 'right_arm', 'root'])
+    expect(mesh.gameModel.parts.hat[0].visible).toBe(false)
+    const geometry = mesh.gameModel.parts.head[0].children[0].geometry
+    expect(geometry.getAttribute('position').count).toBe(6) // one square, two triangles
+    expect(Array.from(geometry.getAttribute('position').array.slice(0, 9))).toEqual([0, 0, 0, 1, 0, 0, 1, 1, 0]) // sixteenths to blocks
+    expect(gameModels.gameEntityMesh('unknown', '26.1')).toBe(null)
+    mesh.dispose()
+  })
+
+  test('the head follows a look and the limbs a walk, by what the file says of each part', () => {
+    const mesh = gameModels.gameEntityMesh('cow', '26.1')
+    const head = mesh.gameModel.parts.head[0]
+    const arm = mesh.gameModel.parts.right_arm[0]
+    gameModels.poseGameModel(mesh, { headYaw: 0.5, headPitch: -0.25 })
+    expect([head.rotation.x, head.rotation.y]).toEqual([-0.25, 0.5])
+    // phase 2 of 8 of the cycle is where this arm swings by 1 radian at full speed
+    gameModels.poseGameModel(mesh, { walkPos: gameModels.WALK_CYCLE * 2 / 8, walkSpeed: 0.5 })
+    expect(arm.rotation.x).toBeCloseTo(0.5)
+    gameModels.poseGameModel(mesh, { walkPos: gameModels.WALK_CYCLE * 2.5 / 8, walkSpeed: 3 })
+    expect(arm.rotation.x).toBeCloseTo(0.5) // half way to the next phase, the speed capped at 1
+    gameModels.poseGameModel(mesh, { walkSpeed: 0 })
+    expect(arm.rotation.x).toBe(0)
+    expect(head.rotation.y).toBe(0.5) // the look is kept
+    gameModels.rotateGameModelPart(mesh, 'head', [90, 0, 0])
+    expect(head.rotation.x).toBeCloseTo(Math.PI / 2)
+  })
+
+  test('what faces the camera is turned to it and not half round', () => {
+    const orb = gameModels.gameEntityMesh('experience_orb', '26.1')
+    expect(orb.gameModel.facesCamera).toBe(true)
+    expect(orb.children[0].rotation.y).toBe(0)
+    const camera = new THREE.PerspectiveCamera()
+    camera.rotation.set(0.3, 1, 0)
+    camera.updateMatrixWorld()
+    gameModels.faceGameModel(orb, camera)
+    expect(orb.quaternion.equals(camera.quaternion)).toBe(true)
+    const cow = gameModels.gameEntityMesh('cow', '26.1')
+    gameModels.faceGameModel(cow, camera)
+    expect(cow.quaternion.equals(new THREE.Quaternion())).toBe(true)
+  })
+
+  test('armour is not part of who wears it; a slot\'s layers go on a wearer and come off again', () => {
+    const stand = gameModels.gameEntityMesh('armor#iron', '26.1')
+    expect(stand.children[0].children.length).toBe(1) // the stand alone
+    const cow = gameModels.gameEntityMesh('cow', '26.1')
+    gameModels.poseGameModel(cow, { headYaw: 0.4 })
+    const helmet = gameModels.addArmour(cow, 'armor#iron', 'head', '26.1')
+    expect(cow.gameModel.parts.head.length).toBe(2)
+    expect(cow.gameModel.parts.head[1].rotation.y).toBeCloseTo(0.4) // stands as the wearer's head stands
+    gameModels.poseGameModel(cow, { headYaw: -0.2 })
+    expect(cow.gameModel.parts.head[1].rotation.y).toBeCloseTo(-0.2) // and moves with it
+    expect(gameModels.addArmour(cow, 'armor#gold', 'head', '26.1')).toBe(null)
+    helmet.parent.remove(helmet)
+    helmet.dispose()
+    expect(cow.gameModel.parts.head.length).toBe(1)
+    expect(gameModels.addArmour(cow, 'armor#iron', 'legs', '26.1')).not.toBe(null)
+  })
+
+  test('an item: its model under a display\'s pose, or for a sprite the pose alone', () => {
+    const ground = gameModels.gameItemMesh('stone', 'ground', '26.1')
+    expect(ground.children[0].matrix.elements[0]).toBe(1)
+    const framed = gameModels.gameItemMesh('stone', 'fixed', '26.1')
+    expect(framed.children[0].matrix.elements[0]).toBe(2)
+    expect(gameModels.gameItemMesh('diamond', 'ground', '26.1')).toBe(null)
+    // a sprite is built around its middle: the pose puts back the half block the game's model starts at
+    const pose = gameModels.gameItemPose('diamond', 'ground')
+    expect(new THREE.Vector3(0, 0, 0).applyMatrix4(pose).toArray()).toEqual([0.25, 0.25, 0.25])
+    expect(gameModels.gameItemPose('stone', 'ground')).toBe(undefined)
+    expect(gameModels.gameItemPose('nothing', 'fixed')).toBe(undefined)
+  })
+})
+
+describe('which model an entity\'s metadata calls for', () => {
+  test('the most particular the file has, else the type\'s own', () => {
+    expect(gameModelKey('cow', {})).toBe('cow')
+    expect(gameModelKey('cow', { baby: true })).toBe('cow#baby')
+    expect(gameModelKey('cow', { variant: 1 })).toBe('cow#warm')
+    expect(gameModelKey('cow', { variant: { variantId: 0 } })).toBe('cow#cold')
+    expect(gameModelKey('cow', { variant: 1, baby: true })).toBe('cow#warm') // no young of that kind in the file
+    expect(gameModelKey('sheep', { wool: 14 })).toBe('sheep#c14')
+    expect(gameModelKey('sheep', { wool: 3 })).toBe(undefined)
+    expect(gameModelKey('painting', { painting_variant: { variantId: 1 } })).toBe('painting#pool')
+    expect(gameModelKey('zombie', {})).toBe(undefined)
+  })
+})
+
+describe('where a hanging entity is, from the block the server names', () => {
+  test('a frame sits against the wall behind it', () => {
+    // facing north (the viewer's yaw 0): the wall is to the south
+    expect(hangingPosition('item_frame', { x: 10, y: 64, z: -3 }, 0, 0)).toEqual({ x: 10.5, y: 64.5, z: -2.5 + 0.46875 })
+    // facing east (the game's yaw 270, the viewer's -pi/2)
+    const east = hangingPosition('item_frame', { x: 10, y: 64, z: -3 }, -Math.PI / 2, 0)
+    expect(east.x).toBeCloseTo(10.5 - 0.46875)
+    expect(east.z).toBeCloseTo(-2.5)
+    // on a floor, looking up
+    expect(hangingPosition('item_frame', { x: 0, y: 0, z: 0 }, 0, Math.PI / 2).y).toBeCloseTo(0.5 - 0.46875)
+  })
+
+  test('a painting of even width or height is half a block to its left or up', () => {
+    const odd = hangingPosition('painting', { x: 0, y: 0, z: 0 }, 0, 0, [1, 1, 0.0625])
+    expect([odd.x, odd.y]).toEqual([0.5, 0.5])
+    // two wide, facing north: its left is west
+    const wide = hangingPosition('painting', { x: 0, y: 0, z: 0 }, 0, 0, [2, 2, 0.0625])
+    expect([wide.x, wide.y]).toEqual([0, 1])
+  })
+})

@@ -2,6 +2,7 @@ const THREE = require('three')
 const { loadTexture } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
 const { dispose3 } = require('./dispose')
 const { modelGeometry, FACING_YAW } = require('./javaModel')
+const { gameBlockMesh, gameBlockNames } = require('./gameModels')
 
 const BLOCK_ENTITY_NAMES = new Set([
   'chest', 'trapped_chest', 'ender_chest',
@@ -20,8 +21,10 @@ for (const wood of SIGN_WOODS) {
   BLOCK_ENTITY_NAMES.add(`${wood}_wall_sign`)
 }
 
+// Whether a block is drawn (wholly or in part) as a block entity: one of the shapes written out below,
+// or any block the game's own models (gameModels.js) have a block entity renderer's drawing of
 function isBlockEntity (name) {
-  return BLOCK_ENTITY_NAMES.has(name)
+  return BLOCK_ENTITY_NAMES.has(name) || gameBlockNames().has(name)
 }
 
 // A bed half, as net.minecraft.client.renderer.blockentity.BedRenderer draws it: the head or the foot
@@ -214,6 +217,17 @@ class BlockEntities {
     const posKey = `${pos.x},${pos.y},${pos.z}`
     this._remove(posKey)
 
+    // What the game's own renderer draws for this state, where the game's models are loaded (banners,
+    // heads, bells, pots, hanging signs, books, and the shapes below as the game has them)
+    const states = {}
+    for (const [key, value] of Object.entries(properties ?? {})) states[key] = String(value)
+    const game = gameBlockMesh(blockName, states, this.version)
+    if (game) {
+      game.lightAt = { x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 }
+      game.position.set(pos.x, pos.y, pos.z)
+      this._add(pos, posKey, game)
+      return
+    }
     const config = getEntityConfig(blockName, this.version, properties ?? {})
     if (!config) return
 
@@ -233,13 +247,16 @@ class BlockEntities {
         }
       }
 
-      this.meshes[posKey] = group
-      this.scene.add(group)
-
-      const chunkKey = `${Math.floor(pos.x / 16) * 16},${Math.floor(pos.z / 16) * 16}`
-      if (!this.colKeys[chunkKey]) this.colKeys[chunkKey] = new Set()
-      this.colKeys[chunkKey].add(posKey)
+      this._add(pos, posKey, group)
     })
+  }
+
+  _add (pos, posKey, group) {
+    this.meshes[posKey] = group
+    this.scene.add(group)
+    const chunkKey = `${Math.floor(pos.x / 16) * 16},${Math.floor(pos.z / 16) * 16}`
+    if (!this.colKeys[chunkKey]) this.colKeys[chunkKey] = new Set()
+    this.colKeys[chunkKey].add(posKey)
   }
 
   removeBlock (pos) {
@@ -252,7 +269,17 @@ class BlockEntities {
   setLight (colorAt) {
     for (const group of Object.values(this.meshes)) {
       const color = colorAt(group.lightAt)
-      if (color) group.lightMaterial.color.setRGB(color[0], color[1], color[2])
+      if (!color) continue
+      if (group.lightMaterial) group.lightMaterial.color.setRGB(color[0], color[1], color[2])
+      else {
+        // (a game model: each layer has its own material, some with a tint of their own, some that glow)
+        group.traverse((part) => {
+          const material = part.material
+          if (!material || material.userData.bright) return
+          const tint = material.userData.tint ?? [1, 1, 1]
+          material.color.setRGB(color[0] * tint[0], color[1] * tint[1], color[2] * tint[2])
+        })
+      }
     }
   }
 

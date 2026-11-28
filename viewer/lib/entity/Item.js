@@ -1,4 +1,5 @@
 const THREE = require('three')
+const { gameItemMesh, gameItemPose } = require('../gameModels')
 const { loadTexture, loadPixels, loadJSON } = globalThis.isElectron ? require('../utils.electron.js') : require('../utils')
 
 // Ground display of the two item model parents: item/generated is the sprite at half scale extruded one
@@ -79,11 +80,13 @@ function spriteGeometry (pixels, size, depth) {
  * have loaded; an item the index has no usable texture for gets `fallback()` instead. Disposing the group
  * frees what it created and drops any load still in flight.
  */
-function getItemMesh (itemName, version, fallback) {
+function getItemMesh (itemName, version, fallback, display = 'ground') {
   const group = new THREE.Object3D()
   const pivot = new THREE.Object3D()
   group.add(pivot)
-  group.item = { pivot, size: 0, age: 0, bobOffset: Math.random() * Math.PI * 2 }
+  // (only an item on the ground bobs and spins)
+  const ground = display === 'ground'
+  if (ground) group.item = { pivot, size: 0, age: 0, bobOffset: Math.random() * Math.PI * 2 }
 
   let disposed = false
   const owned = []
@@ -91,14 +94,38 @@ function getItemMesh (itemName, version, fallback) {
     disposed = true
     // The map is shared through the texture cache, so only the geometry and material are ours.
     for (const mesh of owned) {
-      mesh.geometry.dispose()
-      mesh.material.dispose()
+      if (mesh.geometry) {
+        mesh.geometry.dispose()
+        mesh.material.dispose()
+      } else mesh.dispose()
     }
   }
   const attach = (parent, mesh) => {
     owned.push(mesh)
     parent.add(mesh)
   }
+  // ItemEntityRenderer.submit lifts an item by its model's lowest point and a sixteenth, so that it
+  // rests on the ground
+  const rest = () => {
+    if (!group.item) return
+    pivot.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(pivot)
+    const low = pivot.worldToLocal(new THREE.Vector3(0, box.min.y, 0)).y
+    group.item.lift = Number.isFinite(low) ? -low + 0.0625 : 0
+  }
+
+  // The game's own model of the item (a block, a chest, a bed: anything that is not a sprite), posed
+  // as the game poses it for this display
+  const model = gameItemMesh(itemName, display, version)
+  if (model) {
+    attach(pivot, model)
+    rest()
+    return group
+  }
+  const pose = gameItemPose(itemName, display)
+  // Without the game's poses: the `fixed` display of the two item model parents (an item in a frame) is
+  // the sprite at full size turned half round, the block at half size
+  if (!ground && !pose) pivot.rotation.y = Math.PI
 
   itemTextures(version).then(byName => {
     if (disposed) return
@@ -108,15 +135,24 @@ function getItemMesh (itemName, version, fallback) {
       return
     }
     const isBlock = /^(minecraft:)?block\//.test(texture)
-    const size = isBlock ? BLOCK_SCALE : FLAT_SCALE
+    const size = pose ? 1 : (isBlock ? BLOCK_SCALE : FLAT_SCALE) * (ground ? 1 : 2)
     const path = texturePath(version, texture)
     loadPixels(path, pixels => loadTexture(path, map => {
       if (disposed) return
       map.magFilter = THREE.NearestFilter
       map.minFilter = THREE.NearestFilter
-      const geometry = isBlock ? new THREE.BoxGeometry(size, size, size) : spriteGeometry(pixels, size, size * FLAT_DEPTH)
-      attach(pivot, new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ map, transparent: true, alphaTest: 0.1 })))
-      group.item.size = size
+      const geometry = isBlock && !pose ? new THREE.BoxGeometry(size, size, size) : spriteGeometry(pixels, size, size * FLAT_DEPTH)
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ map, transparent: true, alphaTest: 0.1 }))
+      if (pose) {
+        // (the sprite as the game's item model has it, under the game's pose for this display)
+        mesh.matrixAutoUpdate = false
+        mesh.matrix.copy(pose)
+        attach(pivot, mesh)
+        rest()
+      } else {
+        attach(pivot, mesh)
+        if (group.item) group.item.size = size
+      }
     }))
   })
 
@@ -124,11 +160,15 @@ function getItemMesh (itemName, version, fallback) {
 }
 
 // Vanilla ItemEntityRenderer: bob sin(age / 10 + bobOffset) * 0.1 + 0.1, spin age / 20 + bobOffset radians.
-function animateItem (mesh, ticks) {
+// `still` holds the item at age 0 with no offset (the moment the screenshot tests hold the game's at).
+function animateItem (mesh, ticks, still = false) {
   const item = mesh.item
   item.age += ticks
-  item.pivot.position.y = item.size / 2 + 0.1 + Math.sin(item.age / 10 + item.bobOffset) * 0.1
-  item.pivot.rotation.y = item.age / 20 + item.bobOffset
+  const age = still ? 0 : item.age
+  const offset = still ? 0 : item.bobOffset
+  const lift = item.lift !== undefined ? item.lift : item.size / 2
+  item.pivot.position.y = lift + 0.1 + Math.sin(age / 10 + offset) * 0.1
+  item.pivot.rotation.y = age / 20 + offset
 }
 
 module.exports = { getItemMesh, animateItem }
