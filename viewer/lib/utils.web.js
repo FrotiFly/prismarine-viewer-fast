@@ -1,12 +1,29 @@
-/* global XMLHttpRequest */
+/* global XMLHttpRequest, document */
 const THREE = require('three')
 
 const textureCache = {}
 function loadTexture (texture, cb) {
   if (!textureCache[texture]) {
-    textureCache[texture] = new THREE.TextureLoader().load(texture)
+    // textures.minecraft.net sends no CORS headers: player skins go through the
+    // server's proxy route (lib/mineflayer.js)
+    const url = texture.replace(/^https?:\/\/textures\.minecraft\.net\/texture\//, 'texture/')
+    textureCache[texture] = new Promise(resolve => new THREE.TextureLoader().load(url, resolve, undefined, () => {}))
   }
-  cb(textureCache[texture])
+  textureCache[texture].then(cb)
+}
+
+const pixelCache = {}
+function loadPixels (texture, cb) {
+  if (!pixelCache[texture]) {
+    pixelCache[texture] = new Promise(resolve => new THREE.TextureLoader().load(texture, ({ image }) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      canvas.getContext('2d').drawImage(image, 0, 0)
+      resolve(canvas.getContext('2d').getImageData(0, 0, image.width, image.height))
+    }))
+  }
+  pixelCache[texture].then(cb)
 }
 
 function loadJSON (url, callback) {
@@ -24,4 +41,4 @@ function loadJSON (url, callback) {
   xhr.send()
 }
 
-module.exports = { loadTexture, loadJSON }
+module.exports = { loadTexture, loadPixels, loadJSON }

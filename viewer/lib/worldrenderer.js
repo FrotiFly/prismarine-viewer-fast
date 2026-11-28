@@ -15,6 +15,12 @@ class WorldRenderer {
     this.sectionMeshs = {}
     this.active = false
     this.version = undefined
+    this.assetsVersion = undefined
+    // World Y bounds, fetched per version in setVersion. Defaults match pre-1.18.
+    this.minY = 0
+    this.worldHeight = 256
+    this.boundsReady = Promise.resolve()
+    this.boundsGeneration = 0
     this.scene = scene
     this.blockEntities = new BlockEntities(scene, undefined)
     this.loadedChunks = {}
@@ -24,6 +30,17 @@ class WorldRenderer {
     this.texturesDataUrl = undefined
 
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, alphaTest: 0.1 })
+    // Animated textures are packed as vertical runs of frames; each vertex
+    // carries (frames, frametime, framestep) and the shader steps down the run
+    // in ticks. The step is per-vertex rather than a uniform because tiles keep
+    // their native resolution, so frame height varies across the atlas.
+    this.uniforms = { time: { value: 0 } }
+    this.material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this.uniforms)
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', 'attribute vec3 animation;\nuniform float time;\n#include <common>')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_UV\nvUv.y += mod(floor(time / animation.y), animation.x) * animation.z;\n#endif')
+    }
 
     this.workers = []
     for (let i = 0; i < numWorkers; i++) {
@@ -50,6 +67,7 @@ class WorldRenderer {
           geometry.setAttribute('normal', new THREE.BufferAttribute(data.geometry.normals, 3))
           geometry.setAttribute('color', new THREE.BufferAttribute(data.geometry.colors, 3))
           geometry.setAttribute('uv', new THREE.BufferAttribute(data.geometry.uvs, 2))
+          geometry.setAttribute('animation', new THREE.BufferAttribute(data.geometry.animations, 3))
           geometry.setIndex(data.geometry.indices)
 
           mesh = new THREE.Mesh(geometry, this.material)
@@ -78,8 +96,25 @@ class WorldRenderer {
     }
   }
 
-  setVersion (version) {
+  setVersion (version, assetsVersion = version) {
     this.version = version
+    this.assetsVersion = assetsVersion
+    // Counter rather than a boundsReady comparison: loadJSON may call back
+    // synchronously, before boundsReady is assigned.
+    const generation = ++this.boundsGeneration
+    this.boundsReady = new Promise(resolve => {
+      loadJSON('worldBounds.json', (bounds) => {
+        // A later setVersion() owns minY/worldHeight now.
+        if (generation !== this.boundsGeneration) return resolve()
+        // worldBounds.json only has entries for supportedVersions, while
+        // version is the server's exact version, so fall back to the snapped
+        // assets version (same major, hence same bounds) when it is absent.
+        const { minY = 0, worldHeight = 256 } = bounds[version] ?? bounds[assetsVersion] ?? {}
+        this.minY = minY
+        this.worldHeight = worldHeight
+        resolve()
+      })
+    })
     this.resetWorld()
     this.blockEntities.setVersion(version)
     this.active = true
@@ -91,17 +126,18 @@ class WorldRenderer {
   }
 
   updateTexturesData () {
-    loadTexture(this.texturesDataUrl || `textures/${this.version}.png`, texture => {
+    loadTexture(this.texturesDataUrl || `textures/${this.assetsVersion}.png`, texture => {
       texture.magFilter = THREE.NearestFilter
       texture.minFilter = THREE.NearestFilter
       texture.flipY = false
       this.material.map = texture
+      this.material.needsUpdate = true
     })
 
     const loadBlockStates = () => {
       return new Promise(resolve => {
         if (this.blockStatesData) return resolve(this.blockStatesData)
-        return loadJSON(`blocksStates/${this.version}.json`, resolve)
+        return loadJSON(`blocksStates/${this.assetsVersion}.json`, resolve)
       })
     }
     loadBlockStates().then((blockStates) => {
@@ -111,19 +147,27 @@ class WorldRenderer {
     })
   }
 
+  update () {
+    this.uniforms.time.value = performance.now() / 50
+  }
+
   addColumn (x, z, chunk) {
     this.loadedChunks[`${x},${z}`] = true
     for (const worker of this.workers) {
       worker.postMessage({ type: 'chunk', x, z, chunk })
     }
-    for (let y = 0; y < 256; y += 16) {
-      const loc = new Vec3(x, y, z)
-      this.setSectionDirty(loc)
-      this.setSectionDirty(loc.offset(-16, 0, 0))
-      this.setSectionDirty(loc.offset(16, 0, 0))
-      this.setSectionDirty(loc.offset(0, 0, -16))
-      this.setSectionDirty(loc.offset(0, 0, 16))
-    }
+    // The worker cannot mesh anything until blockStates lands, so waiting on the
+    // bounds fetch here costs no rendering latency.
+    this.whenBoundsReady(() => {
+      for (let y = this.minY; y < this.minY + this.worldHeight; y += 16) {
+        const loc = new Vec3(x, y, z)
+        this.setSectionDirty(loc)
+        this.setSectionDirty(loc.offset(-16, 0, 0))
+        this.setSectionDirty(loc.offset(16, 0, 0))
+        this.setSectionDirty(loc.offset(0, 0, -16))
+        this.setSectionDirty(loc.offset(0, 0, 16))
+      }
+    })
   }
 
   removeColumn (x, z) {
@@ -132,16 +176,26 @@ class WorldRenderer {
     for (const worker of this.workers) {
       worker.postMessage({ type: 'unloadChunk', x, z })
     }
-    for (let y = 0; y < 256; y += 16) {
-      this.setSectionDirty(new Vec3(x, y, z), false)
-      const key = `${x},${y},${z}`
-      const mesh = this.sectionMeshs[key]
-      if (mesh) {
-        this.scene.remove(mesh)
-        dispose3(mesh)
+    this.whenBoundsReady(() => {
+      for (let y = this.minY; y < this.minY + this.worldHeight; y += 16) {
+        this.setSectionDirty(new Vec3(x, y, z), false)
+        const key = `${x},${y},${z}`
+        const mesh = this.sectionMeshs[key]
+        if (mesh) {
+          this.scene.remove(mesh)
+          dispose3(mesh)
+        }
+        delete this.sectionMeshs[key]
       }
-      delete this.sectionMeshs[key]
-    }
+    })
+  }
+
+  // fn must not run once a later setVersion() has replaced boundsReady.
+  whenBoundsReady (fn) {
+    const boundsReady = this.boundsReady
+    boundsReady.then(() => {
+      if (this.boundsReady === boundsReady) fn()
+    })
   }
 
   setBlockStateId (pos, stateId) {
@@ -169,8 +223,10 @@ class WorldRenderer {
   // Listen for chunk rendering updates emitted if a worker finished a render and resolve if the number
   // of sections not rendered are 0
   waitForChunksToRender () {
-    return new Promise((resolve, reject) => {
-      if (Array.from(this.sectionsOutstanding).length === 0) {
+    // Must chain on boundsReady so every earlier addColumn has registered
+    // its sections before the size check.
+    return this.boundsReady.then(() => new Promise((resolve, reject) => {
+      if (this.sectionsOutstanding.size === 0) {
         resolve()
         return
       }
@@ -182,7 +238,7 @@ class WorldRenderer {
         }
       }
       this.renderUpdateEmitter.on('update', updateHandler)
-    })
+    }))
   }
 }
 
