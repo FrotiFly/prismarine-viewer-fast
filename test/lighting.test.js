@@ -1,5 +1,5 @@
 /* eslint-env jest */
-const { relight } = require('../viewer/lib/lighting')
+const { relight, relightAll } = require('../viewer/lib/lighting')
 
 // A small world held in maps: everything is air unless set, with the light given
 function makeWorld ({ sky = 0 } = {}) {
@@ -99,5 +99,32 @@ describe('relight', () => {
     world.setBlock(2, 0, 1, 14, 0)
     relight(world, 0, 0, 0)
     expect(relight(world, 0, 0, 0)).toBe(0)
+  })
+})
+
+describe('relightAll', () => {
+  test('several changes in one pass give the same light as one after another', () => {
+    const build = () => {
+      const world = makeWorld({ sky: 15 })
+      for (let x = -3; x <= 6; x++) for (let z = -3; z <= 3; z++) world.setBlock(x, 3, z, 0, 15) // a roof
+      return world
+    }
+    const places = [[0, 0, 0], [5, 1, 2], [9, 0, -4]]
+    const together = build()
+    const apart = build()
+    for (const [x, y, z] of places) {
+      together.setBlock(x, y, z, 14, 0)
+    }
+    relightAll(together, places)
+    for (const [x, y, z] of places) {
+      apart.setBlock(x, y, z, 14, 0)
+      relight(apart, x, y, z)
+    }
+    for (let x = -8; x <= 16; x++) for (let y = -4; y <= 6; y++) for (let z = -8; z <= 8; z++) expect(together.get(x, y, z)).toEqual(apart.get(x, y, z))
+    expect(together.get(5, 1, 2).block).toBe(14)
+  })
+
+  test('no positions, no work', () => {
+    expect(relightAll(makeWorld(), [])).toBe(0)
   })
 })

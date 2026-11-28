@@ -16,8 +16,29 @@ const DIRECTIONS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0,
 //           get(x, y, z) -> { block, sky } | null, set(x, y, z, block, sky) }
 // Returns how many positions changed.
 function relight (access, cx, cy, cz, radius = RADIUS) {
-  const n = radius * 2 + 1
-  const size = n * n * n
+  return relightAll(access, [[cx, cy, cz]], radius)
+}
+
+// The same for several changed positions at once: one pass over the box that holds them all, grown by
+// the reach of light. Meant for changes that lie close together (a wall going up, a fire spreading
+// through one tree); the cost is that of the box, not of the number of changes.
+function relightAll (access, positions, radius = RADIUS) {
+  if (positions.length === 0) return 0
+  const min = [Infinity, Infinity, Infinity]
+  const max = [-Infinity, -Infinity, -Infinity]
+  for (const position of positions) {
+    for (let axis = 0; axis < 3; axis++) {
+      min[axis] = Math.min(min[axis], position[axis])
+      max[axis] = Math.max(max[axis], position[axis])
+    }
+  }
+  const ox = min[0] - radius
+  const oy = min[1] - radius
+  const oz = min[2] - radius
+  const nx = max[0] - min[0] + radius * 2 + 1
+  const ny = max[1] - min[1] + radius * 2 + 1
+  const nz = max[2] - min[2] + radius * 2 + 1
+  const size = nx * ny * nz
   const filter = new Uint8Array(size)
   const air = new Uint8Array(size)
   const fixed = new Uint8Array(size)
@@ -25,20 +46,20 @@ function relight (access, cx, cy, cz, radius = RADIUS) {
   const sky = new Uint8Array(size)
   const oldBlock = new Uint8Array(size)
   const oldSky = new Uint8Array(size)
-  const index = (x, y, z) => (y * n + z) * n + x
+  const index = (x, y, z) => (y * nz + z) * nx + x
   const blockQueue = Array.from({ length: 16 }, () => [])
   const skyQueue = Array.from({ length: 16 }, () => [])
 
-  for (let y = 0; y < n; y++) {
-    for (let z = 0; z < n; z++) {
-      for (let x = 0; x < n; x++) {
+  for (let y = 0; y < ny; y++) {
+    for (let z = 0; z < nz; z++) {
+      for (let x = 0; x < nx; x++) {
         const i = index(x, y, z)
-        const wx = cx - radius + x
-        const wy = cy - radius + y
-        const wz = cz - radius + z
+        const wx = ox + x
+        const wy = oy + y
+        const wz = oz + z
         const info = access.info(wx, wy, wz)
         const stored = info ? access.get(wx, wy, wz) : null
-        const onSurface = x === 0 || y === 0 || z === 0 || x === n - 1 || y === n - 1 || z === n - 1
+        const onSurface = x === 0 || y === 0 || z === 0 || x === nx - 1 || y === ny - 1 || z === nz - 1
         if (!info || !stored) {
           // nothing loaded here: it neither holds nor passes light
           fixed[i] = 1
@@ -67,14 +88,17 @@ function relight (access, cx, cy, cz, radius = RADIUS) {
   // them: a position whose light no neighbour could have passed on is a source of that strength. The changed block
   // itself is left out, since its stored light belongs to the block that was there before; and air never
   // glows, so light left over in it (from a change that was not relit) is not taken for a source.
-  const centre = index(radius, radius, radius)
-  for (let y = 1; y < n - 1; y++) {
-    for (let z = 1; z < n - 1; z++) {
-      for (let x = 1; x < n - 1; x++) {
+  const changed = new Uint8Array(size)
+  for (const position of positions) changed[index(position[0] - ox, position[1] - oy, position[2] - oz)] = 1
+  const stepZ = nx
+  const stepY = nx * nz
+  for (let y = 1; y < ny - 1; y++) {
+    for (let z = 1; z < nz - 1; z++) {
+      for (let x = 1; x < nx - 1; x++) {
         const i = index(x, y, z)
         const level = oldBlock[i]
-        if (i === centre || fixed[i] || air[i] || level <= block[i]) continue
-        const around = Math.max(oldBlock[i + 1], oldBlock[i - 1], oldBlock[i + n], oldBlock[i - n], oldBlock[i + n * n], oldBlock[i - n * n])
+        if (changed[i] || fixed[i] || air[i] || level <= block[i]) continue
+        const around = Math.max(oldBlock[i + 1], oldBlock[i - 1], oldBlock[i + stepZ], oldBlock[i - stepZ], oldBlock[i + stepY], oldBlock[i - stepY])
         // ...that is, no neighbour is bright enough for this light to have come from it
         if (around < level + Math.max(1, filter[i])) {
           block[i] = level
@@ -90,15 +114,15 @@ function relight (access, cx, cy, cz, radius = RADIUS) {
       for (let c = 0; c < cells.length; c++) {
         const i = cells[c]
         if (light[i] !== level) continue // raised since it was queued
-        const x = i % n
-        const z = Math.floor(i / n) % n
-        const y = Math.floor(i / (n * n))
+        const x = i % nx
+        const z = Math.floor(i / nx) % nz
+        const y = Math.floor(i / (nx * nz))
         for (const [dx, dy, dz] of DIRECTIONS) {
-          const nx = x + dx
-          const ny = y + dy
-          const nz = z + dz
-          if (nx < 0 || ny < 0 || nz < 0 || nx >= n || ny >= n || nz >= n) continue
-          const j = index(nx, ny, nz)
+          const px = x + dx
+          const py = y + dy
+          const pz = z + dz
+          if (px < 0 || py < 0 || pz < 0 || px >= nx || py >= ny || pz >= nz) continue
+          const j = index(px, py, pz)
           if (fixed[j]) continue
           const passed = (keepFullGoingDown && dy === -1 && level === 15 && filter[j] === 0) ? 15 : level - Math.max(1, filter[j])
           if (passed > light[j]) {
@@ -112,16 +136,16 @@ function relight (access, cx, cy, cz, radius = RADIUS) {
   spread(block, blockQueue, false)
   spread(sky, skyQueue, true)
 
-  let changed = 0
+  let count = 0
   for (let i = 0; i < size; i++) {
     if (fixed[i] || (block[i] === oldBlock[i] && sky[i] === oldSky[i])) continue
-    const x = i % n
-    const z = Math.floor(i / n) % n
-    const y = Math.floor(i / (n * n))
-    access.set(cx - radius + x, cy - radius + y, cz - radius + z, block[i], sky[i])
-    changed++
+    const x = i % nx
+    const z = Math.floor(i / nx) % nz
+    const y = Math.floor(i / (nx * nz))
+    access.set(ox + x, oy + y, oz + z, block[i], sky[i])
+    count++
   }
-  return changed
+  return count
 }
 
-module.exports = { relight, RADIUS }
+module.exports = { relight, relightAll, RADIUS }

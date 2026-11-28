@@ -1,4 +1,4 @@
-const { relight } = require('./lighting')
+const { relight, relightAll } = require('./lighting')
 const { precipitationKind } = require('./precipitation.core')
 const Chunks = require('prismarine-chunk')
 const mcData = require('minecraft-data')
@@ -74,7 +74,8 @@ class World {
     return this.columns[columnKey(x, z)]
   }
 
-  setBlockStateId (pos, stateId) {
+  // relight: false leaves the light as it is (the caller relights, or applies light it was sent)
+  setBlockStateId (pos, stateId, relight = true) {
     const key = columnKey(Math.floor(pos.x / 16) * 16, Math.floor(pos.z / 16) * 16)
 
     const column = this.columns[key]
@@ -84,7 +85,7 @@ class World {
     column.setBlockStateId(posInChunk(pos.floored()), stateId)
     delete this.columnTops[`${Math.floor(pos.x)},${Math.floor(pos.z)}`]
     // The game client relights around a change itself; the server does not send it
-    if (column.skyLightSections) this.relightAround(pos)
+    if (relight && column.skyLightSections) this.relightAround(pos)
 
     return true
   }
@@ -190,7 +191,65 @@ class World {
     const column = this.columnAt(x, z)
     const minY = column?.minY ?? 0
     if (!column || y < minY || y >= minY + (column.worldHeight ?? 256)) return null
-    const stateId = column.getBlockStateId(new Vec3(x & 15, y, z & 15))
+    return this.lightInfoOf(column.getBlockStateId(new Vec3(x & 15, y, z & 15)))
+  }
+
+  // Recompute the light around a changed block (see lighting.js). Returns how many positions changed.
+  // `changes`, when given, collects what was changed as x, y, z, block light, sky light per position
+  relightAround (pos, changes) {
+    const world = this
+    return relight({
+      info: (x, y, z) => world.lightInfo(x, y, z),
+      get: (x, y, z) => world.lightAt(x, y, z),
+      set (x, y, z, block, sky) {
+        world.setLight(x, y, z, block, sky)
+        if (changes) changes.push(x, y, z, block, sky)
+      }
+    }, Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+  }
+
+  // Recompute the light around several changed positions ([x, y, z] each) that lie close together, in
+  // one pass (see relightAll). `changes` collects what changed, as in relightAround.
+  relightPositions (positions, changes) {
+    const world = this
+    return relightAll({
+      info: (x, y, z) => world.lightInfo(x, y, z),
+      get: (x, y, z) => world.lightAt(x, y, z),
+      set (x, y, z, block, sky) {
+        world.setLight(x, y, z, block, sky)
+        if (changes) changes.push(x, y, z, block, sky)
+      }
+    }, positions)
+  }
+
+  // Store the light of one position (a no-op where the chunk is not loaded)
+  setLight (x, y, z, block, sky) {
+    const column = this.columnAt(x, z)
+    if (!column || !column.skyLightSections) return
+    const loc = this.lightPos(x, y, z)
+    column.setBlockLight(loc, block)
+    column.setSkyLight(loc, sky)
+  }
+
+  // The block state at a position; undefined where the chunk is not loaded
+  stateAt (x, y, z) {
+    const column = this.columnAt(x, z)
+    const minY = column?.minY ?? 0
+    if (!column || y < minY || y >= minY + (column.worldHeight ?? 256)) return undefined
+    return column.getBlockStateId(new Vec3(x & 15, y, z & 15))
+  }
+
+  // Whether replacing one block state by another can change the light around it: only when what the
+  // block emits or how much it dampens differs. Most changes do not (a fire ageing, leaves updating
+  // their distance, crops growing, water levels), and those need no relighting at all.
+  changesLight (before, after) {
+    if (before === undefined || before === after) return before !== after
+    const a = this.lightInfoOf(before)
+    const b = this.lightInfoOf(after)
+    return a.emit !== b.emit || a.filter !== b.filter
+  }
+
+  lightInfoOf (stateId) {
     let info = this.lightInfoCache[stateId]
     if (!info) {
       const block = this.blocksByStateId[stateId]
@@ -199,21 +258,6 @@ class World {
       this.lightInfoCache[stateId] = info
     }
     return info
-  }
-
-  // Recompute the light around a changed block (see lighting.js). Returns how many positions changed.
-  relightAround (pos) {
-    const world = this
-    return relight({
-      info: (x, y, z) => world.lightInfo(x, y, z),
-      get: (x, y, z) => world.lightAt(x, y, z),
-      set (x, y, z, block, sky) {
-        const column = world.columnAt(x, z)
-        const loc = world.lightPos(x, y, z)
-        column.setBlockLight(loc, block)
-        column.setSkyLight(loc, sky)
-      }
-    }, Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
   }
 
   getBlock (pos) {

@@ -54,6 +54,15 @@ self.onmessage = ({ data }) => {
   } else if (data.type === 'blockUpdate') {
     const loc = new Vec3(data.pos.x, data.pos.y, data.pos.z).floored()
     world.setBlockStateId(loc, data.stateId)
+  } else if (data.type === 'blockUpdates') {
+    // A batch of changes whose light was worked out once, by the sender: set the states and the light
+    // it found, without relighting here
+    if (!world) return
+    for (const update of data.updates) {
+      world.setBlockStateId(new Vec3(update.pos.x, update.pos.y, update.pos.z).floored(), update.stateId, false)
+    }
+    const light = data.light
+    for (let i = 0; i < light.length; i += 5) world.setLight(light[i], light[i + 1], light[i + 2], light[i + 3], light[i + 4])
   } else if (data.type === 'reset') {
     world = null
     blocksStates = null

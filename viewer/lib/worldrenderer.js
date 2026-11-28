@@ -26,6 +26,11 @@ class WorldRenderer {
     this.blockEntities = new BlockEntities(scene, undefined)
     this.loadedChunks = {}
     this.sectionsOutstanding = new Set()
+    // Infinity: new geometry goes into the scene as it arrives. A number: at most that many vertices
+    // per update(), nearest to nearPoint first (see applyHeldGeometry)
+    this.verticesPerUpdate = Infinity
+    this.heldGeometry = new Map()
+    this.nearPoint = null
     this.renderUpdateEmitter = new EventEmitter()
     this.blockStatesData = undefined
     this.texturesDataUrl = undefined
@@ -68,30 +73,12 @@ class WorldRenderer {
 
       const worker = new Worker(src)
       worker.onmessage = ({ data }) => {
-        if (data.type === 'geometry') {
-          let mesh = this.sectionMeshs[data.key]
-          if (mesh) {
-            this.scene.remove(mesh)
-            dispose3(mesh)
-            delete this.sectionMeshs[data.key]
-          }
-
-          const chunkCoords = data.key.split(',')
-          if (!this.loadedChunks[chunkCoords[0] + ',' + chunkCoords[2]]) return
-
-          const geometry = new THREE.BufferGeometry()
-          geometry.setAttribute('position', new THREE.BufferAttribute(data.geometry.positions, 3))
-          geometry.setAttribute('normal', new THREE.BufferAttribute(data.geometry.normals, 3))
-          geometry.setAttribute('color', new THREE.BufferAttribute(data.geometry.colors, 3))
-          geometry.setAttribute('light', new THREE.BufferAttribute(data.geometry.lights, 2))
-          geometry.setAttribute('uv', new THREE.BufferAttribute(data.geometry.uvs, 2))
-          geometry.setAttribute('animation', new THREE.BufferAttribute(data.geometry.animations, 3))
-          geometry.setIndex(data.geometry.indices)
-
-          mesh = new THREE.Mesh(geometry, this.material)
-          mesh.position.set(data.geometry.sx, data.geometry.sy, data.geometry.sz)
-          this.sectionMeshs[data.key] = mesh
-          this.scene.add(mesh)
+        if (data.type === 'geometry' && this.verticesPerUpdate !== Infinity) {
+          // held back and put in the scene a bounded amount per update(), newest per section, so that
+          // a burst of re-meshed sections cannot make one frame slow (each is a buffer upload)
+          this.heldGeometry.set(data.key, data)
+        } else if (data.type === 'geometry') {
+          this.setSectionGeometry(data)
         } else if (data.type === 'sectionFinished') {
           this.sectionsOutstanding.delete(data.key)
           this.renderUpdateEmitter.emit('update')
@@ -175,6 +162,52 @@ class WorldRenderer {
 
   update () {
     this.uniforms.time.value = performance.now() / 50
+    if (this.heldGeometry.size > 0) this.applyHeldGeometry(this.verticesPerUpdate)
+  }
+
+  // Put a section's new geometry in the scene, replacing what was there
+  setSectionGeometry (data) {
+    let mesh = this.sectionMeshs[data.key]
+    if (mesh) {
+      this.scene.remove(mesh)
+      dispose3(mesh)
+      delete this.sectionMeshs[data.key]
+    }
+
+    const chunkCoords = data.key.split(',')
+    if (!this.loadedChunks[chunkCoords[0] + ',' + chunkCoords[2]]) return
+
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(data.geometry.positions, 3))
+    geometry.setAttribute('normal', new THREE.BufferAttribute(data.geometry.normals, 3))
+    geometry.setAttribute('color', new THREE.BufferAttribute(data.geometry.colors, 3))
+    geometry.setAttribute('light', new THREE.BufferAttribute(data.geometry.lights, 2))
+    geometry.setAttribute('uv', new THREE.BufferAttribute(data.geometry.uvs, 2))
+    geometry.setAttribute('animation', new THREE.BufferAttribute(data.geometry.animations, 3))
+    geometry.setIndex(data.geometry.indices)
+
+    mesh = new THREE.Mesh(geometry, this.material)
+    mesh.position.set(data.geometry.sx, data.geometry.sy, data.geometry.sz)
+    this.sectionMeshs[data.key] = mesh
+    this.scene.add(mesh)
+  }
+
+  // Put held geometry in the scene, the sections nearest `near` first, up to a number of vertices
+  // (Infinity: all of it). Only used when verticesPerUpdate has been set.
+  applyHeldGeometry (maxVertices = Infinity, near = this.nearPoint) {
+    let held = [...this.heldGeometry.values()]
+    if (maxVertices !== Infinity && near) {
+      const distance = (data) => Math.hypot(data.geometry.sx - near.x, data.geometry.sy - near.y, data.geometry.sz - near.z)
+      held = held.map((data) => ({ data, d: distance(data) })).sort((a, b) => a.d - b.d).map((entry) => entry.data)
+    }
+    let vertices = 0
+    for (const data of held) {
+      this.heldGeometry.delete(data.key)
+      this.setSectionGeometry(data)
+      vertices += data.geometry.positions.length / 3
+      if (vertices >= maxVertices) break
+    }
+    return this.heldGeometry.size
   }
 
   addColumn (x, z, chunk) {
@@ -263,6 +296,42 @@ class WorldRenderer {
         }
       }
     }
+  }
+
+  // Apply a batch of block changes whose light the caller has already worked out. `light` lists the
+  // changed light as x, y, z, block, sky per position. Each section is re-meshed once however many of
+  // the changes touch it: a section holding a changed block or changed light, or bordering one.
+  applyBlockUpdates (updates, light = []) {
+    if (updates.length === 0 && light.length === 0) return
+    const lightArray = Int32Array.from(light)
+    for (const worker of this.workers) {
+      worker.postMessage({ type: 'blockUpdates', updates, light: lightArray })
+    }
+    const dirty = new Map()
+    const touch = (x, y, z) => {
+      const sx = Math.floor(x / 16) * 16
+      const sy = Math.floor(y / 16) * 16
+      const sz = Math.floor(z / 16) * 16
+      if (sy < this.minY || sy >= this.minY + this.worldHeight) return
+      const key = `${sx},${sy},${sz}`
+      if (!dirty.has(key)) dirty.set(key, [sx, sy, sz])
+    }
+    const around = (x, y, z) => {
+      touch(x, y, z)
+      // a face shows the light, and is culled by the block, of the next position over
+      if ((x & 15) === 0) touch(x - 1, y, z)
+      if ((x & 15) === 15) touch(x + 1, y, z)
+      if ((y & 15) === 0) touch(x, y - 1, z)
+      if ((y & 15) === 15) touch(x, y + 1, z)
+      if ((z & 15) === 0) touch(x, y, z - 1)
+      if ((z & 15) === 15) touch(x, y, z + 1)
+    }
+    for (const update of updates) around(Math.floor(update.pos.x), Math.floor(update.pos.y), Math.floor(update.pos.z))
+    for (let i = 0; i < light.length; i += 5) around(light[i], light[i + 1], light[i + 2])
+    for (const [sx, sy, sz] of dirty.values()) {
+      if (this.loadedChunks[`${sx},${sz}`]) this.setSectionDirty(new Vec3(sx, sy, sz))
+    }
+    return dirty.size
   }
 
   setSectionDirty (pos, value = true) {

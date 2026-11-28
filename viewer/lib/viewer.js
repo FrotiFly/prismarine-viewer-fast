@@ -130,6 +130,7 @@ class Viewer {
     const { isBlockEntity } = require('./blockEntities')
     const world = new World(this.version)
     this.localWorld = world
+    this.relightQueue = new Map()
     this.lightSource = {
       lightAt: (pos) => world.lightAt(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z)),
       precipitationAt: (x, z) => world.precipitationAt(x, z)
@@ -140,17 +141,8 @@ class Viewer {
         for (const found of world.blockEntitiesIn(x, z, isBlockEntity)) this.world.blockEntities.setBlock(found.pos, found.name, found.properties)
       },
       unloadChunk: ({ x, z }) => world.removeColumn(x, z),
-      blockUpdate: ({ pos, stateId }) => {
-        const at = new Vec3(pos.x, pos.y, pos.z)
-        const before = world.columnAt(at.x, at.z) ? world.getBlock(at)?.name : undefined
-        world.setBlockStateId(at, stateId)
-        const after = world.blocksByStateId[stateId]
-        if (before && isBlockEntity(before)) this.world.blockEntities.removeBlock(pos)
-        if (after && isBlockEntity(after.name)) {
-          const block = world.getBlock(at)
-          this.world.blockEntities.setBlock(pos, after.name, block?.getProperties ? block.getProperties() : {})
-        }
-      },
+      blockUpdate: (update) => this.applyBlockUpdates([update]),
+      blockUpdates: (updates) => this.applyBlockUpdates(updates),
       // the server's own light for a column (ClientboundLightUpdatePacket), applied to the copy and
       // passed on to the mesher
       lightPacket: (packet) => {
@@ -164,6 +156,66 @@ class Viewer {
         this.world.updateColumnLight(x, z, column.toJson(), lightSections(packet.skyLightMask, packet.blockLightMask, packet.emptySkyLightMask, packet.emptyBlockLightMask))
       }
     }
+  }
+
+  // Apply block changes to the viewer's own world copy and to the mesher, as one batch (needs
+  // useLocalWorld). The blocks change at once. Light is recomputed here, not in every mesher worker, and
+  // not at once: the changes that can alter light are noted, and relightPending() works them off, so
+  // that a flood of changes costs bounded time per call and nearby changes are relit together.
+  applyBlockUpdates (updates) {
+    const world = this.localWorld
+    const { isBlockEntity } = require('./blockEntities')
+    const applied = []
+    let noted = 0
+    for (const update of updates) {
+      const x = Math.floor(update.pos.x)
+      const y = Math.floor(update.pos.y)
+      const z = Math.floor(update.pos.z)
+      const before = world.stateAt(x, y, z)
+      if (before === undefined || before === update.stateId) continue // not loaded here, or no change
+      const at = new Vec3(x, y, z)
+      world.setBlockStateId(at, update.stateId, false)
+      applied.push({ pos: { x, y, z }, stateId: update.stateId })
+      if (world.changesLight(before, update.stateId)) {
+        // grouped by the 16-block cell they lie in, so that a group is relit in one pass
+        const cell = `${x >> 4},${y >> 4},${z >> 4}`
+        let group = this.relightQueue.get(cell)
+        if (!group) {
+          group = new Map()
+          this.relightQueue.set(cell, group)
+        }
+        group.set(`${x},${y},${z}`, [x, y, z])
+        noted++
+      }
+      const was = world.blocksByStateId[before]
+      const now = world.blocksByStateId[update.stateId]
+      if (was && isBlockEntity(was.name)) this.world.blockEntities.removeBlock({ x, y, z })
+      if (now && isBlockEntity(now.name)) {
+        const block = world.getBlock(at)
+        this.world.blockEntities.setBlock({ x, y, z }, now.name, block?.getProperties ? block.getProperties() : {})
+      }
+    }
+    this.world.applyBlockUpdates(applied, [])
+    return { applied: applied.length, relit: noted }
+  }
+
+  // Relight around noted block changes for at most `budgetMs`, the groups nearest `near` ({x, y, z},
+  // default the camera) first, and hand the new light to the mesher. Returns how many groups remain.
+  relightPending (budgetMs = Infinity, near = this.camera.position) {
+    if (!this.relightQueue || this.relightQueue.size === 0) return 0
+    const until = performance.now() + budgetMs
+    const order = [...this.relightQueue.keys()].map((cell) => {
+      const [cx, cy, cz] = cell.split(',').map(Number)
+      return { cell, distance: Math.hypot(cx * 16 + 8 - near.x, cy * 16 + 8 - near.y, cz * 16 + 8 - near.z) }
+    }).sort((a, b) => a.distance - b.distance)
+    for (const { cell } of order) {
+      const light = []
+      this.localWorld.relightPositions([...this.relightQueue.get(cell).values()], light)
+      this.relightQueue.delete(cell)
+      this.world.applyBlockUpdates([], light)
+      if (performance.now() >= until) break
+    }
+    return this.relightQueue.size
   }
 
   // The colour entity materials are multiplied by at a position: the lightmap there, with the colour
@@ -203,9 +255,12 @@ class Viewer {
       this.world.updateColumnLight(x, z, chunk, sections)
     })
 
-    emitter.on('blockUpdate', ({ pos, stateId }) => {
-      this.setBlockStateId(new Vec3(pos.x, pos.y, pos.z), stateId)
-    })
+    // (with its own world copy the viewer applies block changes itself, in applyBlockUpdates)
+    if (!this.localWorld) {
+      emitter.on('blockUpdate', ({ pos, stateId }) => {
+        this.setBlockStateId(new Vec3(pos.x, pos.y, pos.z), stateId)
+      })
+    }
 
     emitter.on('blockEntity', ({ pos, name, properties }) => {
       this.world.blockEntities.setBlock(pos, name, properties)
