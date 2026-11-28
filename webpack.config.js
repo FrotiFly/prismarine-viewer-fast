@@ -18,7 +18,10 @@ const indexConfig = {
   },
   resolve: {
     fallback: {
-      zlib: false
+      zlib: false,
+      // only reached in Node (behind process.platform checks): looking up texture files on disk
+      path: false,
+      fs: false
     }
   },
   module: {
@@ -42,6 +45,11 @@ const indexConfig = {
       // eslint-disable-next-line
       /viewer[\/|\\]lib[\/|\\]utils/,
       './utils.web.js'
+    ),
+    new webpack.NormalModuleReplacementPlugin(
+      // eslint-disable-next-line
+      /^\.[\/|\\]world$/,
+      './world.web.js'
     )
     // new BundleAnalyzerPlugin()
   ],
