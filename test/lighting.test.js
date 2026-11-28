@@ -8,7 +8,7 @@ function makeWorld ({ sky = 0 } = {}) {
   const key = (x, y, z) => `${x},${y},${z}`
   return {
     setBlock: (x, y, z, emit, filter) => blocks.set(key(x, y, z), { emit, filter }),
-    info: (x, y, z) => blocks.get(key(x, y, z)) ?? { emit: 0, filter: 0 },
+    info: (x, y, z) => blocks.get(key(x, y, z)) ?? { emit: 0, filter: 0, air: true },
     get: (x, y, z) => light.get(key(x, y, z)) ?? { block: 0, sky },
     set: (x, y, z, block, skyLight) => light.set(key(x, y, z), { block, sky: skyLight })
   }
@@ -66,15 +66,23 @@ describe('relight', () => {
 
   test('a block that glows without the data saying so is taken from the light already there', () => {
     const world = makeWorld()
-    // light as the server left it around an unlisted source of strength 7 at (3, 0, 0)
+    world.setBlock(3, 0, 0, 0, 0) // a lichen-like block: no emission in the data
+    // light as the server left it around it, at strength 7
     world.set(3, 0, 0, 7, 0)
     world.set(4, 0, 0, 6, 0)
     world.set(2, 0, 0, 6, 0)
-    const learned = []
-    relight({ ...world, learnEmission: (x, y, z, level) => learned.push([x, y, z, level]) }, 0, 0, 0)
+    relight(world, 0, 0, 0)
     expect(world.get(3, 0, 0).block).toBe(7)
     expect(world.get(0, 0, 0).block).toBe(4)
-    expect(learned).toEqual([[3, 0, 0, 7]])
+  })
+
+  test('light left over in air is not taken for a source', () => {
+    const world = makeWorld()
+    world.set(3, 0, 0, 13, 0) // stale light where a torch once stood
+    world.set(4, 0, 0, 12, 0)
+    relight(world, 0, 0, 0)
+    expect(world.get(3, 0, 0).block).toBe(0)
+    expect(world.get(4, 0, 0).block).toBe(0)
   })
 
   test('the changed block itself is never taken for such a source', () => {

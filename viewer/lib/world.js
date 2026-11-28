@@ -130,7 +130,8 @@ class World {
     let info = this.lightInfoCache[stateId]
     if (!info) {
       const block = this.blocksByStateId[stateId]
-      info = { emit: block?.emitLight ?? 0, filter: block?.filterLight ?? 0 }
+      const name = block?.name
+      info = { emit: block?.emitLight ?? 0, filter: block?.filterLight ?? 0, air: name === undefined || name === 'air' || name === 'cave_air' || name === 'void_air' }
       this.lightInfoCache[stateId] = info
     }
     return info
@@ -141,12 +142,6 @@ class World {
     const world = this
     return relight({
       info: (x, y, z) => world.lightInfo(x, y, z),
-      // remember what a glowing state emits, so that placing one later lights up too
-      learnEmission (x, y, z, level) {
-        const column = world.columnAt(x, z)
-        const stateId = column.getBlockStateId(new Vec3(x & 15, y, z & 15))
-        world.lightInfoCache[stateId] = { emit: level, filter: world.lightInfo(x, y, z).filter }
-      },
       get: (x, y, z) => world.lightAt(x, y, z),
       set (x, y, z, block, sky) {
         const column = world.columnAt(x, z)

@@ -12,13 +12,14 @@
 const RADIUS = 16
 const DIRECTIONS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
 
-// access: { info(x, y, z) -> { emit, filter } | null where nothing is loaded,
+// access: { info(x, y, z) -> { emit, filter, air } | null where nothing is loaded,
 //           get(x, y, z) -> { block, sky } | null, set(x, y, z, block, sky) }
 // Returns how many positions changed.
 function relight (access, cx, cy, cz, radius = RADIUS) {
   const n = radius * 2 + 1
   const size = n * n * n
   const filter = new Uint8Array(size)
+  const air = new Uint8Array(size)
   const fixed = new Uint8Array(size)
   const block = new Uint8Array(size)
   const sky = new Uint8Array(size)
@@ -45,6 +46,7 @@ function relight (access, cx, cy, cz, radius = RADIUS) {
           continue
         }
         filter[i] = info.filter
+        air[i] = info.air ? 1 : 0
         oldBlock[i] = stored.block
         oldSky[i] = stored.sky
         if (onSurface) {
@@ -63,20 +65,20 @@ function relight (access, cx, cy, cz, radius = RADIUS) {
   // Some blocks glow only in certain states (glow lichen, lit furnaces and lamps, cave vines with
   // berries) and the block data gives one emission per block. The light the server computed shows
   // them: a position whose light no neighbour could have passed on is a source of that strength. The changed block
-  // itself is left out, since its stored light belongs to the block that was there before.
+  // itself is left out, since its stored light belongs to the block that was there before; and air never
+  // glows, so light left over in it (from a change that was not relit) is not taken for a source.
   const centre = index(radius, radius, radius)
   for (let y = 1; y < n - 1; y++) {
     for (let z = 1; z < n - 1; z++) {
       for (let x = 1; x < n - 1; x++) {
         const i = index(x, y, z)
         const level = oldBlock[i]
-        if (i === centre || fixed[i] || level <= block[i]) continue
+        if (i === centre || fixed[i] || air[i] || level <= block[i]) continue
         const around = Math.max(oldBlock[i + 1], oldBlock[i - 1], oldBlock[i + n], oldBlock[i - n], oldBlock[i + n * n], oldBlock[i - n * n])
         // ...that is, no neighbour is bright enough for this light to have come from it
         if (around < level + Math.max(1, filter[i])) {
           block[i] = level
           blockQueue[level].push(i)
-          if (access.learnEmission) access.learnEmission(cx - radius + x, cy - radius + y, cz - radius + z, level)
         }
       }
     }

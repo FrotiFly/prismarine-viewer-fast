@@ -341,6 +341,7 @@ function renderElement (world, cursor, element, doAO, attr, globalMatrix, global
       attr.animations.push(eFace.texture.frames || 1, eFace.texture.frametime || 1, eFace.texture.framestep || 0)
 
       let light = 1
+      let vertexLight = faceLight
       if (doAO) {
         const dx = pos[0] * 2 - 1
         const dy = pos[1] * 2 - 1
@@ -348,23 +349,35 @@ function renderElement (world, cursor, element, doAO, attr, globalMatrix, global
         const cornerDir = matmul3(globalMatrix, [dx, dy, dz])
         const side1Dir = matmul3(globalMatrix, [dx * mask1[0], dy * mask1[1], dz * mask1[2]])
         const side2Dir = matmul3(globalMatrix, [dx * mask2[0], dy * mask2[1], dz * mask2[2]])
-        const side1 = world.getBlock(cursor.offset(...side1Dir))
-        const side2 = world.getBlock(cursor.offset(...side2Dir))
-        const corner = world.getBlock(cursor.offset(...cornerDir))
+        const side1Pos = cursor.offset(...side1Dir)
+        const side2Pos = cursor.offset(...side2Dir)
+        const side1 = world.getBlock(side1Pos)
+        const side2 = world.getBlock(side2Pos)
 
         const side1Block = (side1 && side1.isCube) ? 1 : 0
         const side2Block = (side2 && side2.isCube) ? 1 : 0
+        // The game does not look round a corner closed on both sides: it stands in the first side for it
+        // (ModelBlockRenderer's ambient occlusion)
+        const cornerPos = (side1Block && side2Block) ? side1Pos : cursor.offset(...cornerDir)
+        const corner = world.getBlock(cornerPos)
         const cornerBlock = (corner && corner.isCube) ? 1 : 0
 
-        // TODO: correctly interpolate ao light based on pos (evaluate once for each corner of the block)
-
-        const ao = (side1Block && side2Block) ? 0 : (3 - (side1Block + side2Block + cornerBlock))
-        light = (ao + 1) / 4
-        aos.push(ao)
+        // Smooth lighting as the game does it. Each vertex of a face averages four spaces: the one the
+        // face looks into and the three around the vertex beside it. Brightness: a full cube shades at
+        // 0.2 and anything else at 1 (BlockBehaviour.getShadeBrightness). Light: block and sky light are
+        // averaged separately, a space with none taking the face's own so that walls do not darken it.
+        light = (1 + (side1Block ? 0.2 : 1) + (side2Block ? 0.2 : 1) + (cornerBlock ? 0.2 : 1)) / 4
+        const l1 = lightAt(world, side1Pos)
+        const l2 = lightAt(world, side2Pos)
+        const l3 = lightAt(world, cornerPos)
+        const blend = (i) => (faceLight[i] + (l1[i] || faceLight[i]) + (l2[i] || faceLight[i]) + (l3[i] || faceLight[i])) / 4
+        vertexLight = [blend(0), blend(1)]
+        // which diagonal the quad is split along still follows how enclosed each corner is
+        aos.push((side1Block && side2Block) ? 0 : (3 - (side1Block + side2Block + cornerBlock)))
       }
 
       attr.colors.push(tint[0] * light, tint[1] * light, tint[2] * light)
-      attr.lights.push(faceLight[0], faceLight[1])
+      attr.lights.push(vertexLight[0], vertexLight[1])
     }
 
     if (doAO && aos[0] + aos[3] >= aos[1] + aos[2]) {
