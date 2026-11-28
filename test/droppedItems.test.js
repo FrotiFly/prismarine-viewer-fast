@@ -97,3 +97,61 @@ describe('dropped items', () => {
     expect(entities.items[1]).toBeUndefined()
   })
 })
+
+describe('a block as an item, without the game\'s own item models', () => {
+  const { blockItemModel, blockItemGeometry } = require('../viewer/lib/entity/Item')
+  const tile = (u) => ({ u, v: 0, su: 0.1, sv: 0.1 })
+  const cube = (textures) => ({ elements: [{ from: [0, 0, 0], to: [16, 16, 16], faces: Object.fromEntries(Object.entries(textures).map(([face, u]) => [face, { texture: tile(u) }])) }] })
+  const log = cube({ up: 0.5, down: 0.5, north: 0.2, south: 0.2, west: 0.2, east: 0.2 })
+
+  test('the block\'s model as it stands by default: a log upright, a furnace not turned', () => {
+    const states = {
+      oak_log: { variants: { 'axis=x': { model: cube({ up: 0.2 }), x: 90, y: 90 }, 'axis=y': { model: log }, 'axis=z': { model: cube({ up: 0.2 }), x: 90 } } },
+      furnace: { variants: { 'facing=east,lit=false': { model: log, y: 90 }, 'facing=north,lit=false': { model: log } } },
+      fence: { multipart: [] },
+      air: { variants: { '': { model: { elements: [] } } } }
+    }
+    expect(blockItemModel(states, 'oak_log')).toBe(log)
+    expect(blockItemModel(states, 'furnace')).toBe(states.furnace.variants['facing=north,lit=false'].model)
+    expect(blockItemModel(states, 'fence')).toBe(null)
+    expect(blockItemModel(states, 'air')).toBe(null)
+    expect(blockItemModel(states, 'nothing')).toBe(null)
+  })
+
+  test('every face has its own texture: a log\'s ends are not its sides', () => {
+    const geometry = blockItemGeometry(log)
+    const normal = geometry.getAttribute('normal')
+    const uv = geometry.getAttribute('uv')
+    expect(normal.count).toBe(24)
+    for (let i = 0; i < normal.count; i++) {
+      const end = normal.getY(i) !== 0
+      // (the end's tile starts at u 0.5, the bark's at 0.2; each is 0.1 wide)
+      expect(uv.getX(i)).toBeGreaterThanOrEqual(end ? 0.4999 : 0.1999)
+      expect(uv.getX(i)).toBeLessThanOrEqual(end ? 0.6001 : 0.3001)
+    }
+    // one block across around its middle
+    geometry.computeBoundingBox()
+    expect(geometry.boundingBox.min.toArray()).toEqual([-0.5, -0.5, -0.5])
+    expect(geometry.boundingBox.max.toArray()).toEqual([0.5, 0.5, 0.5])
+    expect(geometry.getIndex().count).toBe(36)
+  })
+})
+
+describe('how far off an entity is drawn (Entity.shouldRenderAtSqrDistance)', () => {
+  const { drawDistance } = require('../viewer/lib/entities')
+  const gameModels = require('../viewer/lib/gameModels')
+  afterAll(() => gameModels.setGameModels(null))
+
+  test('64 times the mean side of its box, stretched by the view scale', () => {
+    expect(drawDistance('item', 0.25, 0.25)).toBe(16)
+    expect(drawDistance('cow', 0.9, 1.4)).toBeCloseTo((0.9 + 0.9 + 1.4) / 3 * 64)
+    expect(drawDistance('item', 0.25, 0.25, 2.5)).toBe(40)
+  })
+
+  test('what the game itself answered for the type, where its models file says', () => {
+    gameModels.setGameModels({ cubes: [], entities: { item_frame: { far: 4096, layers: [] }, item: { far: 16, layers: [] } }, blocks: {}, blockModels: [] })
+    expect(drawDistance('item_frame', 0.5, 0.5)).toBe(4096)
+    expect(drawDistance('item', 0.25, 0.25)).toBe(16)
+    expect(drawDistance('unknown', 1, 1)).toBe(64)
+  })
+})

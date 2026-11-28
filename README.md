@@ -200,8 +200,11 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   pots, hanging signs, lecterns' and enchanting tables' books, beds, chests, signs, shulker boxes;
   dropped items and items in frames under the game's pose for that display; armour on whoever wears it.
   All under the game's two fixed lights (`light.glsl`) and the lightmap where they stand.
-  Without the file: an older built-in set of entity shapes, and beds, chests, signs and shulker boxes
-  written out from the game's model definitions (`viewer/lib/javaModel.js`).
+  Without the file: an older built-in set of entity shapes; beds, chests, signs and shulker boxes
+  written out from the game's model definitions (`viewer/lib/javaModel.js`); a block item drawn from
+  the block's own model, each face with its texture, at the scale of `models/block/block.json`.
+  Entities are not drawn beyond the distance the game draws them to (`Entity.shouldRenderAtSqrDistance`:
+  a dropped item is gone at 16 blocks), which the file gives per type.
 - **Light follows the world.** The server sends light only for chunks on the edge of view; elsewhere the
   game client relights around a block change itself, and so does the viewer (`viewer/lib/lighting.js`).
 - **Weather.** Rain and thunder grey the sky and dim the light (`WeatherAttributes`); rain and snow are

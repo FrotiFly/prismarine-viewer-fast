@@ -75,6 +75,71 @@ function spriteGeometry (pixels, size, depth) {
   return geometry
 }
 
+// The model a block's item is drawn with, from the prepared block states: the block's own model as it
+// stands by default (a log upright: its item model is the block's, models/item/<name>.json), or null for
+// a block drawn from parts (a fence) or without a shape of its own.
+function blockItemModel (blocksStates, itemName) {
+  const state = blocksStates[itemName]
+  if (!state || !state.variants) return null
+  const one = (variant) => (variant instanceof Array ? variant[0] : variant)
+  const entries = Object.entries(state.variants)
+  const chosen = entries.find(([key]) => /(^|,)axis=y(,|$)/.test(key)) ?? entries.find(([, variant]) => !one(variant).x && !one(variant).y) ?? entries[0]
+  const model = chosen && one(chosen[1]).model
+  return model && model.elements && model.elements.length > 0 ? model : null
+}
+
+/**
+ * A block model as an item: every element's every face with that face's own texture (a log's ends and
+ * its bark, a furnace's front), one block across around its middle. Positions in blocks, texture
+ * coordinates into the block atlas (the faces' tiles, as the prepared states have them).
+ */
+function blockItemGeometry (model) {
+  const { elemFaces } = require('../models')
+  const positions = []
+  const normals = []
+  const uvs = []
+  const indices = []
+  for (const element of model.elements) {
+    for (const [name, face] of Object.entries(element.faces)) {
+      const { dir, corners } = elemFaces[name]
+      const tile = face.texture
+      const first = positions.length / 3
+      for (const corner of corners) {
+        positions.push(
+          (corner[0] ? element.to[0] : element.from[0]) / 16 - 0.5,
+          (corner[1] ? element.to[1] : element.from[1]) / 16 - 0.5,
+          (corner[2] ? element.to[2] : element.from[2]) / 16 - 0.5)
+        normals.push(dir[0], dir[1], dir[2])
+        uvs.push(tile.u + corner[3] * tile.su, tile.v + corner[4] * tile.sv)
+      }
+      indices.push(first, first + 1, first + 2, first + 2, first + 1, first + 3)
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geometry.setIndex(indices)
+  return geometry
+}
+
+let atlasTextures = {}
+// The block atlas as a texture for item models (rows from the top, as the tiles' coordinates count)
+function blockAtlas (version, cb) {
+  if (atlasTextures[version]) return cb(atlasTextures[version])
+  loadTexture(`textures/${version}.png`, loaded => {
+    if (!atlasTextures[version]) {
+      const texture = new THREE.Texture(loaded.image)
+      texture.magFilter = THREE.NearestFilter
+      texture.minFilter = THREE.NearestFilter
+      texture.flipY = false
+      texture.needsUpdate = true
+      atlasTextures = { ...atlasTextures, [version]: texture }
+    }
+    cb(atlasTextures[version])
+  })
+}
+
 /**
  * A dropped item of `itemName`. The mesh stays empty until the version's texture index and the texture
  * have loaded; an item the index has no usable texture for gets `fallback()` instead. Disposing the group
@@ -136,24 +201,50 @@ function getItemMesh (itemName, version, fallback, display = 'ground') {
     }
     const isBlock = /^(minecraft:)?block\//.test(texture)
     const size = pose ? 1 : (isBlock ? BLOCK_SCALE : FLAT_SCALE) * (ground ? 1 : 2)
-    const path = texturePath(version, texture)
-    loadPixels(path, pixels => loadTexture(path, map => {
-      if (disposed) return
-      map.magFilter = THREE.NearestFilter
-      map.minFilter = THREE.NearestFilter
-      const geometry = isBlock && !pose ? new THREE.BoxGeometry(size, size, size) : spriteGeometry(pixels, size, size * FLAT_DEPTH)
-      const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ map, transparent: true, alphaTest: 0.1 }))
-      if (pose) {
+    if (isBlock && !pose) {
+      // Without the game's own item models: the block's model, each face with its own texture, at the
+      // scale models/block/block.json gives the display (a quarter on the ground, raised three
+      // sixteenths; a half in a frame). One texture on a plain box, as this used to be drawn, put a
+      // log's end grain on all six sides. (Tinted faces, a grass block's top, are left untinted here.)
+      loadJSON(`blocksStates/${version}.json`, blocksStates => {
+        if (disposed) return
+        const model = blockItemModel(blocksStates, itemName)
+        if (!model) return boxItem()
+        blockAtlas(version, map => {
+          if (disposed) return
+          const mesh = new THREE.Mesh(blockItemGeometry(model), new THREE.MeshLambertMaterial({ map, transparent: true, alphaTest: 0.1 }))
+          mesh.scale.setScalar(size)
+          if (ground) mesh.position.y = 3 / 16
+          // (the pivot is turned half round for a framed sprite; a block's fixed display is not turned)
+          else mesh.rotation.y = Math.PI
+          attach(pivot, mesh)
+          rest()
+        })
+      })
+      return
+    }
+    boxItem()
+
+    function boxItem () {
+      const path = texturePath(version, texture)
+      loadPixels(path, pixels => loadTexture(path, map => {
+        if (disposed) return
+        map.magFilter = THREE.NearestFilter
+        map.minFilter = THREE.NearestFilter
+        const geometry = isBlock && !pose ? new THREE.BoxGeometry(size, size, size) : spriteGeometry(pixels, size, size * FLAT_DEPTH)
+        const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ map, transparent: true, alphaTest: 0.1 }))
+        if (pose) {
         // (the sprite as the game's item model has it, under the game's pose for this display)
-        mesh.matrixAutoUpdate = false
-        mesh.matrix.copy(pose)
-        attach(pivot, mesh)
-        rest()
-      } else {
-        attach(pivot, mesh)
-        if (group.item) group.item.size = size
-      }
-    }))
+          mesh.matrixAutoUpdate = false
+          mesh.matrix.copy(pose)
+          attach(pivot, mesh)
+          rest()
+        } else {
+          attach(pivot, mesh)
+          if (group.item) group.item.size = size
+        }
+      }))
+    }
   })
 
   return group
@@ -171,4 +262,4 @@ function animateItem (mesh, ticks, still = false) {
   item.pivot.rotation.y = age / 20 + offset
 }
 
-module.exports = { getItemMesh, animateItem }
+module.exports = { getItemMesh, animateItem, blockItemModel, blockItemGeometry }

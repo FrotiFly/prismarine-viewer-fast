@@ -53,6 +53,12 @@ function gameModelBox (key) {
   return data && data.entities[key] ? data.entities[key].box : undefined
 }
 
+// How far off, in blocks, the game still draws the entity under a key at a view scale of 1
+// (Entity.shouldRenderAtSqrDistance as the game itself answered it); undefined when the file does not say
+function gameModelFar (key) {
+  return data && data.entities[key] ? data.entities[key].far : undefined
+}
+
 // The names of a type's variants in the file (`type#name`), in the registry's order (alphabetical, which
 // is the order the server numbers a data pack registry's members in)
 function variantNames (type) {
@@ -451,4 +457,4 @@ function gameBlockMesh (name, properties, version) {
   return mesh
 }
 
-module.exports = { gameBlockNames, faceGameModel, gameItem, gameItemMesh, gameItemPose, addArmour, loadGameModels, setGameModels, hasGameModel, gameModelBox, variantNames, gameEntityMesh, poseGameModel, rotateGameModelPart, hasGameBlockModel, gameBlockMesh, blockStateKey, texturePath, texturesPending, WALK_CYCLE }
+module.exports = { gameModelFar, gameBlockNames, faceGameModel, gameItem, gameItemMesh, gameItemPose, addArmour, loadGameModels, setGameModels, hasGameModel, gameModelBox, variantNames, gameEntityMesh, poseGameModel, rotateGameModelPart, hasGameBlockModel, gameBlockMesh, blockStateKey, texturePath, texturesPending, WALK_CYCLE }

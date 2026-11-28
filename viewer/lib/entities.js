@@ -4,7 +4,7 @@ const TWEEN = require('@tweenjs/tween.js')
 const Entity = require('./entity/Entity')
 const { getItemMesh, animateItem } = require('./entity/Item')
 const { dispose3 } = require('./dispose')
-const { hasGameModel, gameModelBox, variantNames, gameEntityMesh, poseGameModel, rotateGameModelPart, addArmour, faceGameModel } = require('./gameModels')
+const { hasGameModel, gameModelFar, gameModelBox, variantNames, gameEntityMesh, poseGameModel, rotateGameModelPart, addArmour, faceGameModel } = require('./gameModels')
 
 const { createCanvas } = require('canvas')
 
@@ -59,6 +59,18 @@ function gameModelKey (name, meta = {}) {
   }
   const keys = [...looks.map(look => name + look + baby), ...looks.map(look => name + look), name + baby, name]
   return keys.find(hasGameModel)
+}
+
+/**
+ * How far off an entity is still drawn, in blocks, as the game decides it (Entity.shouldRenderAtSqrDistance):
+ * what the game's models file says for its type where there is one, else the rule most types have, 64
+ * times the mean side of its box. Times `viewScale` (Options: the render distance over 8 chunks, held
+ * between 1 and 2.5, times the Entity Distance setting). A dropped item, a quarter of a block across,
+ * is gone at 16 blocks.
+ */
+function drawDistance (name, width, height, viewScale = 1) {
+  const far = (name && gameModelFar(name)) ?? ((2 * (width ?? 1) + (height ?? 1)) / 3) * 64
+  return far * viewScale
 }
 
 // Entities that hang on a block: the server sends the block they are in, not where they are
@@ -286,6 +298,8 @@ class Entities {
     this.nameTags = true
     // true holds dropped items at the start of their spin and bob (for comparing pictures)
     this.stillItems = false
+    // Entity.viewScale: stretches how far off entities are drawn (see drawDistance)
+    this.viewScale = 1
   }
 
   setVersion (version) {
@@ -299,7 +313,11 @@ class Entities {
     const ticks = (now - this.lastAnimate) / 50
     this.lastAnimate = now
     if (camera) {
-      for (const mesh of Object.values(this.entities)) if (mesh.gameModel) faceGameModel(mesh, camera)
+      for (const mesh of Object.values(this.entities)) {
+        if (mesh.gameModel) faceGameModel(mesh, camera)
+        // (not drawn beyond its type's distance, as in the game)
+        if (mesh.drawFar !== undefined) mesh.visible = mesh.position.distanceTo(camera.position) < mesh.drawFar * this.viewScale
+      }
     }
     if (ticks === 0) return
     for (const mesh of Object.values(this.entities)) {
@@ -377,6 +395,8 @@ class Entities {
       const mesh = getEntityMesh(entity, this.scene, this.version)
       if (!mesh) return
       mesh.itemName = entity.itemName
+      // (by the model it was given where it has one: a painting's distance goes by its size)
+      if (entity.name !== 'player') mesh.drawFar = drawDistance(mesh.modelKey ?? entity.name, entity.width, entity.height)
       mesh.head = mesh.getObjectByName ? mesh.getObjectByName('head') : undefined
       // AvatarRenderer.scale: the game draws players at 15/16 of their model
       if (entity.name === 'player' && mesh.scale) mesh.scale.setScalar(0.9375)
@@ -431,4 +451,4 @@ class Entities {
   }
 }
 
-module.exports = { Entities, gameModelKey, hangingPosition }
+module.exports = { Entities, gameModelKey, hangingPosition, drawDistance }

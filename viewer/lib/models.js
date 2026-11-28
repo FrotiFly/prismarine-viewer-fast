@@ -976,4 +976,4 @@ function getModelVariants (block, blockStates) {
   return { slots: [], multipart: false }
 }
 
-module.exports = { getSectionGeometry, cardinalShade, rescaleRotation, insetUv, fluidFlow, ownFluidHeight }
+module.exports = { getSectionGeometry, cardinalShade, rescaleRotation, insetUv, fluidFlow, ownFluidHeight, elemFaces }

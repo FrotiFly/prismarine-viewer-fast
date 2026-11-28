@@ -68,6 +68,8 @@ class Viewer {
     this.cameraBiome = this.biomeAtCamera()
     const env = timeline ? computeEnvironment({ ...this.environmentInputs, biome: this.biomeColors?.[this.cameraBiome] }) : { ...DAYLIGHT, rain, thunder }
     this.environment = env
+    // Options.updateEntityViewScale: render distance over 8 chunks, between 1 and 2.5 (Entity Distance at 100%)
+    if (fogDistance) this.entities.viewScale = Math.min(2.5, Math.max(1, fogDistance / 16 / 8))
     this.fogSettings = fogDistance ? { renderDistance: fogDistance / 16, flat, waterVision, minY: this.world.minY } : null
     this.world.setEnvironment(env)
     this.world.setSmoothLighting(smoothLighting)
