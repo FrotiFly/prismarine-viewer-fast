@@ -360,6 +360,71 @@ function isEnclosed (world, cursor) {
 }
 
 // offset: how far the model stands off its place ([x, y, z] in blocks; plants, see blockRandom.js)
+const NO_OFFSET = [0, 0, 0]
+
+// The four spaces beside a face that its smooth lighting looks at, by the way the face points
+// (BlockModelLighter.AdjacencyInfo.corners): the first two lie opposite each other, as do the last two.
+const SMOOTH_SIDES = {
+  down: [[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]],
+  up: [[1, 0, 0], [-1, 0, 0], [0, 0, -1], [0, 0, 1]],
+  north: [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0]],
+  south: [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0]],
+  west: [[0, 1, 0], [0, -1, 0], [0, 0, -1], [0, 0, 1]],
+  east: [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]
+}
+
+function worldFace (dir) {
+  const ax = Math.abs(dir[0])
+  const ay = Math.abs(dir[1])
+  const az = Math.abs(dir[2])
+  if (ay >= ax && ay >= az) return dir[1] > 0 ? 'up' : 'down'
+  if (az >= ax) return dir[2] > 0 ? 'south' : 'north'
+  return dir[0] > 0 ? 'east' : 'west'
+}
+
+// Smooth lighting of a face, as BlockModelLighter.prepareQuadAmbientOcclusion works it out: for each of
+// the face's four corners (towards sides 0 and 2, 0 and 3, 1 and 2, 1 and 3) a brightness and a light
+// [shade, block light, sky light], each the mean of four spaces: the two beside the face at that
+// corner, the one diagonally between them, and the one in the middle. A space holding a block whose
+// collision shape is the whole block has brightness 0.2, any other 1. The diagonal space is not looked
+// at when the two beside it are closed further out (the game then takes the first side's values, also
+// for the corners the first side is not at). A space without light takes the middle's.
+// Returns { sides, corners }.
+function smoothCorners (world, cursor, dir, faceCubic, centreLight, centreShade) {
+  const sides = SMOOTH_SIDES[worldFace(dir)]
+  const base = faceCubic ? cursor.offset(Math.round(dir[0]), Math.round(dir[1]), Math.round(dir[2])) : cursor
+  const out = [Math.round(dir[0]), Math.round(dir[1]), Math.round(dir[2])]
+  const shade = []
+  const light = []
+  const open = []
+  for (let i = 0; i < 4; i++) {
+    const at = base.offset(sides[i][0], sides[i][1], sides[i][2])
+    shade.push(occludes(world.getBlock(at)) ? 0.2 : 1)
+    light.push(lightAt(world, at))
+    // "translucent": the space one further out lets one see or lets light through
+    const beyond = world.getBlock(at.offset(out[0], out[1], out[2]))
+    open.push(!(beyond && beyond.isCube && !beyond.transparent))
+  }
+  // LightCoordsUtil.smoothBlend: a space with no light takes the middle's, when the middle has more
+  // than a glimmer (above level 2 of block or sky light)
+  const fill = centreLight[0] > 2 / 15 || centreLight[1] > 2 / 15
+  const corner = (a, b) => {
+    let diagonalShade = shade[0]
+    let diagonalLight = light[0]
+    if (open[b] || open[a]) {
+      const at = base.offset(sides[a][0] + sides[b][0], sides[a][1] + sides[b][1], sides[a][2] + sides[b][2])
+      diagonalShade = occludes(world.getBlock(at)) ? 0.2 : 1
+      diagonalLight = lightAt(world, at)
+    }
+    const blend = (i) => (centreLight[i] +
+      ((fill && light[a][i] === 0) ? centreLight[i] : light[a][i]) +
+      ((fill && light[b][i] === 0) ? centreLight[i] : light[b][i]) +
+      ((fill && diagonalLight[i] === 0) ? centreLight[i] : diagonalLight[i])) / 4
+    return [(shade[b] + shade[a] + diagonalShade + centreShade) / 4, blend(0), blend(1)]
+  }
+  return { sides, corners: [corner(0, 2), corner(0, 3), corner(1, 2), corner(1, 3)] }
+}
+
 // Whether an element's face lies in the outer side of the block it points to (before any turn)
 function onBlockSide (element, face) {
   switch (face) {
@@ -414,7 +479,7 @@ function renderElement (world, cursor, element, doAO, attr, globalMatrix, global
 
   for (const face in element.faces) {
     const eFace = element.faces[face]
-    const { corners, mask1, mask2 } = elemFaces[face]
+    const { corners } = elemFaces[face]
     const dir = matmul3(globalMatrix, elemFaces[face].dir)
 
     if (eFace.cullface) {
@@ -512,7 +577,7 @@ function renderElement (world, cursor, element, doAO, attr, globalMatrix, global
       )
     }
 
-    const aos = []
+    const smooth = doAO ? smoothCorners(world, cursor, dir, faceCubic, faceLight, ownShade) : null
     for (const pos of corners) {
       let vertex = [
         (pos[0] ? maxx : minx),
@@ -523,14 +588,14 @@ function renderElement (world, cursor, element, doAO, attr, globalMatrix, global
       vertex = vecadd3(matmul3(localMatrix, vertex), localShift)
       vertex = vecadd3(matmul3(globalMatrix, vertex), globalShift)
       const lockedUv = tile ? lockedFaceUv(dir, vertex) : null
+      // (in blocks from the block's corner; a plant's offset moves what is drawn, not how it is lit)
       vertex = vertex.map(v => v / 16)
-
-      if (offset) vertex = [vertex[0] + offset[0], vertex[1] + offset[1], vertex[2] + offset[2]]
+      const shift = offset ?? NO_OFFSET
 
       attr.positions.push(
-        vertex[0] + (cursor.x & 15) - 8,
-        vertex[1] + (cursor.y & 15) - 8,
-        vertex[2] + (cursor.z & 15) - 8
+        vertex[0] + shift[0] + (cursor.x & 15) - 8,
+        vertex[1] + shift[1] + (cursor.y & 15) - 8,
+        vertex[2] + shift[2] + (cursor.z & 15) - 8
       )
 
       attr.normals.push(...dir)
@@ -545,48 +610,20 @@ function renderElement (world, cursor, element, doAO, attr, globalMatrix, global
       attr.animations.push(eFace.texture.frames || 1, eFace.texture.frametime || 1, eFace.texture.framestep || 0)
 
       let light = 1
-      let vertexLight = doAO ? faceLight : flatLight
-      if (doAO) {
-        const dx = pos[0] * 2 - 1
-        const dy = pos[1] * 2 - 1
-        const dz = pos[2] * 2 - 1
-        let cornerDir = matmul3(globalMatrix, [dx, dy, dz])
-        let side1Dir = matmul3(globalMatrix, [dx * mask1[0], dy * mask1[1], dz * mask1[2]])
-        let side2Dir = matmul3(globalMatrix, [dx * mask2[0], dy * mask2[1], dz * mask2[2]])
-        if (!faceCubic) {
-          // around the block itself, not around the space ahead of the face
-          cornerDir = vecsub3(cornerDir, dir)
-          side1Dir = vecsub3(side1Dir, dir)
-          side2Dir = vecsub3(side2Dir, dir)
-        }
-        const side1Pos = cursor.offset(...side1Dir)
-        const side2Pos = cursor.offset(...side2Dir)
-        const side1 = world.getBlock(side1Pos)
-        const side2 = world.getBlock(side2Pos)
-
-        const side1Block = occludes(side1) ? 1 : 0
-        const side2Block = occludes(side2) ? 1 : 0
-        // The game does not look round a corner closed on both sides: it stands in the first side for it
-        // (ModelBlockRenderer's ambient occlusion)
-        const cornerPos = (side1Block && side2Block) ? side1Pos : cursor.offset(...cornerDir)
-        const corner = world.getBlock(cornerPos)
-        const cornerBlock = occludes(corner) ? 1 : 0
-
-        // Smooth lighting as the game does it. Each vertex of a face averages four spaces: the one the
-        // face looks into and the three around the vertex beside it. Brightness: a full cube shades at
-        // 0.2 and anything else at 1 (BlockBehaviour.getShadeBrightness). Light: block and sky light are
-        // averaged separately, a space with none taking the face's own so that walls do not darken it.
-        light = (ownShade + (side1Block ? 0.2 : 1) + (side2Block ? 0.2 : 1) + (cornerBlock ? 0.2 : 1)) / 4
-        const l1 = lightAt(world, side1Pos)
-        const l2 = lightAt(world, side2Pos)
-        const l3 = lightAt(world, cornerPos)
-        // LightCoordsUtil.smoothBlend: a space with no light takes the face's own, when the face has more
-        // than a glimmer (above level 2 of block or sky light)
-        const fill = faceLight[0] > 2 / 15 || faceLight[1] > 2 / 15
-        const blend = (i) => (faceLight[i] + ((fill && l1[i] === 0) ? faceLight[i] : l1[i]) + ((fill && l2[i] === 0) ? faceLight[i] : l2[i]) + ((fill && l3[i] === 0) ? faceLight[i] : l3[i])) / 4
-        vertexLight = [blend(0), blend(1)]
-        // which diagonal the quad is split along still follows how enclosed each corner is
-        aos.push((side1Block && side2Block) ? 0 : (3 - (side1Block + side2Block + cornerBlock)))
+      let vertexLight = flatLight
+      if (smooth) {
+        // where the vertex is on the face, 0..1 towards the first and the third side: at a corner of a
+        // face that covers the block's side, between corners on a smaller one (the game weighs the four
+        // corner values by the vertex's place, BlockModelLighter's "non-cubic weight")
+        const wa = Math.min(1, Math.max(0, (vertex[0] - 0.5) * smooth.sides[0][0] + (vertex[1] - 0.5) * smooth.sides[0][1] + (vertex[2] - 0.5) * smooth.sides[0][2] + 0.5))
+        const wb = Math.min(1, Math.max(0, (vertex[0] - 0.5) * smooth.sides[2][0] + (vertex[1] - 0.5) * smooth.sides[2][1] + (vertex[2] - 0.5) * smooth.sides[2][2] + 0.5))
+        const c = smooth.corners
+        const w = [wa * wb, wa * (1 - wb), (1 - wa) * wb, (1 - wa) * (1 - wb)]
+        light = c[0][0] * w[0] + c[1][0] * w[1] + c[2][0] * w[2] + c[3][0] * w[3]
+        vertexLight = [
+          c[0][1] * w[0] + c[1][1] * w[1] + c[2][1] * w[2] + c[3][1] * w[3],
+          c[0][2] * w[0] + c[1][2] * w[1] + c[2][2] * w[2] + c[3][2] * w[3]
+        ]
       }
 
       attr.colors.push(tint[0] * light * shade, tint[1] * light * shade, tint[2] * light * shade)
@@ -595,7 +632,10 @@ function renderElement (world, cursor, element, doAO, attr, globalMatrix, global
 
     // blended faces are drawn after everything else (see worldrenderer.js)
     const indices = translucent ? attr.blendIndices : attr.indices
-    if (doAO && aos[0] + aos[3] >= aos[1] + aos[2]) {
+    // The game splits a quad along the diagonal from its first corner to its third and never the other
+    // way (which is what gives its smooth lighting its lopsided look in corners). In the corner order
+    // used here that is the 0-3 diagonal on west and east faces and the 1-2 diagonal on the others.
+    if (face === 'west' || face === 'east') {
       indices.push(
         ndx, ndx + 3, ndx + 2,
         ndx, ndx + 1, ndx + 3

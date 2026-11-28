@@ -159,7 +159,9 @@ class Sky {
     const fanGeometry = new THREE.BufferGeometry()
     fanGeometry.setAttribute('position', new THREE.Float32BufferAttribute(fan.positions, 3))
     fanGeometry.setAttribute('color', new THREE.Float32BufferAttribute(fan.colors, 4))
-    this.sunrise = new THREE.Mesh(fanGeometry, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide }))
+    // (not `transparent`: that would draw it after the world instead of behind it; it is blended over the
+    // sky by its own blending, in its place before the world)
+    this.sunrise = new THREE.Mesh(fanGeometry, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: false, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide }))
     this.sunrise.renderOrder = -15
     this.sunrise.frustumCulled = false
     this.sunrise.matrixAutoUpdate = false

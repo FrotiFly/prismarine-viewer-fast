@@ -151,26 +151,51 @@ sets the sky, the light and the weather for a moment. `timeline` and `dimension`
 files (`data/minecraft/timeline/day.json` and `data/minecraft/dimension_type/<name>.json`, Minecraft 1.21.11
 and later); they are not shipped here. `moonPhase` is a phase name (`moonPhaseAt(moonTimeline, worldAge)` from
 `viewer/lib/environment.js` gives it from `timeline/moon.json`) and `gameTime` the world's age in ticks, which
-moves the clouds and the rain. Without a timeline the scene stays at constant daylight.
+moves the clouds and the rain. Without a timeline the scene stays at constant daylight. `fogDistance` is the
+render distance in blocks. More options, for matching a particular client: `flat` (a superflat world),
+`waterVision` (0..1, how far the eyes have adapted under water), `smoothLighting: false`, `clouds: false`,
+`nameTags: false`, `animationTicks` (hold animated textures at a tick).
 
-What is drawn, each derived from Minecraft 26.1.2 (the source is named in the code):
+`viewer.setBiomes(table)` gives each biome its own colours: `biomeTable(biomes, colorMaps)` from
+`viewer/lib/biomes.js` makes the table from the game's biome files (`data/minecraft/worldgen/biome/*.json`)
+and its colour maps; `lib/renderProcess.js` does so when its `init` message carries `biomes`.
 
-- **Light.** Faces carry the block light and sky light of the space they face, smoothed per vertex as the
-  game's ambient occlusion does, and a port of `lightmap.fsh` turns that into colour: caves are dark,
-  torches glow, night dims only what the sky lights. Entities take the light where they stand.
+## Drawn as the game draws it
+
+The picture is checked against screenshots of the real Minecraft 26.1.2 client, view by view. What is
+drawn, each derived from
+Minecraft 26.1.2 (the class, shader or data file is named in the code):
+
+- **Terrain light.** No light direction: a face has a fixed shade by the way it points (`CardinalLighting`),
+  the block and sky light of the space it faces, smoothed per vertex with the game's ambient occlusion
+  (`BlockModelLighter`), or one light per face with Smooth Lighting off; the lightmap is the game's 16x16
+  texture (`lightmap.fsh`), sampled as the game samples it.
+- **Textures.** The atlas is sampled as `terrain.fsh` samples it (flat texels with soft edges up close,
+  blended when small); cut-out textures are cut at half alpha and blended ones blended, in passes of their
+  own (`ChunkSectionLayer`); a block state's weighted variants and a plant's offset come from the position's
+  seed (`Mth.getSeed`), so a field of grass has the game's pattern; `uvlock`; animated textures.
+- **Fog and sky.** The game's two fog ramps (`fog.glsl`) with the fog colour of `FogRenderer`, under
+  water too; the sky as `SkyRenderer` draws it (the sky colour overhead fading into the fog colour, the
+  sunrise glow, the dark half below the horizon), sun, moon (eight phases), the 1500 stars, the cloud layer.
+- **Biomes.** Grass, leaves, water and sky in each biome's colours, the swamp's grass by its noise.
+- **Fluids** as `FluidRenderer` draws them: no face against the same fluid or a solid block, corners
+  sloped by their neighbours, waterlogged blocks and sea plants in water.
+- **Entities and block entities** under the game's two fixed lights (`light.glsl`) and the lightmap where
+  they stand; beds, chests, signs and shulker boxes from the game's model definitions
+  (`viewer/lib/javaModel.js` lays a model box out on its texture as `ModelPart.Cube` does).
 - **Light follows the world.** The server sends light only for chunks on the edge of view; elsewhere the
   game client relights around a block change itself, and so does the viewer (`viewer/lib/lighting.js`).
-  Recomputing light this way reproduces the server's own light exactly on the terrain it was checked on.
-  When attached to a bot (`worldView.listenToBot`) the bot's world is relit too.
-- **Sky.** Sun, moon (eight phases), the game's 1500 stars at their own positions, and the cloud layer,
-  placed by the timeline's angle tracks as `SkyRenderer` and `CloudRenderer` place them.
 - **Weather.** Rain and thunder grey the sky and dim the light (`WeatherAttributes`); rain and snow fall as
   textured columns from the terrain top, by biome, not under cover (`WeatherEffectRenderer`).
 
-Not modelled: the sunrise/sunset glow, thunder flashes, biome-specific sky and fog colours, the altitude
-adjustment of snow, directional light blocking by slabs and stairs, clouds as boxes (they are a flat layer),
-and held items or armour on entities. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte
-order; the viewer detects and corrects that when reading and writing light.
+Known to differ from the game: entity models (they are an older set of shapes: no item frames, paintings
+or boats, armour stands without armour or pose, sheep without wool, heads that do not turn), block
+entities other than those above (banners, heads, bells, pots, hanging signs, the text on signs), rain and
+snow as streaks rather than the game's textured sheets, thunder flashes, particles, held items and armour,
+mipmaps (the game's default has them; the comparison is made without), the weighted blend of smooth light
+on faces that cover part of a block's side, the still texture standing in for the flowing and the overlay
+ones on water's sides, clouds as a flat layer, and the altitude adjustment of snow. prismarine-chunk (seen
+in 1.41.0) loads light arrays in the wrong byte order; the viewer detects and corrects that.
 
 ## Rendering beside a bot without slowing it
 

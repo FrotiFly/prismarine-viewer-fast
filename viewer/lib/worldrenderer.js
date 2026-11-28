@@ -160,11 +160,17 @@ class WorldRenderer {
   }
 
   // The game's Smooth Lighting option (default on). Off: every face has one light and no ambient
-  // occlusion. Sections meshed before a change keep the mode they were meshed in.
+  // occlusion. A change meshes everything again, as the game does (LevelRenderer.allChanged).
   setSmoothLighting (smooth) {
     if (this.smoothLighting === smooth) return
     this.smoothLighting = smooth
     for (const worker of this.workers) worker.postMessage({ type: 'smoothLighting', value: smooth })
+    this.whenBoundsReady(() => {
+      for (const key of Object.keys(this.loadedChunks)) {
+        const [x, z] = key.split(',').map(Number)
+        for (let y = this.minY; y < this.minY + this.worldHeight; y += 16) this.setSectionDirty(new Vec3(x, y, z))
+      }
+    })
   }
 
   // The colours each biome gives grass, leaves and water: a table from biomes.js's biomeTable(). Without
