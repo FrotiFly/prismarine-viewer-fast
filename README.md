@@ -198,11 +198,13 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   armour stand parts and pose); heads turn and nod and limbs swing by what the file says of each part;
   item frames, paintings, boats, minecarts with their loads, experience orbs; banners, heads, bells,
   pots, hanging signs, lecterns' and enchanting tables' books, beds, chests, signs, shulker boxes;
-  dropped items and items in frames under the game's pose for that display; armour on whoever wears it.
+  dropped items and items in frames under the game's pose for that display (a dropped item turned by
+  its spin alone, never by the entity's yaw, as `ItemEntityRenderer` has it); armour on whoever wears it.
   All under the game's two fixed lights (`light.glsl`) and the lightmap where they stand.
   Without the file: an older built-in set of entity shapes; beds, chests, signs and shulker boxes
   written out from the game's model definitions (`viewer/lib/javaModel.js`); a block item drawn from
-  the block's own model, each face with its texture, at the scale of `models/block/block.json`.
+  the block's own model, each face with its texture and turn, at the scale of `models/block/block.json`
+  (tinted faces, a grass block's top and side overlay, stay untinted: the item's tint is in the file).
   Entities are not drawn beyond the distance the game draws them to (`Entity.shouldRenderAtSqrDistance`:
   a dropped item is gone at 16 blocks), which the file gives per type.
 - **Light follows the world.** The server sends light only for chunks on the edge of view; elsewhere the

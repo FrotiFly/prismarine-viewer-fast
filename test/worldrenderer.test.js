@@ -5,6 +5,8 @@ const THREE = require('three')
 const mockBounds = { pending: [] }
 jest.mock('../viewer/lib/utils', () => ({
   loadTexture: () => {},
+  // (the atlas's pixels, read for its translucent tiles: never arrive here)
+  loadPixels: () => {},
   loadJSON: (name, cb) => {
     if (name === 'worldBounds.json') mockBounds.pending.push(cb)
   }

@@ -90,11 +90,12 @@ function blockItemModel (blocksStates, itemName) {
 
 /**
  * A block model as an item: every element's every face with that face's own texture (a log's ends and
- * its bark, a furnace's front), one block across around its middle. Positions in blocks, texture
- * coordinates into the block atlas (the faces' tiles, as the prepared states have them).
+ * its bark, a furnace's front) turned by the face's own `rotation`, one block across around its middle.
+ * Positions in blocks, texture coordinates into the block atlas (the faces' tiles, as the prepared
+ * states have them; corners and rotation as the terrain mesher reads them, models.js renderElement).
  */
 function blockItemGeometry (model) {
-  const { elemFaces } = require('../models')
+  const { elemFaces, insetUv } = require('../faces')
   const positions = []
   const normals = []
   const uvs = []
@@ -103,6 +104,9 @@ function blockItemGeometry (model) {
     for (const [name, face] of Object.entries(element.faces)) {
       const { dir, corners } = elemFaces[name]
       const tile = face.texture
+      const turn = (face.rotation || 0) * Math.PI / 180
+      const cos = Math.cos(turn)
+      const sin = -Math.sin(turn)
       const first = positions.length / 3
       for (const corner of corners) {
         positions.push(
@@ -110,7 +114,9 @@ function blockItemGeometry (model) {
           (corner[1] ? element.to[1] : element.from[1]) / 16 - 0.5,
           (corner[2] ? element.to[2] : element.from[2]) / 16 - 0.5)
         normals.push(dir[0], dir[1], dir[2])
-        uvs.push(tile.u + corner[3] * tile.su, tile.v + corner[4] * tile.sv)
+        const u = (corner[3] - 0.5) * cos - (corner[4] - 0.5) * sin + 0.5
+        const v = (corner[3] - 0.5) * sin + (corner[4] - 0.5) * cos + 0.5
+        uvs.push(tile.u + insetUv(u) * tile.su, tile.v + insetUv(v) * tile.sv)
       }
       indices.push(first, first + 1, first + 2, first + 2, first + 1, first + 3)
     }

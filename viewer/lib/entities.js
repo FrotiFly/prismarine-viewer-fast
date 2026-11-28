@@ -443,6 +443,9 @@ class Entities {
       else e.rotation.set(0, record.yaw ?? 0, 0)
     } else if (e.gameModel && e.gameModel.facesCamera) {
       // (turned to the camera each frame, not by its own yaw)
+    } else if (e.item) {
+      // (a dropped item is turned by its spin alone: ItemEntityRenderer never reads the entity's yaw,
+      // which the game sets at random for a dropped item and mineflayer gives as pi less the game's)
     } else if (entity.yaw) {
       const da = (entity.yaw - e.rotation.y) % (Math.PI * 2)
       const dy = 2 * da % (Math.PI * 2) - da
