@@ -4,21 +4,28 @@ const EventEmitter = require('events')
 const { isBlockEntity } = require('./blockEntities')
 
 // Skin and cape texture URLs of a player entity (textures.minecraft.net on
-// online-mode servers); nothing for other entities or players without skin data
+// online-mode servers); a player without skin data has one of the game's default skins
 function playerSkin (bot, e) {
   const skinData = e.username !== undefined && bot.players[e.username]?.skinData
-  if (!skinData) return { skinModel: defaultSkinModel(e.uuid) }
+  if (!skinData) return defaultSkin(e.uuid)
   return { skin: skinData.url, skinModel: skinData.model, cape: skinData.capeUrl }
 }
 
-// Vanilla's DefaultPlayerSkin: a player without skin data is Alex when the Java hashCode of
-// their UUID is odd, which is the xor of the lowest bit of each 32-bit quarter.
-function defaultSkinModel (uuid) {
-  if (typeof uuid !== 'string') return undefined
+// The game's default skins in the order of net.minecraft.client.resources.DefaultPlayerSkin (Minecraft
+// 26.1.2): nine with slim arms, then the same nine with wide arms
+const DEFAULT_SKINS = ['alex', 'ari', 'efe', 'kai', 'makena', 'noor', 'steve', 'sunny', 'zuri']
+
+// DefaultPlayerSkin.get: a player without skin data wears the skin at floorMod(uuid.hashCode(), 18),
+// the hash being the xor of the UUID's four 32-bit quarters. Returns { skinModel, defaultSkin }
+// (skinModel 'slim' or undefined for wide arms; nothing for something that is not a UUID).
+function defaultSkin (uuid) {
+  if (typeof uuid !== 'string') return {}
   const hex = uuid.replace(/-/g, '')
-  if (hex.length !== 32) return undefined
-  const odd = [7, 15, 23, 31].reduce((acc, i) => acc ^ parseInt(hex[i], 16), 0) & 1
-  return odd ? 'slim' : undefined
+  if (hex.length !== 32) return {}
+  let hash = 0
+  for (let i = 0; i < 4; i++) hash ^= parseInt(hex.slice(i * 8, i * 8 + 8), 16)
+  const index = (((hash | 0) % 18) + 18) % 18
+  return { skinModel: index < 9 ? 'slim' : undefined, defaultSkin: DEFAULT_SKINS[index % 9] }
 }
 
 // A dropped item's stack lives in the entity's metadata, keyed by the raw metadata index.
@@ -91,7 +98,7 @@ class WorldView extends EventEmitter {
       // 'move': botPosition,
       entitySpawn: function (e) {
         if (e === bot.entity) return
-        worldView.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) })
+        worldView.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) })
       },
       entityUpdate: function (e) {
         const itemName = droppedItemName(bot.registry, e)
@@ -176,7 +183,7 @@ class WorldView extends EventEmitter {
     for (const id in bot.entities) {
       const e = bot.entities[id]
       if (e && e !== bot.entity) {
-        this.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) })
+        this.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) })
       }
     }
   }
@@ -329,4 +336,4 @@ class WorldView extends EventEmitter {
   }
 }
 
-module.exports = { WorldView, lightSections }
+module.exports = { defaultSkin, WorldView, lightSections }

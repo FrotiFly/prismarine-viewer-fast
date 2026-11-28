@@ -190,8 +190,12 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   around the camera, at the column's own offset and speed, from the terrain top, by biome, in the light
   of its place, fogged and cut out as the game does.
 
-Known to differ from the game: entity models (they are an older set of shapes: no item frames, paintings
-or boats, armour stands without armour or pose, sheep without wool, heads that do not turn), block
+Players without skin data wear the game's default skin for their UUID (`DefaultPlayerSkin`), at the game's
+15/16 scale, their heads nodding with their pitch.
+
+Known to differ from the game: entity models other than the player's (they are an older set of shapes: no
+item frames, paintings or boats, armour stands without armour or pose, sheep without wool, heads that do
+not turn sideways), name tags (a plain label; the game's has a background and its own font), block
 entities other than those above (banners, heads, bells, pots, hanging signs, the text on signs), thunder
 flashes and lightning, particles (rain splashes among them), held items and armour,
 mipmaps (the game's default has them; the comparison is made without), the weighted blend of smooth light

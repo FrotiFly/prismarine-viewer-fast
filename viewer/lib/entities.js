@@ -17,6 +17,8 @@ function getEntityMesh (entity, scene, version) {
     try {
       const textures = {}
       if (entity.skin) textures.default = entity.skin
+      // (a player without a skin of their own: the game's default skin for their UUID)
+      else if (entity.name === 'player' && entity.defaultSkin) textures.default = `textures/${version}/entity/player/${entity.skinModel === 'slim' ? 'slim' : 'wide'}/${entity.defaultSkin}.png`
       if (entity.cape) textures.cape = entity.cape
       const model = entity.name === 'player' && entity.skinModel === 'slim' ? 'player_slim' : entity.name
       const e = new Entity('1.16.4', model, scene, textures)
@@ -40,6 +42,7 @@ function getEntityMesh (entity, scene, version) {
         sprite.position.y += entity.height + 0.6
 
         e.mesh.add(sprite)
+        e.mesh.nameTag = sprite
       }
       const limbs = {}
       for (const name of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) limbs[name] = e.mesh.getObjectByName(name)
@@ -178,6 +181,9 @@ class Entities {
       const mesh = getEntityMesh(entity, this.scene, this.version)
       if (!mesh) return
       mesh.itemName = entity.itemName
+      mesh.head = mesh.getObjectByName ? mesh.getObjectByName('head') : undefined
+      // AvatarRenderer.scale: the game draws players at 15/16 of their model
+      if (entity.name === 'player' && mesh.scale) mesh.scale.setScalar(0.9375)
       this.entities[entity.id] = mesh
       this.scene.add(mesh)
       if (entity.pos) mesh.position.set(entity.pos.x, entity.pos.y, entity.pos.z)
@@ -197,6 +203,11 @@ class Entities {
     if (e.walk) {
       if (entity.riding !== undefined) e.walk.riding = entity.riding
       if (entity.hurt) e.walk.speed = 1.5
+    }
+    if (entity.pitch !== undefined && e.head) {
+      // The head nods with where the entity looks (the game's models turn the head part by the head's
+      // pitch). `pitch` is positive looking up, which in this model is a positive turn about x.
+      e.head.rotation.x = entity.pitch
     }
     if (entity.yaw) {
       const da = (entity.yaw - e.rotation.y) % (Math.PI * 2)
