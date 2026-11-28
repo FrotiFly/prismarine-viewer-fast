@@ -179,10 +179,29 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   sunrise glow, the dark half below the horizon), sun, moon (eight phases), the 1500 stars, the cloud layer.
 - **Biomes.** Grass, leaves, water and sky in each biome's colours, the swamp's grass by its noise.
 - **Fluids** as `FluidRenderer` draws them: no face against the same fluid or a solid block, corners
-  sloped by their neighbours, waterlogged blocks and sea plants in water.
-- **Entities and block entities** under the game's two fixed lights (`light.glsl`) and the lightmap where
-  they stand; beds, chests, signs and shulker boxes from the game's model definitions
-  (`viewer/lib/javaModel.js` lays a model box out on its texture as `ModelPart.Cube` does).
+  sloped by their neighbours, the still texture on a resting surface and the flowing one turned the way
+  the fluid runs (`FlowingFluid.getFlow`), the flowing texture's middle on the sides, the overlay towards
+  glass, ice and leaves; waterlogged blocks and sea plants in water.
+- **Block models.** Elements turned with `rescale` reach the block's sides again (`CuboidRotation`: a
+  plant's cross spans the diagonal); blocks that give off light are lit flat by their own light and magma
+  fully (`ModelBlockRenderer`, `LevelRenderer.getLightCoords`); the transparent texels of cut-out
+  textures have the colours the game gives them (`MipmapGenerator`: the nearest opaque colour, a dark one
+  for leaves, the file's own for glass), which is why the atlas is built and loaded as bytes
+  (`viewer/lib/png.js`) and not through a canvas.
+- **Entities, block entities and items from the game's own models.** Nothing of their shapes is written
+  here. The real client writes a file about itself (a client mod asks every `EntityRenderer`,
+  `BlockEntityRenderer` and the item
+  renderer what it submits: part trees, cubes, pose matrices, textures, tints, render types), and
+  `viewer/lib/gameModels.js` builds it part by part. Give the renderer the file (`init`'s `models`, or
+  `loadGameModels(file)`). An entity's metadata picks its model (young, a sheep's colour and whether it
+  is shorn, a villager's type and trade, cats, wolves, cows and the other registry variants, horses,
+  armour stand parts and pose); heads turn and nod and limbs swing by what the file says of each part;
+  item frames, paintings, boats, minecarts with their loads, experience orbs; banners, heads, bells,
+  pots, hanging signs, lecterns' and enchanting tables' books, beds, chests, signs, shulker boxes;
+  dropped items and items in frames under the game's pose for that display; armour on whoever wears it.
+  All under the game's two fixed lights (`light.glsl`) and the lightmap where they stand.
+  Without the file: an older built-in set of entity shapes, and beds, chests, signs and shulker boxes
+  written out from the game's model definitions (`viewer/lib/javaModel.js`).
 - **Light follows the world.** The server sends light only for chunks on the edge of view; elsewhere the
   game client relights around a block change itself, and so does the viewer (`viewer/lib/lighting.js`).
 - **Weather.** Rain and thunder grey the sky and dim the light (`WeatherAttributes`); rain and snow are
@@ -193,15 +212,14 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
 Players without skin data wear the game's default skin for their UUID (`DefaultPlayerSkin`), at the game's
 15/16 scale, their heads nodding with their pitch.
 
-Known to differ from the game: entity models other than the player's (they are an older set of shapes: no
-item frames, paintings or boats, armour stands without armour or pose, sheep without wool, heads that do
-not turn sideways), name tags (a plain label; the game's has a background and its own font), block
-entities other than those above (banners, heads, bells, pots, hanging signs, the text on signs), thunder
-flashes and lightning, particles (rain splashes among them), held items and armour,
-mipmaps (the game's default has them; the comparison is made without), the weighted blend of smooth light
-on faces that cover part of a block's side, the still texture standing in for the flowing and the overlay
-ones on water's sides, clouds as a flat layer, and the altitude adjustment of snow. prismarine-chunk (seen
-in 1.41.0) loads light arrays in the wrong byte order; the viewer detects and corrects that.
+Known to differ from the game: the player's model (the built-in one; with it, held items, and armour on
+players), held items of mobs, what an entity's or a block entity's own data adds (the text on signs,
+banner patterns, the items on a campfire, a tropical fish's pattern), name tags (a plain label; the
+game's has a background and its own font), thunder flashes and lightning, particles (rain splashes among
+them), mipmaps (the game's default has them; the comparison is made without), the weighted blend of
+smooth light on faces that cover part of a block's side, clouds as a flat layer, and the altitude
+adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order; the
+viewer detects and corrects that.
 
 ## Rendering beside a bot without slowing it
 

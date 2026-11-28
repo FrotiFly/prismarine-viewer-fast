@@ -147,6 +147,17 @@ function prepareBlocksStates (mcAssets, atlas) {
       }
     }
   }
+  // The game's fluid models (FluidModel: a still, a flowing and, for water, an overlay texture) are not
+  // block models; the mesher's port of FluidRenderer takes them from here.
+  const fluidTextures = { water: { flow: 'water_flow', overlay: 'water_overlay' }, lava: { flow: 'lava_flow' } }
+  for (const [fluid, extra] of Object.entries(fluidTextures)) {
+    const variant = blocksStates[fluid] && blocksStates[fluid].variants && Object.values(blocksStates[fluid].variants)[0]
+    const model = variant && (variant instanceof Array ? variant[0] : variant).model
+    if (!model || !model.textures) continue
+    for (const [key, name] of Object.entries(extra)) {
+      if (atlas.json.textures[name]) model.textures[key] = atlas.json.textures[name]
+    }
+  }
   return blocksStates
 }
 

@@ -21,7 +21,7 @@ fs.writeFileSync(path.resolve(publicPath, 'worldBounds.json'), JSON.stringify(
 
 // What the prepared block states were made by: raise it when modelsBuilder.js changes what it writes,
 // so that an older public/ is made again (the mesher reads the prepared files as they are)
-const PREPARED_FORMAT = 2
+const PREPARED_FORMAT = 4
 const formatPath = path.resolve(publicPath, 'prepared.json')
 const preparedFormat = fs.existsSync(formatPath) ? JSON.parse(fs.readFileSync(formatPath, 'utf8')).format : 1
 
@@ -39,10 +39,9 @@ fs.mkdirSync(blockStatesPath, { recursive: true })
 for (const version of supportedVersions) {
   const assets = mcAssets(version)
   const atlas = makeTextureAtlas(assets)
-  const out = fs.createWriteStream(path.resolve(texturesPath, version + '.png'))
-  const stream = atlas.canvas.pngStream()
-  stream.on('data', (chunk) => out.write(chunk))
-  stream.on('end', () => console.log('Generated textures/' + version + '.png'))
+  // (the atlas's own bytes, not the canvas's: transparent pixels keep their colours, see atlas.js)
+  fs.writeFileSync(path.resolve(texturesPath, version + '.png'), atlas.image)
+  console.log('Generated textures/' + version + '.png')
 
   const blocksStates = JSON.stringify(prepareBlocksStates(assets, atlas))
   fs.writeFileSync(path.resolve(blockStatesPath, version + '.json'), blocksStates)

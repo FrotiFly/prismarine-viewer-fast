@@ -93,6 +93,24 @@ function loadTexture (texture, cb) {
   }
 }
 
+// A bundled picture as a texture of the bytes the file holds, not drawn through a canvas first (which
+// multiplies colour by alpha and so blacks out every transparent pixel): for the block atlas, whose
+// transparent pixels' colours show under linear filtering. Rows from the top, as an unflipped image.
+function loadRawTexture (texture, cb) {
+  if (process.platform === 'browser') return loadTexture(texture, cb)
+  const key = 'raw:' + texture
+  if (!textureCache[key]) {
+    try {
+      const { decodePng } = require('./png')
+      const picture = decodePng(fs.readFileSync(path.resolve(__dirname, '../../public/' + texture)))
+      textureCache[key] = new THREE.DataTexture(picture.data, picture.width, picture.height, THREE.RGBAFormat)
+    } catch (err) {
+      return loadTexture(texture, cb)
+    }
+  }
+  cb(textureCache[key])
+}
+
 const pixelCache = {}
 // RGBA of a texture, for code that needs the picture itself and not just a map
 function loadPixels (texture, cb) {
@@ -119,4 +137,4 @@ function loadJSON (json, cb) {
   cb(require(path.resolve(__dirname, '../../public/' + json)))
 }
 
-module.exports = { loadTexture, loadPixels, loadJSON, resolveTexture }
+module.exports = { loadTexture, loadRawTexture, loadPixels, loadJSON, resolveTexture }

@@ -308,6 +308,8 @@ class World {
     if (!this.blockCache[stateId]) {
       const b = column.getBlock(locInChunk)
       b.isCube = isCube(b.shapes)
+      // (prismarine-block leaves the light a block gives off out of its blocks; the mesher lights by it)
+      b.emitLight = this.blocksByStateId?.[stateId]?.emitLight ?? 0
       this.blockCache[stateId] = b
     }
 

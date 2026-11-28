@@ -1,6 +1,7 @@
 const fs = require('fs')
 const { Canvas, Image } = require('canvas')
 const path = require('path')
+const { decodePng, encodePng } = require('./png')
 
 function nextPowerOfTwo (n) {
   if (n === 0) return 1
@@ -19,6 +20,101 @@ function readTexture (basePath, name) {
     basePath = __dirname
   }
   return fs.readFileSync(path.join(basePath, name), 'base64')
+}
+
+// TextureUtil.solidify: every fully transparent pixel takes the colour (not the alpha) of the nearest
+// pixel that is not, by steps to the four neighbours. `data`: RGBA bytes, changed in place.
+function solidify (data, width, height) {
+  const distance = new Int32Array(width * height).fill(0x7fffffff)
+  const nearest = new Int32Array(width * height)
+  const queue = []
+  // (the game scans column by column, which decides ties)
+  for (let x = 0; x < width; x++) {
+    for (let y = 0; y < height; y++) {
+      const at = x + y * width
+      if (data[at * 4 + 3] !== 0) {
+        distance[at] = 0
+        nearest[at] = at
+        queue.push(at)
+      }
+    }
+  }
+  for (let head = 0; head < queue.length; head++) {
+    const at = queue[head]
+    const x = at % width
+    const y = (at - x) / width
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx
+      const ny = y + dy
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue
+      const next = nx + ny * width
+      if (distance[next] > distance[at] + 1) {
+        distance[next] = distance[at] + 1
+        nearest[next] = nearest[at]
+        queue.push(next)
+      }
+    }
+  }
+  if (queue.length === 0) return
+  for (let at = 0; at < width * height; at++) {
+    if (data[at * 4 + 3] !== 0) continue
+    data[at * 4] = data[nearest[at] * 4]
+    data[at * 4 + 1] = data[nearest[at] * 4 + 1]
+    data[at * 4 + 2] = data[nearest[at] * 4 + 2]
+  }
+}
+
+// TextureUtil.fillEmptyAreasWithDarkColor: every fully transparent pixel takes three quarters of the
+// darkest colour among those that are not
+function fillWithDark (data, width, height) {
+  let darkest = -1
+  let least = Infinity
+  for (let at = 0; at < width * height; at++) {
+    if (data[at * 4 + 3] === 0) continue
+    const brightness = data[at * 4] + data[at * 4 + 1] + data[at * 4 + 2]
+    if (brightness < least) {
+      least = brightness
+      darkest = at
+    }
+  }
+  // (with nothing to take a colour from, the game's -1 is white)
+  const dark = darkest < 0 ? [191, 191, 191] : [0, 1, 2].map(channel => Math.floor(3 * data[darkest * 4 + channel] / 4))
+  for (let at = 0; at < width * height; at++) {
+    if (data[at * 4 + 3] !== 0) continue
+    data[at * 4] = dark[0]
+    data[at * 4 + 1] = dark[1]
+    data[at * 4 + 2] = dark[2]
+  }
+}
+
+/**
+ * A block texture's pixels as the game puts them in its atlas: { width, height, data: RGBA bytes }.
+ * MipmapGenerator.generateMipLevels (which runs with mipmaps off too) gives the fully transparent
+ * pixels a colour by the texture's "mipmap_strategy" (its .mcmeta; "auto" is cutout for a texture with
+ * such pixels): cutout and strict_cutout the nearest opaque pixel's, dark_cutout a dark one (leaves),
+ * mean the one the file has (glass keeps its grey). Linear filtering then reads those colours at the
+ * edges of what is cut out. Null when the file cannot be read as it is.
+ */
+function gameTexturePixels (basePath, name) {
+  if (name === 'missing_texture.png') basePath = __dirname
+  let picture
+  try {
+    picture = decodePng(fs.readFileSync(path.join(basePath, name)))
+  } catch (err) {
+    return null
+  }
+  let strategy = 'auto'
+  const mcmetaPath = path.join(basePath, name + '.mcmeta')
+  if (fs.existsSync(mcmetaPath)) {
+    const mcmeta = JSON.parse(fs.readFileSync(mcmetaPath, 'utf8'))
+    strategy = (mcmeta.texture && mcmeta.texture.mipmap_strategy) || 'auto'
+  }
+  let transparent = false
+  for (let at = 3; at < picture.data.length && !transparent; at += 4) transparent = picture.data[at] === 0
+  if (strategy === 'auto') strategy = transparent ? 'cutout' : 'mean'
+  if (strategy === 'cutout' || strategy === 'strict_cutout') solidify(picture.data, picture.width, picture.height)
+  else if (strategy === 'dark_cutout') fillWithDark(picture.data, picture.width, picture.height)
+  return picture
 }
 
 function loadImage (basePath, name) {
@@ -64,7 +160,7 @@ function makeTextureAtlas (mcAssets) {
     const animation = readAnimation(blocksTexturePath, file, img)
     const frames = animation ? animation.frames : [0]
     const frameHeight = animation ? animation.frameHeight : Math.min(img.width, img.height)
-    return { name: file.split('.')[0], img, animation, frames, frameHeight, w: img.width, h: frameHeight * frames.length }
+    return { name: file.split('.')[0], file, img, animation, frames, frameHeight, w: img.width, h: frameHeight * frames.length }
   })
 
   // shelf-pack: sort by height, lay out rows, then round the atlas up to a power of two
@@ -110,9 +206,30 @@ function makeTextureAtlas (mcAssets) {
     })
   }
 
-  return { image: canvas.toBuffer(), canvas, json: { width, height, textures: texturesIndex } }
+  // The same atlas from the files' own bytes, with the colours the game gives transparent pixels: the
+  // canvas keeps colour multiplied by alpha, which leaves every transparent pixel black
+  const data = new Uint8Array(width * height * 4)
+  const drawn = g.getImageData(0, 0, width, height).data
+  for (const tile of tiles) {
+    const picture = gameTexturePixels(blocksTexturePath, tile.file)
+    const usable = picture && picture.width === tile.w
+    tile.frames.forEach((frame, i) => {
+      for (let y = 0; y < tile.frameHeight; y++) {
+        const to = ((tile.y + i * tile.frameHeight + y) * width + tile.x) * 4
+        if (usable && frame * tile.frameHeight + y < picture.height) {
+          const from = ((frame * tile.frameHeight + y) * picture.width) * 4
+          data.set(picture.data.subarray(from, from + tile.w * 4), to)
+        } else {
+          data.set(drawn.subarray(to, to + tile.w * 4), to)
+        }
+      }
+    })
+  }
+  return { image: encodePng({ width, height, data }), canvas, json: { width, height, textures: texturesIndex } }
 }
 
 module.exports = {
-  makeTextureAtlas
+  makeTextureAtlas,
+  solidify,
+  fillWithDark
 }

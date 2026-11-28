@@ -3,7 +3,7 @@ const { lightmapPixels, DAYLIGHT } = require('./environment')
 const { installShading, attachFogUniforms } = require('./shading')
 const THREE = require('three')
 const Vec3 = require('vec3').Vec3
-const { loadTexture, loadPixels, loadJSON } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
+const { loadTexture, loadRawTexture, loadPixels, loadJSON } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
 const { EventEmitter } = require('events')
 const { dispose3 } = require('./dispose')
 const { BlockEntities } = require('./blockEntities')
@@ -221,7 +221,7 @@ class WorldRenderer {
       })
     })
     this.resetWorld()
-    this.blockEntities.setVersion(version)
+    this.blockEntities.setVersion(assetsVersion)
     this.active = true
     for (const worker of this.workers) {
       worker.postMessage({ type: 'version', version })
@@ -231,7 +231,9 @@ class WorldRenderer {
   }
 
   updateTexturesData () {
-    loadTexture(this.texturesDataUrl || `textures/${this.assetsVersion}.png`, texture => {
+    // (the atlas's own bytes where they can be had: see loadRawTexture)
+    const load = this.texturesDataUrl || !loadRawTexture ? loadTexture : loadRawTexture
+    load(this.texturesDataUrl || `textures/${this.assetsVersion}.png`, texture => {
       // linear, for the game's way of sampling the atlas (see the material's shader)
       texture.magFilter = THREE.LinearFilter
       texture.minFilter = THREE.LinearFilter
