@@ -23,6 +23,11 @@ function unfilter (raw, stride, bytesPerPixel, height) {
   for (let y = 0; y < height; y++) {
     const filter = raw[y * (stride + 1)]
     const line = y * (stride + 1) + 1
+    if (filter === 0) {
+      // (unfiltered, as encodePng writes every line: the atlas is read at every start)
+      raw.copy(out, y * stride, line, line + stride)
+      continue
+    }
     for (let x = 0; x < stride; x++) {
       const left = x >= bytesPerPixel ? out[y * stride + x - bytesPerPixel] : 0
       const up = y > 0 ? out[(y - 1) * stride + x] : 0
@@ -86,6 +91,7 @@ function decodePng (buffer) {
     const bit = index * depth
     return (lines[y * stride + (bit >> 3)] >> (8 - depth - (bit & 7))) & ((1 << depth) - 1)
   }
+  if (colorType === 6 && depth === 8) return { width, height, data: new Uint8Array(lines.buffer, lines.byteOffset, lines.length) }
   const data = new Uint8Array(width * height * 4)
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
