@@ -7,6 +7,8 @@ const { dispose3 } = require('./dispose')
 
 const { createCanvas } = require('canvas')
 
+const unknownTypes = new Set()
+
 function getEntityMesh (entity, scene, version) {
   // A dropped item is its own item's model, and the stack only arrives after the spawn.
   if (entity.itemName) return getItemMesh(entity.itemName, version, () => missingModel(entity))
@@ -47,7 +49,12 @@ function getEntityMesh (entity, scene, version) {
 
       return e.mesh
     } catch (err) {
-      console.log(err)
+      // An entity type with no model here is drawn as a plain box: say so once per type, not with a
+      // stack trace every time one comes into view
+      if (!unknownTypes.has(entity.name)) {
+        unknownTypes.add(entity.name)
+        console.log(`prismarine-viewer: no model for entity "${entity.name}" (${err.message}); drawing a box`)
+      }
     }
   }
 

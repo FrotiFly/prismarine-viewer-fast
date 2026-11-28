@@ -171,3 +171,11 @@ Not modelled: the sunrise/sunset glow, thunder flashes, biome-specific sky and f
 adjustment of snow, directional light blocking by slabs and stairs, clouds as boxes (they are a flat layer),
 and held items or armour on entities. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte
 order; the viewer detects and corrects that when reading and writing light.
+
+## Rendering beside a bot without slowing it
+
+Rendering in the bot's own process holds up its event loop (scanning columns, relighting, meshing
+results, texture loads). `lib/renderProcess.js` is a headless renderer to fork as a process of its own
+(its header documents the messages): the bot's side keeps only a `WorldView` made with
+`{ blockEntities: false, relight: false, lightPackets: true }` and an emitter that forwards its events
+over IPC, and asks for frames; the viewer there keeps its own copy of the world (`viewer.useLocalWorld()`).

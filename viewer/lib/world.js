@@ -1,4 +1,5 @@
 const { relight } = require('./lighting')
+const { precipitationKind } = require('./precipitation.core')
 const Chunks = require('prismarine-chunk')
 const mcData = require('minecraft-data')
 const { Vec3 } = require('vec3')
@@ -55,11 +56,13 @@ class World {
     this.lightByteOrderSwapped = lightByteOrderSwapped(this.Chunk)
     this.blocksByStateId = mcData(version).blocksByStateId
     this.lightInfoCache = {}
+    this.columnTops = {}
   }
 
   addColumn (x, z, json) {
     const chunk = this.Chunk.fromJson(json)
     this.columns[columnKey(x, z)] = chunk
+    this.columnTops = {}
     return chunk
   }
 
@@ -79,6 +82,7 @@ class World {
     if (!column) return false
 
     column.setBlockStateId(posInChunk(pos.floored()), stateId)
+    delete this.columnTops[`${Math.floor(pos.x)},${Math.floor(pos.z)}`]
     // The game client relights around a change itself; the server does not send it
     if (column.skyLightSections) this.relightAround(pos)
 
@@ -119,6 +123,66 @@ class World {
       column._skyTop = top === -1 ? Infinity : (column.minY ?? 0) + top * 16 // light section i covers world section i - 1
     }
     return column._skyTop
+  }
+
+  // The terrain top of a column (the first y above every block that stops motion or holds fluid: the
+  // game's MOTION_BLOCKING heightmap) and what falls there ('none', 'rain' or 'snow', by biome).
+  // Cached per column until a block in it changes. null where nothing is loaded.
+  precipitationAt (x, z) {
+    const key = `${x},${z}`
+    if (this.columnTops[key] !== undefined) return this.columnTops[key]
+    const column = this.columnAt(x, z)
+    if (!column) return null
+    const minY = column.minY ?? 0
+    const lx = x & 15
+    const lz = z & 15
+    let top = minY
+    for (let y = minY + (column.worldHeight ?? 256) - 1; y >= minY; y--) {
+      // an empty section holds nothing to stop the rain
+      if ((y & 15) === 15 && !column.sections[(y - minY) >> 4]) { y -= 15; continue }
+      const stateId = column.getBlockStateId(new Vec3(lx, y, lz))
+      if (stateId === 0) continue
+      const block = this.blocksByStateId[stateId]
+      if (block && (block.boundingBox === 'block' || block.name === 'water' || block.name === 'lava')) { top = y + 1; break }
+    }
+    const biome = this.biomeCache[column.getBiome(new Vec3(lx, Math.max(minY, top - 1), lz))]
+    const result = { top, kind: precipitationKind(biome) }
+    this.columnTops[key] = result
+    return result
+  }
+
+  // The blocks of a loaded column that are drawn as block entities (chests, shulker boxes):
+  // [{ pos, name, properties }]. Sections whose palette holds none are skipped without being read.
+  blockEntitiesIn (x, z, isBlockEntity) {
+    const column = this.columnAt(x, z)
+    if (!column) return []
+    if (!this.blockEntityStates) {
+      this.blockEntityStates = new Set()
+      for (const [stateId, block] of Object.entries(this.blocksByStateId)) {
+        if (isBlockEntity(block.name)) this.blockEntityStates.add(Number(stateId))
+      }
+    }
+    const wanted = this.blockEntityStates
+    const minY = column.minY ?? 0
+    const found = []
+    const pos = new Vec3(0, 0, 0)
+    column.sections.forEach((section, index) => {
+      if (!section) return
+      const palette = section.data?.palette ?? section.palette
+      if (Array.isArray(palette) && !palette.some((stateId) => wanted.has(stateId))) return
+      if (section.data?.value !== undefined && !wanted.has(section.data.value)) return // one block fills it
+      for (let y = 0; y < 16; y++) {
+        for (let lz = 0; lz < 16; lz++) {
+          for (let lx = 0; lx < 16; lx++) {
+            pos.set(lx, minY + index * 16 + y, lz)
+            if (!wanted.has(column.getBlockStateId(pos))) continue
+            const block = column.getBlock(pos)
+            found.push({ pos: { x: x + lx, y: pos.y, z: z + lz }, name: block.name, properties: block.getProperties ? block.getProperties() : {} })
+          }
+        }
+      }
+    })
+    return found
   }
 
   // What a block does to light: { emit, filter }, or null where the chunk is not loaded

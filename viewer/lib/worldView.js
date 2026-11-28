@@ -1,4 +1,3 @@
-const { precipitationKind } = require('./precipitation.core')
 const { spiral, ViewRect, chunkPos } = require('./simpleUtils')
 const { Vec3 } = require('vec3')
 const EventEmitter = require('events')
@@ -54,8 +53,15 @@ function lightSections (...masks) {
 }
 
 class WorldView extends EventEmitter {
-  constructor (world, viewDistance, position = new Vec3(0, 0, 0), emitter = null) {
+  // options, for a viewer that lives in another thread or process and keeps its own copy of the world
+  // (Viewer.useLocalWorld), so that as little as possible runs where the bot does:
+  //   blockEntities: false - do not scan loaded columns for chests and the like (the viewer does)
+  //   relight: false       - do not relight the bot's world around block changes
+  //   lightPackets: true   - forward the server's light packets as they are ('lightPacket') instead of
+  //                          re-sending the whole column ('lightUpdate')
+  constructor (world, viewDistance, position = new Vec3(0, 0, 0), emitter = null, options = {}) {
     super()
+    this.options = { blockEntities: true, relight: true, lightPackets: false, ...options }
     this.world = world
     this.viewDistance = viewDistance
     this.loadedChunks = {}
@@ -70,8 +76,6 @@ class WorldView extends EventEmitter {
 
     this.listeners = {}
     this.lightListeners = {}
-    this.columnTops = {}
-    this.registry = null
     this.emitter.on('mouseClick', async (click) => {
       const ori = new Vec3(click.origin.x, click.origin.y, click.origin.z)
       const dir = new Vec3(click.direction.x, click.direction.y, click.direction.z)
@@ -112,7 +116,7 @@ class WorldView extends EventEmitter {
         worldView.loadChunk(pos)
       },
       chunkColumnUnload: function (pos) {
-        worldView.columnTops = {}
+        if (worldView.lightWorld) worldView.lightWorld.columnTops = {}
         worldView.unloadChunk(pos)
       },
       // A dimension change or server transfer unloads every column (each arrives above as a
@@ -122,9 +126,9 @@ class WorldView extends EventEmitter {
         worldView.setWorld(bot.world)
       },
       blockUpdate: function (oldBlock, newBlock) {
-        delete worldView.columnTops[`${oldBlock.position.x},${oldBlock.position.z}`]
+        if (worldView.lightWorld) delete worldView.lightWorld.columnTops[`${oldBlock.position.x},${oldBlock.position.z}`]
         const stateId = newBlock.stateId ? newBlock.stateId : ((newBlock.type << 4) | newBlock.metadata)
-        if (worldView.lightWorld && worldView.lightWorld.columnAt(oldBlock.position.x, oldBlock.position.z)?.skyLightSections) {
+        if (worldView.options.relight && worldView.lightWorld && worldView.lightWorld.columnAt(oldBlock.position.x, oldBlock.position.z)?.skyLightSections) {
           worldView.lightWorld.relightAround(oldBlock.position)
         }
         worldView.emitter.emit('blockUpdate', { pos: oldBlock.position, stateId })
@@ -142,8 +146,6 @@ class WorldView extends EventEmitter {
       bot.on(evt, listener)
     }
 
-    this.registry = bot.registry
-    this.columnTops = {}
     // The same light model the mesher uses, reading the bot's own world: for the light at an
     // entity's position, and to relight the bot's world around block changes (the server leaves that
     // to the client, see lighting.js), so that what the bot holds matches what is drawn
@@ -161,6 +163,10 @@ class WorldView extends EventEmitter {
     // event for it, so listen to the packet; its own handler is registered first and has run by now.
     if (bot._client) {
       this.lightListeners[bot.username] = (packet) => {
+        if (worldView.options.lightPackets) {
+          if (worldView.loadedChunks[`${packet.chunkX * 16},${packet.chunkZ * 16}`]) worldView.emitter.emit('lightPacket', packet)
+          return
+        }
         worldView.updateLight(new Vec3(packet.chunkX * 16, 0, packet.chunkZ * 16),
           lightSections(packet.skyLightMask, packet.blockLightMask, packet.emptySkyLightMask, packet.emptyBlockLightMask))
       }
@@ -175,36 +181,14 @@ class WorldView extends EventEmitter {
     }
   }
 
-  // The terrain top of a column (the first y above every block that stops motion or holds fluid: the
-  // game's MOTION_BLOCKING heightmap) and what falls there ('none', 'rain' or 'snow', by biome).
-  // Cached per column until a block in it changes. null where nothing is loaded.
+  // The terrain top of a column and what falls there (see World.precipitationAt); null when unknown
   precipitationAt (x, z) {
-    const key = `${x},${z}`
-    if (this.columnTops[key] !== undefined) return this.columnTops[key]
-    let result = null
+    if (!this.lightWorld) return null
     try {
-      const column = this.world.getColumn(Math.floor(x / 16), Math.floor(z / 16))
-      if (column && this.registry) {
-        const minY = column.minY ?? 0
-        const lx = x & 15
-        const lz = z & 15
-        let top = minY
-        for (let y = minY + (column.worldHeight ?? 256) - 1; y >= minY; y--) {
-          // an empty section holds nothing to stop the rain
-          if ((y & 15) === 15 && !column.sections[(y - minY) >> 4]) { y -= 15; continue }
-          const stateId = column.getBlockStateId(new Vec3(lx, y, lz))
-          if (stateId === 0) continue
-          const block = this.registry.blocksByStateId[stateId]
-          if (block && (block.boundingBox === 'block' || block.name === 'water' || block.name === 'lava')) { top = y + 1; break }
-        }
-        const biome = this.registry.biomes[column.getBiome(new Vec3(lx, Math.max(minY, top - 1), lz))]
-        result = { top, kind: precipitationKind(biome) }
-      }
+      return this.lightWorld.precipitationAt(x, z)
     } catch (err) {
-      result = null
+      return null
     }
-    if (result) this.columnTops[key] = result
-    return result
   }
 
   // Block and sky light (0-15) at a position in the bot's world; null when unknown
@@ -279,12 +263,17 @@ class WorldView extends EventEmitter {
         const chunk = column.toJson()
         this.emitter.emit('loadChunk', { x: pos.x, z: pos.z, chunk })
         this.loadedChunks[key] = true
-        this._emitBlockEntities(pos, column)
+        if (this.options.blockEntities) this._emitBlockEntities(pos, column)
       }
     }
   }
 
   _emitBlockEntities (pos, column) {
+    if (this.lightWorld) {
+      // the palette-aware scan: reads only the sections that hold such a block
+      for (const found of this.lightWorld.blockEntitiesIn(pos.x, pos.z, isBlockEntity)) this.emitter.emit('blockEntity', found)
+      return
+    }
     // The column knows its own vertical extent (-64..319 in current overworlds; 0..255 before 1.18)
     const minY = column.minY ?? 0
     const maxY = minY + (column.worldHeight ?? 256)

@@ -120,6 +120,52 @@ class Viewer {
     this.camera.rotation.set(pitch, yaw, 0, 'ZYX')
   }
 
+  // Keep a copy of the world in the viewer itself, fed by the same events that feed the mesher. With it
+  // the viewer needs nothing more from where the bot runs than plain events: it finds block entities,
+  // relights around block changes, lights entities and places rain from its own copy. For a viewer in
+  // another thread or process than the bot (see lib/renderProcess.js); pair it with a WorldView created
+  // with { blockEntities: false, relight: false, lightPackets: true }.
+  useLocalWorld () {
+    const { World } = require('./world')
+    const { isBlockEntity } = require('./blockEntities')
+    const world = new World(this.version)
+    this.localWorld = world
+    this.lightSource = {
+      lightAt: (pos) => world.lightAt(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z)),
+      precipitationAt: (x, z) => world.precipitationAt(x, z)
+    }
+    this.localWorldHandlers = {
+      loadChunk: ({ x, z, chunk }) => {
+        world.addColumn(x, z, chunk)
+        for (const found of world.blockEntitiesIn(x, z, isBlockEntity)) this.world.blockEntities.setBlock(found.pos, found.name, found.properties)
+      },
+      unloadChunk: ({ x, z }) => world.removeColumn(x, z),
+      blockUpdate: ({ pos, stateId }) => {
+        const at = new Vec3(pos.x, pos.y, pos.z)
+        const before = world.columnAt(at.x, at.z) ? world.getBlock(at)?.name : undefined
+        world.setBlockStateId(at, stateId)
+        const after = world.blocksByStateId[stateId]
+        if (before && isBlockEntity(before)) this.world.blockEntities.removeBlock(pos)
+        if (after && isBlockEntity(after.name)) {
+          const block = world.getBlock(at)
+          this.world.blockEntities.setBlock(pos, after.name, block?.getProperties ? block.getProperties() : {})
+        }
+      },
+      // the server's own light for a column (ClientboundLightUpdatePacket), applied to the copy and
+      // passed on to the mesher
+      lightPacket: (packet) => {
+        const x = packet.chunkX * 16
+        const z = packet.chunkZ * 16
+        const column = world.getColumn(x, z)
+        if (!column || typeof column.loadParsedLight !== 'function') return
+        column.loadParsedLight(packet.skyLight, packet.blockLight, packet.skyLightMask, packet.blockLightMask, packet.emptySkyLightMask, packet.emptyBlockLightMask)
+        column._skyTop = undefined
+        const { lightSections } = require('./worldView')
+        this.world.updateColumnLight(x, z, column.toJson(), lightSections(packet.skyLightMask, packet.blockLightMask, packet.emptySkyLightMask, packet.emptyBlockLightMask))
+      }
+    }
+  }
+
   // The colour entity materials are multiplied by at a position: the lightmap there, with the colour
   // the scene lights already carry (that of open sky) divided out
   entityLightAt (pos) {
@@ -132,7 +178,11 @@ class Viewer {
   }
 
   listen (emitter) {
-    if (typeof emitter.lightAt === 'function') this.lightSource = emitter
+    if (this.localWorldHandlers) {
+      for (const [name, handler] of Object.entries(this.localWorldHandlers)) emitter.on(name, handler)
+    } else if (typeof emitter.lightAt === 'function') {
+      this.lightSource = emitter
+    }
     emitter.on('entity', (e) => {
       this.updateEntity(e)
     })
