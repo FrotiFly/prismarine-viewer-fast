@@ -15,8 +15,9 @@ function fakeBlock (name, pos) {
     name,
     position: pos,
     biome: { name: 'plains' },
-    isCube: true,
-    transparent: false,
+    // (air is neither a cube nor opaque: a block shut in by opaque cubes is not drawn at all)
+    isCube: name !== 'air',
+    transparent: name === 'air',
     type: 1,
     getProperties: () => ({})
   }

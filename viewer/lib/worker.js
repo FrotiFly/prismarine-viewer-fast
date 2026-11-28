@@ -16,6 +16,9 @@ const { getSectionGeometry } = require('./models')
 
 let blocksStates = null
 let world = null
+let smoothLighting = true
+let biomeColors = null
+let textureAlpha = null
 
 function sectionKey (x, y, z) {
   return `${x},${y},${z}`
@@ -42,6 +45,21 @@ function setSectionDirty (pos, value = true) {
 self.onmessage = ({ data }) => {
   if (data.type === 'version') {
     world = new World(data.version)
+    world.smoothLighting = smoothLighting
+    world.biomeColors = biomeColors
+    world.textureAlpha = textureAlpha
+  } else if (data.type === 'textureAlpha') {
+    // which cells of the atlas hold partly transparent pixels (their faces are blended, not cut out)
+    textureAlpha = data.grid
+    if (world) world.textureAlpha = textureAlpha
+  } else if (data.type === 'biomeColors') {
+    // the colours each biome gives grass, leaves and water (biomes.js), from the game's biome files
+    biomeColors = data.table
+    if (world) world.biomeColors = biomeColors
+  } else if (data.type === 'smoothLighting') {
+    // the game's Smooth Lighting option: off gives every face one light and no ambient occlusion
+    smoothLighting = data.value
+    if (world) world.smoothLighting = smoothLighting
   } else if (data.type === 'blockStates') {
     blocksStates = data.json
   } else if (data.type === 'dirty') {

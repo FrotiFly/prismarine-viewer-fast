@@ -19,6 +19,20 @@ function parseColor (value) {
   return [((argb >> 16) & 255) / 255, ((argb >> 8) & 255) / 255, (argb & 255) / 255]
 }
 
+// A colour with its alpha as [r, g, b, a] in 0..1 from '#aarrggbb' ('#rrggbb' is opaque)
+function parseArgb (value) {
+  if (Array.isArray(value)) return value.length > 3 ? value : [...value, 1]
+  const rgb = parseColor(value)
+  let alpha = 1
+  if (typeof value === 'string') {
+    const hex = value.replace('#', '')
+    if (hex.length > 6) alpha = parseInt(hex.slice(0, hex.length - 6), 16) / 255
+  } else {
+    alpha = ((value >>> 24) & 255) / 255
+  }
+  return [rgb[0], rgb[1], rgb[2], alpha]
+}
+
 function lerp (t, a, b) {
   return a + (b - a) * t
 }
@@ -128,11 +142,24 @@ function moonPhaseAt (moonTimeline, worldTicks) {
   return sampleTrack({ ...track, ease: 'constant' }, worldTicks, moonTimeline.period_ticks ?? 192000)
 }
 
+// The sunrise/sunset colour track at a time: keyframes are '#aarrggbb', interpolated with their alpha
+function sunriseColorAt (track, ticks, period) {
+  if (!track) return [0, 0, 0, 0]
+  const frames = track.keyframes.map((frame) => ({ ticks: frame.ticks, value: parseArgb(frame.value) }))
+  const rgb = sampleTrack({ ...track, keyframes: frames.map((frame) => ({ ticks: frame.ticks, value: frame.value.slice(0, 3) })) }, ticks, period)
+  const alpha = sampleTrack({ ...track, keyframes: frames.map((frame) => ({ ticks: frame.ticks, value: frame.value[3] })) }, ticks, period)
+  return [rgb[0], rgb[1], rgb[2], alpha]
+}
+
 // The environment at a moment.
 //   timeline: the day timeline JSON; dimension: the dimension type JSON
 //   ticks: time of day (0..period); rain, thunder: 0..1 levels as the server reports them
-function computeEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0 }) {
-  const attributes = dimension?.attributes ?? {}
+//   biome: the colours of the biome the camera is in (biomes.js, biomeColors), when known
+function computeEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, biome }) {
+  // a biome's own attributes come over the dimension's and under the timeline's and the weather's
+  const attributes = { ...(dimension?.attributes ?? {}) }
+  if (biome?.skyColor) attributes['minecraft:visual/sky_color'] = biome.skyColor
+  if (biome?.fogColor) attributes['minecraft:visual/fog_color'] = biome.fogColor
   const tracks = timeline?.tracks ?? {}
   const period = timeline?.period_ticks ?? 24000
   const at = (name, base) => {
@@ -152,6 +179,11 @@ function computeEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0
     starBrightness: at('visual/star_brightness', 0),
     cloudColor: parseColor(at('visual/cloud_color', attributes['minecraft:visual/cloud_color'] ?? '#ccffffff')),
     cloudHeight: attributes['minecraft:visual/cloud_height'] ?? 192.33,
+    // [r, g, b, a]: the glow towards the sun at sunrise and sunset; alpha 0 the rest of the day
+    // the fog of the water the camera may be in: the biome's, or the attribute's default
+    waterFogColor: biome?.waterFogColor ?? WATER_FOG_COLOR,
+    waterFogEnd: 96 * (biome?.waterFogEndScale ?? 1),
+    sunriseColor: sunriseColorAt(tracks['minecraft:visual/sunrise_sunset_color'], ticks, period),
     rain,
     thunder
   }
@@ -159,6 +191,82 @@ function computeEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0
   env = applyWeather(env, WEATHER.rain, Math.max(0, rain - thunder))
   env = applyWeather(env, WEATHER.thunder, thunder)
   return env
+}
+
+// ARGB.srgbLerp: colours are blended as their 8-bit values (Mth.lerpInt truncates)
+function lerpColor8 (t, a, b) {
+  return [0, 1, 2].map((i) => Math.floor(lerp(t, Math.round(a[i] * 255), Math.round(b[i] * 255))) / 255)
+}
+
+// The default of the visual/water_fog_color attribute (#050533); biomes that set their own are not known here
+const WATER_FOG_COLOR = parseColor('#050533')
+
+// The fog of a frame, as net.minecraft.client.renderer.fog.FogRenderer.setupFog computes it with
+// AtmosphericFogEnvironment (in air) or WaterFogEnvironment (the camera in water):
+//   env: from computeEnvironment(); renderDistance: in chunks
+//   forward: the camera's unit forward vector [x, y, z] (the fog takes the sunrise colour towards the sun)
+//   inWater: the camera is in water; waterVision: 0..1, how far the eyes have adapted (LocalPlayer.getWaterVision)
+//   rainFog: 0..1, the rain level scaled by how much sky the camera has above it (AtmosphericFogEnvironment.updateRainFogState)
+//   cameraY, minY, flat: for the darkening of the fog near the bottom of the world
+// Returns { color, environmentalStart, environmentalEnd, renderDistanceStart, renderDistanceEnd, skyEnd }.
+function computeFog (env, { renderDistance = 6, forward = [0, 0, -1], inWater = false, waterVision = 1, rainFog = 0, cameraY = 64, minY = -64, flat = false } = {}) {
+  const blocks = renderDistance * 16
+  const fog = {}
+  let color
+  if (inWater) {
+    color = env.waterFogColor ?? WATER_FOG_COLOR
+    fog.environmentalStart = -8
+    fog.environmentalEnd = (env.waterFogEnd ?? 96) * Math.max(0.25, waterVision)
+    fog.skyEnd = fog.environmentalEnd
+  } else {
+    color = env.fogColor
+    const sunrise = env.sunriseColor ?? [0, 0, 0, 0]
+    if (renderDistance >= 4 && sunrise[3] > 0) {
+      const sunX = Math.sin(env.sunAngle * Math.PI / 180) > 0 ? -1 : 1
+      const towardsSun = forward[0] * sunX
+      if (towardsSun > 0) color = lerpColor8(towardsSun * sunrise[3], color, sunrise)
+    }
+    // applyWeatherDarken: the sky colour that the fog is mixed with is darkened by the weather once more
+    const rainScale = 1 - (env.rain ?? 0) * 0.5
+    const rainBlue = 1 - (env.rain ?? 0) * 0.4
+    const thunderScale = 1 - (env.thunder ?? 0) * 0.5
+    const sky = [env.skyColor[0] * rainScale * thunderScale, env.skyColor[1] * rainScale * thunderScale, env.skyColor[2] * rainBlue * thunderScale]
+    const skyFogEnd = Math.min(512 / 16, renderDistance)
+    const mix = 1 - Math.pow(lerp(Math.min(1, Math.max(0, skyFogEnd / 32)), 0.25, 1), 0.25)
+    color = lerpColor8(mix, color, sky)
+    fog.environmentalStart = 0 - 160 * rainFog
+    fog.environmentalEnd = Math.max(96, 1024 - 256 * rainFog)
+    fog.skyEnd = Math.min(blocks, 512)
+  }
+  // FogRenderer.computeFogColor: towards the bottom of the world the fog goes dark (not on a superflat
+  // world, whose onset range is one block)
+  const onset = flat ? 1 : 32
+  const darkness = Math.min(1, Math.max(0, (onset + minY - cameraY) / onset))
+  if (darkness > 0) {
+    const brightness = (1 - darkness) * (1 - darkness)
+    color = color.map((c) => c * brightness)
+  }
+  if (inWater && color.every((c) => c !== 0)) {
+    const scale = 1 / Math.max(...color)
+    color = color.map((c) => lerp(waterVision, c, c * scale))
+  }
+  fog.color = color
+  const span = Math.min(64, Math.max(4, blocks / 10))
+  fog.renderDistanceStart = blocks - span
+  fog.renderDistanceEnd = blocks
+  return fog
+}
+
+// How much of the fog colour the sky shows at an elevation (radians above the horizon), 0..1. SkyRenderer
+// draws the sky as a disc 16 blocks overhead, 512 across, in the sky colour, fogged over its distance up
+// to FogData.skyEnd; the distance is taken at the disc's centre and rim and interpolated between
+// (sky.vsh), so it grows linearly with the distance from the centre. Below the disc is the fog colour.
+function skyFogAt (elevation, skyEnd) {
+  if (elevation <= 0) return 1
+  const fromCentre = 16 / Math.tan(elevation)
+  if (fromCentre >= 512) return 1
+  const distance = 16 + (Math.hypot(512, 16) - 16) * fromCentre / 512
+  return Math.min(1, Math.max(0, distance / skyEnd))
 }
 
 // The default of the visual/block_light_tint attribute (#ffd88c)
@@ -181,7 +289,25 @@ function lightmapColor (blockLevel, skyLevel, env, { blockFactor = 1.4, brightne
   return color.map((c) => lerp(brightness, c, c * (scaled / max)))
 }
 
-// The same lightmap as GLSL, for the world material: vec3 mcLightmap(vec2 light)
+// The lightmap as the game keeps it: a 16x16 texture, one texel per pair of light levels (block light
+// across, sky light down), rendered by lightmap.fsh whenever its inputs change and sampled by terrain
+// with linear filtering (sample_lightmap.glsl). Returns 16 * 16 * 4 bytes, RGBA.
+function lightmapPixels (env, options) {
+  const pixels = new Uint8Array(16 * 16 * 4)
+  for (let sky = 0; sky < 16; sky++) {
+    for (let block = 0; block < 16; block++) {
+      const color = lightmapColor(block / 15, sky / 15, env, options)
+      const at = (sky * 16 + block) * 4
+      pixels[at] = Math.round(color[0] * 255)
+      pixels[at + 1] = Math.round(color[1] * 255)
+      pixels[at + 2] = Math.round(color[2] * 255)
+      pixels[at + 3] = 255
+    }
+  }
+  return pixels
+}
+
+// The same lightmap as GLSL, for a material that wants it per pixel: vec3 mcLightmap(vec2 light)
 const LIGHTMAP_GLSL = `
 uniform float mcSkyFactor;
 uniform float mcBlockFactor;
@@ -205,6 +331,6 @@ vec3 mcLightmap(vec2 light) {
 `
 
 // What the scene looked like before this module existed: constant daylight
-const DAYLIGHT = { skyColor: parseColor('#78a7ff'), fogColor: parseColor('#c0d8ff'), skyLightFactor: 1, skyLightColor: [1, 1, 1], ambientColor: parseColor('#0a0a0a'), sunAngle: 0, moonAngle: 180, starAngle: 0, starBrightness: 0, cloudColor: [1, 1, 1], cloudHeight: 192.33, rain: 0, thunder: 0 }
+const DAYLIGHT = { skyColor: parseColor('#78a7ff'), fogColor: parseColor('#c0d8ff'), skyLightFactor: 1, skyLightColor: [1, 1, 1], ambientColor: parseColor('#0a0a0a'), sunAngle: 0, moonAngle: 180, starAngle: 0, starBrightness: 0, cloudColor: [1, 1, 1], cloudHeight: 192.33, sunriseColor: [0, 0, 0, 0], rain: 0, thunder: 0 }
 
-module.exports = { cubicBezier, moonPhaseAt, parseColor, sampleTrack, applyModifier, blendToGray, computeEnvironment, lightmapColor, LIGHTMAP_GLSL, DAYLIGHT, BLOCK_LIGHT_TINT }
+module.exports = { cubicBezier, moonPhaseAt, parseColor, parseArgb, computeFog, skyFogAt, sampleTrack, applyModifier, blendToGray, computeEnvironment, lightmapColor, lightmapPixels, LIGHTMAP_GLSL, DAYLIGHT, BLOCK_LIGHT_TINT }

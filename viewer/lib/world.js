@@ -45,6 +45,9 @@ function swappedLightX (x) {
   return (7 - (x >> 1)) * 2 + (x & 1)
 }
 
+// Blocks that are water as well as themselves without a waterlogged property
+const WATER_PLANTS = new Set(['kelp', 'kelp_plant', 'seagrass', 'tall_seagrass', 'bubble_column'])
+
 class World {
   constructor (version) {
     this.Chunk = Chunks(version)
@@ -93,6 +96,37 @@ class World {
   // Block light and sky light (0-15 each) at a position; null where the chunk is not loaded
   getLight (pos) {
     return this.lightAt(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+  }
+
+  // The name of the biome at a block position; undefined where nothing is loaded
+  biomeNameAt (x, y, z) {
+    const bx = Math.floor(x)
+    const bz = Math.floor(z)
+    const column = this.columnAt(bx, bz)
+    if (!column) return undefined
+    const minY = column.minY ?? 0
+    const by = Math.min(minY + (column.worldHeight ?? 256) - 1, Math.max(minY, Math.floor(y)))
+    return this.biomeCache[column.getBiome(new Vec3(bx & 15, by, bz & 15))]?.name
+  }
+
+  // Whether a point is in water: in a water block below its surface, or in a waterlogged block (the
+  // game's Camera.getFluidInCamera, which decides the fog; the surface of still water is 8/9 up)
+  inWater (x, y, z) {
+    const bx = Math.floor(x)
+    const by = Math.floor(y)
+    const bz = Math.floor(z)
+    const column = this.columnAt(bx, bz)
+    if (!column) return false
+    const at = (yy) => this.blocksByStateId[column.getBlockStateId(new Vec3(bx & 15, yy, bz & 15))]
+    const block = at(by)
+    if (!block) return false
+    if (block.name !== 'water') {
+      const here = this.getBlock(new Vec3(bx, by, bz))
+      const properties = here && here.getProperties ? here.getProperties() : {}
+      return properties.waterlogged === true || properties.waterlogged === 'true' || WATER_PLANTS.has(block.name)
+    }
+    const above = at(by + 1)
+    return (above && above.name === 'water') || (y - by) < 8 / 9
   }
 
   // The loaded column holding a block position (overridden to read another world's columns)

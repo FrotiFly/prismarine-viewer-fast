@@ -5,22 +5,26 @@ const { Entities } = require('./entities')
 const { Primitives } = require('./primitives')
 const { getVersion } = require('./version')
 const { Vec3 } = require('vec3')
-const { computeEnvironment, lightmapColor, DAYLIGHT } = require('./environment')
+const { computeEnvironment, computeFog, lightmapColor, DAYLIGHT } = require('./environment')
+const { installShading, fogUniforms } = require('./shading')
 const { Rain } = require('./rain')
 const { Sky } = require('./sky')
 const { Precipitation } = require('./precipitation')
 
 class Viewer {
   constructor (renderer) {
+    // the game's fog and its lighting of entities, for every material (see shading.js)
+    installShading(THREE)
     this.scene = new THREE.Scene()
     this.scene.background = new THREE.Color('lightblue')
 
+    // Nothing the viewer itself draws is lit by these (terrain is unlit, entities take the game's two
+    // fixed lights from shading.js); they are here for whatever else is put in the scene.
     this.ambientLight = new THREE.AmbientLight(0xcccccc)
     this.scene.add(this.ambientLight)
 
     this.directionalLight = new THREE.DirectionalLight(0xffffff, 0.5)
     this.directionalLight.position.set(1, 1, 0.5).normalize()
-    this.directionalLight.castShadow = true
     this.scene.add(this.directionalLight)
 
     const size = renderer.getSize(new THREE.Vector2())
@@ -35,6 +39,11 @@ class Viewer {
     this.precipitation = new Precipitation(this.scene)
     this.skyState = {}
     this.environment = DAYLIGHT
+    this.fogSettings = null
+    this.fog = null
+    this.environmentInputs = null
+    this.biomeColors = null
+    this.cameraBiome = undefined
 
     this.domElement = renderer.domElement
     this.playerHeight = 1.6
@@ -43,28 +52,91 @@ class Viewer {
 
   // Set the time of day and weather. `timeline` and `dimension` are the game's own data files
   // (data/minecraft/timeline/day.json and data/minecraft/dimension_type/<dimension>.json); `ticks` is the
-  // time of day, `rain` and `thunder` the 0..1 levels the server reports. `fogDistance` is in blocks.
+  // time of day, `rain` and `thunder` the 0..1 levels the server reports. `fogDistance` is the render
+  // distance in blocks: the fog is the game's for that render distance (without it there is none).
   // `precipitation` is how much rain to draw (default: the rain level; pass 0 when the camera is under cover).
   // `moonPhase` is a phase name (see moonPhaseAt) and `gameTime` the world's age in ticks (cloud drift).
-  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, precipitation = rain, moonPhase = 'full_moon', gameTime = 0 } = {}) {
-    const env = timeline ? computeEnvironment({ timeline, dimension, ticks, rain, thunder }) : { ...DAYLIGHT, rain, thunder }
+  // `clouds: false` leaves the cloud layer out (the game's Clouds: Off); `animationTicks` holds animated
+  // textures at that tick instead of running them on the clock (0: their first frame).
+  // `flat`: the world is superflat (its fog does not darken towards the bottom of the world);
+  // `waterVision`: 0..1, how far the eyes have adapted under water (the game takes 30 s to reach 1);
+  // `smoothLighting: false` is the game's Smooth Lighting: Off; `nameTags: false` hides players' names,
+  // as the game does with the HUD hidden.
+  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, precipitation = rain, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true } = {}) {
+    this.environmentInputs = timeline ? { timeline, dimension, ticks, rain, thunder } : null
+    this.cameraBiome = this.biomeAtCamera()
+    const env = timeline ? computeEnvironment({ ...this.environmentInputs, biome: this.biomeColors?.[this.cameraBiome] }) : { ...DAYLIGHT, rain, thunder }
     this.environment = env
-    this.scene.background = new THREE.Color(...env.skyColor)
-    this.scene.fog = fogDistance ? new THREE.Fog(new THREE.Color(...env.fogColor), fogDistance * 0.6, fogDistance) : null
-    const open = lightmapColor(0, 1, env)
-    this.world.setEnvironment(env, open)
-    // The block world carries its own light. Entities and block entities are lit by the scene's lights:
-    // give those the colour the lightmap gives a surface under open sky. Faces keep the game's
-    // directional shading (top brightest), which the fixed light direction provides.
-    this.ambientLight.color.setRGB(open[0] * 0.8, open[1] * 0.8, open[2] * 0.8)
-    this.directionalLight.color.setRGB(open[0], open[1], open[2])
+    this.fogSettings = fogDistance ? { renderDistance: fogDistance / 16, flat, waterVision, minY: this.world.minY } : null
+    this.world.setEnvironment(env)
+    this.world.setSmoothLighting(smoothLighting)
+    this.entities.nameTags = nameTags
     // With a world to ask where the terrain is, rain and snow are drawn as the game draws them;
     // without one, as plain streaks around the camera
     const columns = this.lightSource && typeof this.lightSource.precipitationAt === 'function'
     this.precipitation.setLevel(columns ? rain : 0)
     this.rain.setLevel(columns ? 0 : precipitation)
-    this.skyState = timeline ? { moonPhase, gameTime } : null
+    this.skyState = timeline ? { moonPhase, gameTime, clouds } : null
+    this.world.animationTicks = animationTicks
+    this.updateFog()
     return env
+  }
+
+  // The colours each biome gives the world, from the game's biome files: a table from biomes.js's
+  // biomeTable() (grass, leaves and water by biome; the sky's and the water fog's colour by the biome
+  // the camera is in). Without one, tints come from older game data and the sky is the dimension's.
+  // Set it before columns are added.
+  setBiomes (table) {
+    this.biomeColors = table
+    this.world.setBiomeColors(table)
+  }
+
+  // The name of the biome the camera is in, when the viewer has a world to ask
+  biomeAtCamera () {
+    if (!this.lightSource || typeof this.lightSource.biomeAt !== 'function') return undefined
+    return this.lightSource.biomeAt(this.camera.position)
+  }
+
+  // The environment again when the camera has moved into another biome (the sky's colour is the biome's)
+  followBiome () {
+    if (!this.biomeColors || !this.environmentInputs) return
+    const biome = this.biomeAtCamera()
+    if (biome === this.cameraBiome) return
+    this.cameraBiome = biome
+    this.environment = computeEnvironment({ ...this.environmentInputs, biome: this.biomeColors[biome] })
+    this.world.setEnvironment(this.environment)
+  }
+
+  // The fog and the background for where the camera is now and where it looks (FogRenderer.setupFog):
+  // the fog takes the sunrise colour towards the sun, thickens in rain under open sky, and is the
+  // water's when the camera is in water.
+  updateFog () {
+    const env = this.environment
+    if (!this.fogSettings) {
+      this.scene.background = new THREE.Color(...env.skyColor)
+      this.scene.fog = null
+      this.fog = null
+      return
+    }
+    const position = this.camera.position
+    const forward = this.camera.getWorldDirection(new THREE.Vector3())
+    const light = this.lightSource ? this.lightSource.lightAt(position) : null
+    const openSky = Math.min(1, Math.max(0, ((light ? light.sky : 15) - 8) / 7))
+    const fog = computeFog(env, {
+      ...this.fogSettings,
+      forward: [forward.x, forward.y, forward.z],
+      inWater: this.lightSource && typeof this.lightSource.inWater === 'function' ? this.lightSource.inWater(position) : false,
+      rainFog: (env.rain ?? 0) * openSky,
+      cameraY: position.y
+    })
+    this.fog = fog
+    if (!this.scene.fog) this.scene.fog = new THREE.Fog(0xffffff, 1, 2)
+    this.scene.fog.color.setRGB(...fog.color)
+    this.scene.fog.near = fog.renderDistanceStart
+    this.scene.fog.far = fog.renderDistanceEnd
+    fogUniforms.mcFogEnv.value.set(fog.environmentalStart, fog.environmentalEnd)
+    if (!this.scene.background || !this.scene.background.isColor) this.scene.background = new THREE.Color()
+    this.scene.background.setRGB(...fog.color)
   }
 
   resetAll () {
@@ -133,7 +205,9 @@ class Viewer {
     this.relightQueue = new Map()
     this.lightSource = {
       lightAt: (pos) => world.lightAt(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z)),
-      precipitationAt: (x, z) => world.precipitationAt(x, z)
+      precipitationAt: (x, z) => world.precipitationAt(x, z),
+      inWater: (pos) => world.inWater(pos.x, pos.y, pos.z),
+      biomeAt: (pos) => world.biomeNameAt(pos.x, pos.y, pos.z)
     }
     this.localWorldHandlers = {
       loadChunk: ({ x, z, chunk }) => {
@@ -218,15 +292,12 @@ class Viewer {
     return this.relightQueue.size
   }
 
-  // The colour entity materials are multiplied by at a position: the lightmap there, with the colour
-  // the scene lights already carry (that of open sky) divided out
+  // The colour entity materials are multiplied by at a position: the lightmap for the light there
+  // (the game lights an entity with the lightmap at the block it stands in)
   entityLightAt (pos) {
     const light = this.lightSource && this.lightSource.lightAt(pos)
     if (!light) return null
-    const env = this.environment
-    const local = lightmapColor(light.block / 15, light.sky / 15, env)
-    const open = lightmapColor(0, 1, env)
-    return local.map((c, i) => c / Math.max(open[i], 0.001))
+    return lightmapColor(light.block / 15, light.sky / 15, this.environment)
   }
 
   listen (emitter) {
@@ -285,12 +356,21 @@ class Viewer {
     TWEEN.update()
     this.world.update()
     this.entities.animate()
-    if (this.lightSource) this.entities.setLight((pos) => this.entityLightAt(pos))
+    this.followBiome()
+    this.updateFog()
+    if (this.lightSource) {
+      this.entities.setLight((pos) => this.entityLightAt(pos))
+      this.world.blockEntities.setLight((pos) => this.entityLightAt(pos))
+    }
     this.rain.update(this.camera)
     if (this.precipitation.level > 0) {
       this.precipitation.update(this.camera, (x, z) => this.lightSource.precipitationAt(x, z), this.skyState?.gameTime ?? 0, lightmapColor(0, 1, this.environment))
     }
-    if (this.skyState) this.sky.update(this.camera, this.environment, this.skyState)
+    if (this.skyState) {
+      // ClientLevelData.getHorizonHeight: 63, or the bottom of a superflat world
+      const horizon = this.fogSettings && this.fogSettings.flat ? this.world.minY : 63
+      this.sky.update(this.camera, this.environment, { ...this.skyState, fog: this.fog, darkDisc: this.camera.position.y < horizon })
+    }
   }
 
   async waitForChunksToRender () {

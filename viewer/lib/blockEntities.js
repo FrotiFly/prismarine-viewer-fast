@@ -1,6 +1,7 @@
 const THREE = require('three')
 const { loadTexture } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
 const { dispose3 } = require('./dispose')
+const { modelGeometry, FACING_YAW } = require('./javaModel')
 
 const BLOCK_ENTITY_NAMES = new Set([
   'chest', 'trapped_chest', 'ender_chest',
@@ -10,152 +11,160 @@ const BLOCK_ENTITY_NAMES = new Set([
   'blue_shulker_box', 'brown_shulker_box', 'green_shulker_box', 'red_shulker_box', 'black_shulker_box'
 ])
 
+const COLOURS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black']
+for (const colour of COLOURS) BLOCK_ENTITY_NAMES.add(`${colour}_bed`)
+
+const SIGN_WOODS = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry', 'pale_oak', 'bamboo', 'crimson', 'warped']
+for (const wood of SIGN_WOODS) {
+  BLOCK_ENTITY_NAMES.add(`${wood}_sign`)
+  BLOCK_ENTITY_NAMES.add(`${wood}_wall_sign`)
+}
+
 function isBlockEntity (name) {
   return BLOCK_ENTITY_NAMES.has(name)
+}
+
+// A bed half, as net.minecraft.client.renderer.blockentity.BedRenderer draws it: the head or the foot
+// piece (createHeadLayer, createFootLayer: a mattress slab and two legs, on a 64x64 texture), stood up
+// by createModelTransform for the way the bed faces. The mesh's origin is the block's corner.
+const BED_PARTS = {
+  head: [
+    { texOffs: [0, 0], box: [0, 0, 0, 16, 16, 6], except: ['up'] },
+    { texOffs: [50, 6], box: [0, 6, 0, 3, 3, 3], except: ['down'], pose: { rotation: [Math.PI / 2, 0, Math.PI / 2] } },
+    { texOffs: [50, 18], box: [-16, 6, 0, 3, 3, 3], except: ['down'], pose: { rotation: [Math.PI / 2, 0, Math.PI] } }
+  ],
+  foot: [
+    { texOffs: [0, 22], box: [0, 0, 0, 16, 16, 6], except: ['up'] },
+    { texOffs: [50, 0], box: [0, 6, -16, 3, 3, 3], except: ['down'], pose: { rotation: [Math.PI / 2, 0, 0] } },
+    { texOffs: [50, 12], box: [-16, 6, -16, 3, 3, 3], except: ['down'], pose: { rotation: [Math.PI / 2, 0, Math.PI * 3 / 2] } }
+  ]
+}
+
+function makeBedGroup (material, properties = {}) {
+  const part = properties.part === 'head' ? 'head' : 'foot'
+  const yaw = FACING_YAW[properties.facing] ?? 180
+  // translation(0, 0.5625, 0), rotate 90 degrees about x, then about z by 180 + the facing's yaw
+  // around the block's middle
+  const about = new THREE.Matrix4().makeTranslation(0.5, 0.5, 0.5)
+    .multiply(new THREE.Matrix4().makeRotationZ((180 + yaw) * Math.PI / 180))
+    .multiply(new THREE.Matrix4().makeTranslation(-0.5, -0.5, -0.5))
+  const transform = new THREE.Matrix4().makeTranslation(0, 0.5625, 0)
+    .multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2))
+    .multiply(about)
+  const group = new THREE.Group()
+  group.add(new THREE.Mesh(modelGeometry(BED_PARTS[part], [64, 64], transform), material))
+  return group
 }
 
 // UV rotation by Y-axis facing direction: default orientation has front face at +Z (south)
 const FACING_ROTATION = { south: 0, north: Math.PI, east: -Math.PI / 2, west: Math.PI / 2 }
 
-// Create a BufferGeometry for a box with per-face UV mapping.
-// Coordinates are in block units relative to the group origin at block centre (XZ) + floor (Y).
-// faceUVs: { front, back, left, right, up, down } — each [u0_px, v0_px, u1_px, v1_px]
-// UV convention: v0_px < v1_px, v=0 is image top, matches worldrenderer flipY=false
-function makeBox (x1, y1, z1, x2, y2, z2, faceUVs, texSize) {
-  const positions = []
-  const uvs = []
-  const indices = []
-  let vi = 0
+// A sign, as net.minecraft.client.renderer.blockentity.StandingSignRenderer draws it: a board, on a
+// stick when it stands (createSignLayer, on a 64x32 texture), scaled by two thirds and turned to its
+// rotation, or hung low on the wall it is on. Its text is not drawn.
+const SIGN_BOARD = { texOffs: [0, 0], box: [-12, -14, -1, 24, 12, 2] }
+const SIGN_STICK = { texOffs: [0, 14], box: [-1, -2, -1, 2, 14, 2] }
 
-  const S = texSize
-
-  // p0=topLeft, p1=topRight, p2=bottomLeft, p3=bottomRight from viewer outside face.
-  // CCW winding: triangles [p0,p2,p1] and [p1,p2,p3].
-  // Pass null as uv to skip a face entirely (interior faces that would z-fight).
-  function addQuad (p0, p1, p2, p3, uv) {
-    if (uv === null) return
-    const [pu0, pv0, pu1, pv1] = uv
-    positions.push(...p0, ...p1, ...p2, ...p3)
-    const ul = pu0 / S; const ur = pu1 / S
-    const vt = pv0 / S; const vb = pv1 / S
-    uvs.push(ul, vt, ur, vt, ul, vb, ur, vb)
-    indices.push(vi, vi + 2, vi + 1, vi + 1, vi + 2, vi + 3)
-    vi += 4
+function makeSignGroup (wall) {
+  return (material, properties = {}) => {
+    // a standing sign has sixteen rotations of 22.5 degrees; a wall sign its facing's yaw
+    const angle = wall ? (FACING_YAW[properties.facing] ?? 180) : Number(properties.rotation ?? 0) * 22.5
+    const transform = new THREE.Matrix4().makeTranslation(0.5, 0.5, 0.5)
+      .multiply(new THREE.Matrix4().makeRotationY(-angle * Math.PI / 180))
+    if (wall) transform.multiply(new THREE.Matrix4().makeTranslation(0, -0.3125, -0.4375))
+    transform.multiply(new THREE.Matrix4().makeScale(2 / 3, -2 / 3, -2 / 3))
+    const group = new THREE.Group()
+    group.add(new THREE.Mesh(modelGeometry(wall ? [SIGN_BOARD] : [SIGN_BOARD, SIGN_STICK], [64, 32], transform), material))
+    return group
   }
-
-  // Front (+Z / south): west=left, east=right, top=up
-  addQuad([x1, y2, z2], [x2, y2, z2], [x1, y1, z2], [x2, y1, z2], faceUVs.front)
-  // Back  (-Z / north): east=left (viewer from north), west=right
-  addQuad([x2, y2, z1], [x1, y2, z1], [x2, y1, z1], [x1, y1, z1], faceUVs.back)
-  // Right (+X / east):  south=left (viewer from east), north=right
-  addQuad([x2, y2, z2], [x2, y2, z1], [x2, y1, z2], [x2, y1, z1], faceUVs.right)
-  // Left  (-X / west):  north=left (viewer from west), south=right
-  addQuad([x1, y2, z1], [x1, y2, z2], [x1, y1, z1], [x1, y1, z2], faceUVs.left)
-  // Top   (+Y): west-north=topLeft, east-north=topRight, west-south=bottomLeft
-  addQuad([x1, y2, z1], [x2, y2, z1], [x1, y2, z2], [x2, y2, z2], faceUVs.up)
-  // Bottom(-Y): east-north=topLeft, west-north=topRight, east-south=bottomLeft
-  addQuad([x2, y1, z1], [x1, y1, z1], [x2, y1, z2], [x1, y1, z2], faceUVs.down)
-
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3))
-  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2))
-  geo.setIndex(indices)
-  geo.computeVertexNormals()
-  return geo
 }
 
-// Chest UV layout on a 64×64 texture.
-// Lid  (W=14, H=5,  D=14) at texOffset (0, 0)
-// Base (W=14, H=10, D=14) at texOffset (0,19)
-// Face pixel regions [u0, v0, u1, v1]:
-const CHEST_LID_UV = {
-  up:    [14,  0, 28, 14],
-  down:  [28,  0, 42, 14],
-  left:  [ 0, 14, 14, 19],
-  front: [14, 14, 28, 19],
-  right: [28, 14, 42, 19],
-  back:  [42, 14, 56, 19]
-}
-const CHEST_BASE_UV = {
-  up:    [14, 19, 28, 33],
-  down:  [28, 19, 42, 33],
-  left:  [ 0, 33, 14, 43],
-  front: [14, 33, 28, 43],
-  right: [28, 33, 42, 43],
-  back:  [42, 33, 56, 43]
-}
-
-// Shulker UV layout on a 64×64 texture.
-// Shell (W=16, H=12, D=16) at texOffset (0,  0)
-// Body  (W=16, H=12, D=16) at texOffset (0, 28)
-const SHULKER_SHELL_UV = {
-  up:    [16,  0, 32, 16],
-  down:  null,              // interior face at y=4/16 — coincides with body strip top, skip
-  left:  [ 0, 16, 16, 28],
-  front: [16, 16, 32, 28],
-  right: [32, 16, 48, 28],
-  back:  [48, 16, 64, 28]
-}
-const SHULKER_BODY_UV = {
-  up:    [16, 28, 32, 44],
-  down:  [32, 28, 48, 44],
-  left:  [ 0, 44, 16, 56],
-  front: [16, 44, 32, 56],
-  right: [32, 44, 48, 56],
-  back:  [48, 44, 64, 56]
+// A chest, as net.minecraft.client.model.object.chest.ChestModel defines it (createSingleBodyLayer and
+// the two halves of a double chest: a body, a lid and a lock, on a 64x64 texture), turned by
+// ChestRenderer.createModelTransformation for the way it faces. The mesh's origin is the block's corner.
+const LID = { offset: [0, 9, 1] }
+const CHEST_PARTS = {
+  single: [
+    { texOffs: [0, 19], box: [1, 0, 1, 14, 10, 14] },
+    { texOffs: [0, 0], box: [1, 0, 0, 14, 5, 14], pose: LID },
+    { texOffs: [0, 0], box: [7, -2, 14, 2, 4, 1], pose: LID }
+  ],
+  right: [
+    { texOffs: [0, 19], box: [1, 0, 1, 15, 10, 14], except: ['east'] },
+    { texOffs: [0, 0], box: [1, 0, 0, 15, 5, 14], except: ['east'], pose: LID },
+    { texOffs: [0, 0], box: [15, -2, 14, 1, 4, 1], except: ['east'], pose: LID }
+  ],
+  left: [
+    { texOffs: [0, 19], box: [0, 0, 1, 15, 10, 14], except: ['west'] },
+    { texOffs: [0, 0], box: [0, 0, 0, 15, 5, 14], except: ['west'], pose: LID },
+    { texOffs: [0, 0], box: [0, -2, 14, 1, 4, 1], except: ['west'], pose: LID }
+  ]
 }
 
-// Build a chest Group (lid + base) centred at (0,0,0) in XZ with Y=0 at block floor.
-// Dimensions in block units. The group is rotated for facing.
-function makeChestGroup (material) {
-  const H = 1 / 16
-  // Base: 14w × 10h × 14d, 1-unit margin each side in XZ
-  const baseGeo = makeBox(-7 * H, 0, -7 * H, 7 * H, 10 * H, 7 * H, CHEST_BASE_UV, 64)
-  // Lid:  14w × 5h  × 14d, sits on top of base (y=9..14)
-  const lidGeo = makeBox(-7 * H, 9 * H, -7 * H, 7 * H, 14 * H, 7 * H, CHEST_LID_UV, 64)
-
+function makeChestGroup (material, properties = {}) {
+  const type = CHEST_PARTS[properties.type] ? properties.type : 'single'
+  const yaw = FACING_YAW[properties.facing] ?? 180
+  // a turn of minus the facing's yaw about the upright through the block's middle
+  const transform = new THREE.Matrix4().makeTranslation(0.5, 0, 0.5)
+    .multiply(new THREE.Matrix4().makeRotationY(-yaw * Math.PI / 180))
+    .multiply(new THREE.Matrix4().makeTranslation(-0.5, 0, -0.5))
   const group = new THREE.Group()
-  group.add(new THREE.Mesh(baseGeo, material))
-  group.add(new THREE.Mesh(lidGeo, material))
+  group.add(new THREE.Mesh(modelGeometry(CHEST_PARTS[type], [64, 64], transform), material))
   return group
 }
 
-// Build a shulker Group (shell + body base strip) centred at (0,0,0) XZ, Y=0 at block floor.
-// The shell covers y=4/16..1 (12/16 tall). Only the bottom 4/16 of the body is visible
-// below the shell, so we only render that strip to avoid z-fighting on coincident side faces.
-// Body side texture is 12 rows tall (v=44..56); the bottom 4 rows (v=52..56) map to y=0..4/16.
-const SHULKER_BODY_STRIP_UV = {
-  up:    null,              // interior face at y=4/16 — coincides with shell bottom, skip
-  down:  [32, 28, 48, 44], // floor face
-  left:  [ 0, 52, 16, 56], // bottom 4/12 rows of body left side
-  front: [16, 52, 32, 56],
-  right: [32, 52, 48, 56],
-  back:  [48, 52, 64, 56]
+// A shulker box, as net.minecraft.client.renderer.blockentity.ShulkerBoxRenderer draws it shut: the lid
+// and the base of ShulkerModel (on a 64x64 texture), turned to the way the box faces
+// (Direction.getRotation) and flipped into the game's model space.
+const SHULKER_PARTS = [
+  { texOffs: [0, 0], box: [-8, -16, -8, 16, 12, 16], pose: { offset: [0, 24, 0] } },
+  { texOffs: [0, 28], box: [-8, -8, -8, 16, 8, 16], pose: { offset: [0, 24, 0] } }
+]
+// Direction.getRotation as Euler angles [x, y, z] applied x, then y, then z
+const DIRECTION_ROTATION = {
+  up: [0, 0, 0],
+  down: [Math.PI, 0, 0],
+  north: [Math.PI / 2, 0, Math.PI],
+  south: [Math.PI / 2, 0, 0],
+  west: [Math.PI / 2, 0, Math.PI / 2],
+  east: [Math.PI / 2, 0, -Math.PI / 2]
 }
 
-function makeShulkerGroup (material) {
-  const H = 1 / 16
-  // Body strip: 16w × 4h × 16d, y = 0..4/16 — the rim below the shell
-  const bodyGeo = makeBox(-8 * H, 0, -8 * H, 8 * H, 4 * H, 8 * H, SHULKER_BODY_STRIP_UV, 64)
-  // Shell: 16w × 12h × 16d, y = 4/16..1 — sits flush on top of body strip
-  const shellGeo = makeBox(-8 * H, 4 * H, -8 * H, 8 * H, 16 * H, 8 * H, SHULKER_SHELL_UV, 64)
-
+function makeShulkerGroup (material, properties = {}) {
+  const turn = DIRECTION_ROTATION[properties.facing] ?? DIRECTION_ROTATION.up
+  const transform = new THREE.Matrix4().makeTranslation(0.5, 0.5, 0.5)
+    .multiply(new THREE.Matrix4().makeScale(0.9995, 0.9995, 0.9995))
+    // Quaternionf.rotationXYZ: the rotation about x is applied to a vector first
+    .multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(turn[0], turn[1], turn[2], 'ZYX')))
+    .multiply(new THREE.Matrix4().makeScale(1, -1, -1))
+    .multiply(new THREE.Matrix4().makeTranslation(0, -1, 0))
   const group = new THREE.Group()
-  group.add(new THREE.Mesh(bodyGeo, material))
-  group.add(new THREE.Mesh(shellGeo, material))
+  group.add(new THREE.Mesh(modelGeometry(SHULKER_PARTS, [64, 64], transform), material))
   return group
 }
 
 // Maps block name → { texPath, makeGroup }
-function getEntityConfig (blockName, version) {
+function getEntityConfig (blockName, version, properties = {}) {
+  // the halves of a double chest have textures of their own
+  const half = properties.type === 'left' || properties.type === 'right' ? `_${properties.type}` : ''
   if (blockName === 'chest') {
-    return { texPath: `textures/${version}/entity/chest/normal.png`, makeGroup: makeChestGroup }
+    return { texPath: `textures/${version}/entity/chest/normal${half}.png`, makeGroup: makeChestGroup, placed: true }
   }
   if (blockName === 'trapped_chest') {
-    return { texPath: `textures/${version}/entity/chest/trapped.png`, makeGroup: makeChestGroup }
+    return { texPath: `textures/${version}/entity/chest/trapped${half}.png`, makeGroup: makeChestGroup, placed: true }
   }
   if (blockName === 'ender_chest') {
-    return { texPath: `textures/${version}/entity/chest/ender.png`, makeGroup: makeChestGroup }
+    return { texPath: `textures/${version}/entity/chest/ender.png`, makeGroup: makeChestGroup, placed: true }
+  }
+  if (blockName.endsWith('_wall_sign') && !blockName.includes('hanging')) {
+    return { texPath: `textures/${version}/entity/signs/${blockName.slice(0, -'_wall_sign'.length)}.png`, makeGroup: makeSignGroup(true), placed: true }
+  }
+  if (blockName.endsWith('_sign') && !blockName.includes('hanging')) {
+    return { texPath: `textures/${version}/entity/signs/${blockName.slice(0, -'_sign'.length)}.png`, makeGroup: makeSignGroup(false), placed: true }
+  }
+  if (blockName.endsWith('_bed')) {
+    // placed: the model carries its own position within the block and its own turn
+    return { texPath: `textures/${version}/entity/bed/${blockName.slice(0, -'_bed'.length)}.png`, makeGroup: makeBedGroup, placed: true }
   }
   // Shulker boxes — colour suffix maps to texture file name
   const SHULKER_TEX = {
@@ -180,7 +189,8 @@ function getEntityConfig (blockName, version) {
   if (SHULKER_TEX[blockName]) {
     return {
       texPath: `textures/${version}/entity/shulker/${SHULKER_TEX[blockName]}.png`,
-      makeGroup: makeShulkerGroup
+      makeGroup: makeShulkerGroup,
+      placed: true
     }
   }
   return null
@@ -190,9 +200,9 @@ class BlockEntities {
   constructor (scene, version) {
     this.scene = scene
     this.version = version
-    this.meshes = {}      // posKey → THREE.Group
-    this.colKeys = {}     // chunkKey → Set<posKey>
-    this.materials = {}   // texPath → THREE.MeshLambertMaterial
+    this.meshes = {} // posKey → THREE.Group
+    this.colKeys = {} // chunkKey → Set<posKey>
+    this.materials = {} // texPath → THREE.MeshLambertMaterial
   }
 
   setVersion (version) {
@@ -204,16 +214,23 @@ class BlockEntities {
     const posKey = `${pos.x},${pos.y},${pos.z}`
     this._remove(posKey)
 
-    const config = getEntityConfig(blockName, this.version)
+    const config = getEntityConfig(blockName, this.version, properties ?? {})
     if (!config) return
 
-    this._getMaterial(config.texPath, (material) => {
-      const group = config.makeGroup(material)
-      group.position.set(pos.x + 0.5, pos.y, pos.z + 0.5)
-
-      const facing = properties && properties.facing
-      if (facing && FACING_ROTATION[facing] !== undefined) {
-        group.rotation.y = FACING_ROTATION[facing]
+    this._getMaterial(config.texPath, (shared) => {
+      // a material of its own, so that it can take the light where the block stands (setLight)
+      const material = shared.clone()
+      const group = config.makeGroup(material, properties)
+      group.lightMaterial = material
+      group.lightAt = { x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 }
+      if (config.placed) {
+        group.position.set(pos.x, pos.y, pos.z)
+      } else {
+        group.position.set(pos.x + 0.5, pos.y, pos.z + 0.5)
+        const facing = properties && properties.facing
+        if (facing && FACING_ROTATION[facing] !== undefined) {
+          group.rotation.y = FACING_ROTATION[facing]
+        }
       }
 
       this.meshes[posKey] = group
@@ -227,6 +244,16 @@ class BlockEntities {
 
   removeBlock (pos) {
     this._remove(`${pos.x},${pos.y},${pos.z}`)
+  }
+
+  // Tint every block entity by the light of the block it is in. The game draws them as it draws
+  // entities (BlockEntityRenderDispatcher: the lightmap for LevelRenderer.getLightCoords at the block's
+  // own position, under the two fixed lights that shading.js gives every Lambert material).
+  setLight (colorAt) {
+    for (const group of Object.values(this.meshes)) {
+      const color = colorAt(group.lightAt)
+      if (color) group.lightMaterial.color.setRGB(color[0], color[1], color[2])
+    }
   }
 
   removeColumn (x, z) {

@@ -54,6 +54,15 @@ function celestialDirection (angleDegrees) {
   return [-Math.sin(angle), Math.cos(angle), 0]
 }
 
+// The fan's placement: squeezed along z by its alpha, turned about z, then tipped over by 90 degrees
+// about x (the game's pose: XP 90, then ZP turn, then the scale)
+function sunriseMatrix (turnDegrees, alpha) {
+  const tip = new THREE.Matrix4().makeRotationX(Math.PI / 2)
+  const turn = new THREE.Matrix4().makeRotationZ(turnDegrees * Math.PI / 180)
+  const squeeze = new THREE.Matrix4().makeScale(1, 1, alpha)
+  return tip.multiply(turn).multiply(squeeze)
+}
+
 function celestialMaterial () {
   // drawn before the world and without depth, so the world covers it; added to the sky behind it
   return new THREE.MeshBasicMaterial({ transparent: false, depthTest: false, depthWrite: false, fog: false, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, side: THREE.DoubleSide })
@@ -89,7 +98,73 @@ class Sky {
     this.stars.renderOrder = -11
     this.stars.frustumCulled = false
     this.stars.visible = false
-    this.group.add(this.stars, this.sun.pivot, this.moon.pivot)
+    // The sky itself. SkyRenderer.renderSkyDisc: over a background of the fog colour, a disc of the sky
+    // colour 16 blocks overhead, fogged over its distance (sky.fsh), so the sky is its own colour
+    // overhead and turns into the fog colour towards the horizon; below the horizon is the fog colour.
+    // Drawn here on a sphere around the camera with that gradient computed per pixel.
+    this.domeUniforms = {
+      mcSkyColor: { value: new THREE.Color(0x78a7ff) },
+      mcFogColor: { value: new THREE.Color(0xc0d8ff) },
+      mcSkyEnd: { value: 96 },
+      mcDarkDisc: { value: 0 }
+    }
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(DISTANCE * 2, 24, 12), new THREE.ShaderMaterial({
+      uniforms: this.domeUniforms,
+      vertexShader: 'varying vec3 vDirection;\nvoid main() {\n  vDirection = position;\n  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);\n}',
+      fragmentShader: [
+        'uniform vec3 mcSkyColor;',
+        'uniform vec3 mcFogColor;',
+        'uniform float mcSkyEnd;',
+        'uniform float mcDarkDisc;',
+        'varying vec3 vDirection;',
+        'void main() {',
+        '  vec3 direction = normalize(vDirection);',
+        '  float fog = 1.0;',
+        '  vec3 color = mcSkyColor;',
+        '  if (direction.y < 0.0 && mcDarkDisc > 0.5) {',
+        '    // SkyRenderer.renderDarkDisc: with the eye below the horizon height, a black disc 4 blocks',
+        '    // under the camera, fogged like the sky',
+        '    color = vec3(0.0);',
+        '    float fromCentre = 4.0 * length(direction.xz) / - direction.y;',
+        '    if (fromCentre < 512.0) fog = clamp((4.0 + 508.02 * fromCentre / 512.0) / mcSkyEnd, 0.0, 1.0);',
+        '  }',
+        '  if (direction.y > 0.0) {',
+        '    // where the view ray meets the disc, as a distance from its centre; the disc is 512 across',
+        '    float fromCentre = 16.0 * length(direction.xz) / direction.y;',
+        '    // sky.vsh takes the distance at the vertices (centre 16, rim 512.25) and interpolates',
+        '    if (fromCentre < 512.0) fog = clamp((16.0 + 496.25 * fromCentre / 512.0) / mcSkyEnd, 0.0, 1.0);',
+        '  }',
+        '  gl_FragColor = vec4(mix(color, mcFogColor, fog), 1.0);',
+        '}'
+      ].join('\n'),
+      side: THREE.BackSide,
+      depthTest: false,
+      depthWrite: false,
+      fog: false
+    }))
+    this.dome.renderOrder = -20
+    this.dome.frustumCulled = false
+    // SkyRenderer.buildSunriseFan and renderSunriseAndSunset: a fan in the sunrise/sunset colour, opaque
+    // at its centre on the horizon where the sun rises or sets and clear at its rim, squeezed by its alpha
+    const fan = { positions: [], colors: [] }
+    const rim = []
+    for (let i = 0; i <= 16; i++) {
+      const angle = i * Math.PI * 2 / 16
+      rim.push([Math.sin(angle) * 120, Math.cos(angle) * 120, -Math.cos(angle) * 40])
+    }
+    for (let i = 0; i < 16; i++) {
+      fan.positions.push(0, 100, 0, ...rim[i], ...rim[i + 1])
+      fan.colors.push(1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0)
+    }
+    const fanGeometry = new THREE.BufferGeometry()
+    fanGeometry.setAttribute('position', new THREE.Float32BufferAttribute(fan.positions, 3))
+    fanGeometry.setAttribute('color', new THREE.Float32BufferAttribute(fan.colors, 4))
+    this.sunrise = new THREE.Mesh(fanGeometry, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide }))
+    this.sunrise.renderOrder = -15
+    this.sunrise.frustumCulled = false
+    this.sunrise.matrixAutoUpdate = false
+    this.sunrise.visible = false
+    this.group.add(this.dome, this.sunrise, this.stars, this.sun.pivot, this.moon.pivot)
     scene.add(this.group)
 
     this.cloudMaterial = new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.5, opacity: 0.8, fog: false, side: THREE.DoubleSide, depthWrite: false })
@@ -132,10 +207,27 @@ class Sky {
     })
   }
 
-  // env: from computeEnvironment(); moonPhase: a name such as 'full_moon'; gameTime: world age in ticks
-  update (camera, env, { moonPhase = 'full_moon', gameTime = 0 } = {}) {
+  // env: from computeEnvironment(); moonPhase: a name such as 'full_moon'; gameTime: world age in ticks;
+  // fog: from computeFog() (its colour is what the sky fades into, its skyEnd how soon)
+  // darkDisc: the eye is below the world's horizon height (the game then darkens the sky below the horizon)
+  update (camera, env, { moonPhase = 'full_moon', gameTime = 0, clouds = true, fog, darkDisc = false } = {}) {
     if (!this.version) return
     this.group.position.copy(camera.position)
+    this.domeUniforms.mcSkyColor.value.setRGB(...env.skyColor)
+    this.domeUniforms.mcDarkDisc.value = darkDisc ? 1 : 0
+    if (fog) {
+      this.domeUniforms.mcFogColor.value.setRGB(...fog.color)
+      this.domeUniforms.mcSkyEnd.value = fog.skyEnd
+    }
+    const sunrise = env.sunriseColor ?? [0, 0, 0, 0]
+    this.sunrise.visible = sunrise[3] > 0.001
+    if (this.sunrise.visible) {
+      this.sunrise.material.color.setRGB(sunrise[0], sunrise[1], sunrise[2])
+      this.sunrise.material.opacity = sunrise[3]
+      // towards -x (west) while the sun is on that side, else towards +x
+      const turn = (Math.sin(env.sunAngle * Math.PI / 180) < 0 ? 180 : 0) + 90
+      this.sunrise.matrix.copy(sunriseMatrix(turn, sunrise[3]))
+    }
     const turn = -Math.PI / 2
     this.sun.pivot.rotation.set(env.sunAngle * Math.PI / 180, turn, 0)
     this.moon.pivot.rotation.set(env.moonAngle * Math.PI / 180, turn, 0)
@@ -155,7 +247,8 @@ class Sky {
     this.starMaterial.opacity = brightness
     this.starMaterial.color.setScalar(Math.min(1, brightness * 2))
 
-    if (this.cloudsLoaded) {
+    this.clouds.visible = false
+    if (this.cloudsLoaded && clouds) {
       this.clouds.visible = true
       const size = 256 * CLOUD_CELL
       this.clouds.position.set(camera.position.x, env.cloudHeight, camera.position.z)
@@ -166,4 +259,4 @@ class Sky {
   }
 }
 
-module.exports = { Sky, starPositions, celestialDirection, javaRandom }
+module.exports = { Sky, starPositions, celestialDirection, javaRandom, sunriseMatrix }

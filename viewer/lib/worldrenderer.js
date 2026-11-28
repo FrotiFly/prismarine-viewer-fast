@@ -1,11 +1,62 @@
 /* global Worker */
-const { LIGHTMAP_GLSL, BLOCK_LIGHT_TINT } = require('./environment')
+const { lightmapPixels, DAYLIGHT } = require('./environment')
+const { installShading, attachFogUniforms } = require('./shading')
 const THREE = require('three')
 const Vec3 = require('vec3').Vec3
-const { loadTexture, loadJSON } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
+const { loadTexture, loadPixels, loadJSON } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
 const { EventEmitter } = require('events')
 const { dispose3 } = require('./dispose')
 const { BlockEntities } = require('./blockEntities')
+
+// How terrain reads its texture, from the game's terrain.fsh (Minecraft 26.1.2, with mipmaps off and
+// texture filtering "none"). sampleNearest there: the atlas is sampled with linear filtering at a
+// position pulled to the texel's centre, by more the larger the texel is on screen, so that a texel
+// seen large is one flat colour with edges a pixel soft, and texels seen small blend. Then the layer's
+// alpha rule (RenderPipelines: cutout terrain discards below 0.5 and is opaque, translucent terrain
+// discards below 0.01 and blends).
+const TERRAIN_SAMPLING = `
+#ifdef USE_MAP
+  vec2 mcPixelSize = 1.0 / mcAtlasSize;
+  vec2 mcDu = dFdx(vUv);
+  vec2 mcDv = dFdy(vUv);
+  vec2 mcTexelScreenSize = max(sqrt(mcDu * mcDu + mcDv * mcDv), vec2(1.0e-8));
+  vec2 mcTexelCoords = vUv / mcPixelSize;
+  vec2 mcTexelCenter = floor(mcTexelCoords + 0.5) - 0.5;
+  vec2 mcTexelOffset = mcTexelCoords - mcTexelCenter;
+  mcTexelOffset = clamp((mcTexelOffset - 0.5) * mcPixelSize / mcTexelScreenSize + 0.5, 0.0, 1.0);
+  // The game pads every sprite in its atlas (Stitcher: a pixel or more around each), so filtering never
+  // reaches the neighbouring sprite. This atlas has no padding: the sample is held within the 16-pixel
+  // cell the fragment is in instead.
+  vec2 mcCell = floor(mcTexelCoords / 16.0) * 16.0;
+  vec2 mcSample = clamp(mcTexelCenter + mcTexelOffset, mcCell + 0.5, mcCell + 15.5);
+  vec4 texelColor = texture2D(map, mcSample * mcPixelSize);
+  diffuseColor *= texelColor;
+  if (vMcTranslucent > 0.5) {
+    if (diffuseColor.a < 0.01) discard;
+  } else {
+    if (diffuseColor.a < 0.5) discard;
+    diffuseColor.a = 1.0;
+  }
+#endif
+`
+
+// Textures in the atlas are 16 pixels square or multiples of that
+const ALPHA_CELL = 16
+
+// Which 16x16 cells of the atlas hold partly transparent pixels: { columns, rows, cells } with a 1 for
+// such a cell. `image` is { width, height, data } (RGBA).
+function textureAlphaGrid (image) {
+  const columns = Math.ceil(image.width / ALPHA_CELL)
+  const rows = Math.ceil(image.height / ALPHA_CELL)
+  const cells = new Uint8Array(columns * rows)
+  for (let y = 0; y < image.height; y++) {
+    for (let x = 0; x < image.width; x++) {
+      const alpha = image.data[(y * image.width + x) * 4 + 3]
+      if (alpha > 0 && alpha < 255) cells[Math.floor(y / ALPHA_CELL) * columns + Math.floor(x / ALPHA_CELL)] = 1
+    }
+  }
+  return { columns, rows, cells }
+}
 
 function mod (x, n) {
   return ((x % n) + n) % n
@@ -34,34 +85,53 @@ class WorldRenderer {
     this.renderUpdateEmitter = new EventEmitter()
     this.blockStatesData = undefined
     this.texturesDataUrl = undefined
+    this.smoothLighting = true
 
-    this.material = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, alphaTest: 0.1 })
+    // The game does not light terrain by a light direction: a face's brightness is baked into its vertex
+    // colours by the mesher (the fixed shade per direction and the ambient occlusion, see models.js), and
+    // the lightmap turns the light the face carries into a colour (terrain.vsh: Color * lightmap). So the
+    // material is unlit.
+    // Two materials with one shader, as the game has its layers: what is opaque or cut out is drawn
+    // first, nearest first, writing depth; what is blended (water, stained glass, ice) after it, farthest
+    // first. One blended material for both let a water surface drawn early hide the pool's walls
+    // behind it.
+    this.material = new THREE.MeshBasicMaterial({ vertexColors: true })
+    this.blendMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true })
     // Animated textures are packed as vertical runs of frames; each vertex
     // carries (frames, frametime, framestep) and the shader steps down the run
     // in ticks. The step is per-vertex rather than a uniform because tiles keep
     // their native resolution, so frame height varies across the atlas.
-    // Each vertex also carries its (block light, sky light); the game's lightmap turns that pair into a
-    // colour that depends on the time of day and the weather (see environment.js)
+    // Each vertex also carries its (block light, sky light), each 0..1; the game's lightmap turns that
+    // pair into a colour that depends on the time of day and the weather. As in the game it is a 16x16
+    // texture sampled with linear filtering (environment.js, lightmapPixels).
+    this.lightmap = new THREE.DataTexture(lightmapPixels(DAYLIGHT), 16, 16, THREE.RGBAFormat)
+    this.lightmap.magFilter = THREE.LinearFilter
+    this.lightmap.minFilter = THREE.LinearFilter
+    this.lightmap.generateMipmaps = false
+    this.lightmap.needsUpdate = true
+    this.lightmapKey = ''
     this.uniforms = {
       time: { value: 0 },
-      mcSkyFactor: { value: 1 },
-      mcBlockFactor: { value: 1.4 },
-      mcBrightness: { value: 0.5 },
-      mcSkyLightColor: { value: new THREE.Color(1, 1, 1) },
-      mcAmbientColor: { value: new THREE.Color(0x0a0a0a) },
-      mcBlockLightTint: { value: new THREE.Color(...BLOCK_LIGHT_TINT) },
-      // The colour the scene's lights currently carry (they light entities); divided back out of the
-      // world, whose light comes from the lightmap alone
-      mcSceneLight: { value: new THREE.Color(1, 1, 1) }
+      mcLightmap: { value: this.lightmap },
+      mcAtlasSize: { value: new THREE.Vector2(1024, 1024) }
     }
-    this.material.onBeforeCompile = (shader) => {
+    // (dFdx and dFdy in the fragment shader)
+    this.material.extensions = { derivatives: true }
+    this.blendMaterial.extensions = { derivatives: true }
+    installShading(THREE)
+    this.blendMaterial.onBeforeCompile = this.material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms)
+      attachFogUniforms(shader)
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', 'attribute vec3 animation;\nattribute vec2 light;\nvarying vec2 vMcLight;\nuniform float time;\n#include <common>')
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMcLight = light;\n#ifdef USE_UV\nvUv.y += mod(floor(time / animation.y), animation.x) * animation.z;\n#endif')
+        .replace('#include <common>', 'attribute vec3 animation;\nattribute vec2 light;\nvarying vec2 vMcLight;\nvarying float vMcTranslucent;\nuniform float time;\n#include <common>')
+        // (a vertex of a blended texture carries its block light plus 2, see models.js)
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMcTranslucent = step(1.5, light.x);\nvMcLight = vec2(light.x - 2.0 * vMcTranslucent, light.y);\n#ifdef USE_UV\nvUv.y += mod(floor(time / animation.y), animation.x) * animation.z;\n#endif')
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', 'varying vec2 vMcLight;\nuniform vec3 mcSceneLight;\n' + LIGHTMAP_GLSL + '\n#include <common>')
-        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mcLightmap(vMcLight) / max(mcSceneLight, vec3(0.001));')
+        .replace('#include <common>', 'varying vec2 vMcLight;\nvarying float vMcTranslucent;\nuniform sampler2D mcLightmap;\nuniform vec2 mcAtlasSize;\n#include <common>')
+        .replace('#include <map_fragment>', TERRAIN_SAMPLING)
+        // the material's own alpha test must not cut what the layer rule above has kept
+        .replace('#include <alphatest_fragment>', '')
+        .replace('#include <color_fragment>', '#include <color_fragment>\n// sample_lightmap.glsl: texel centres are the whole light levels\ndiffuseColor.rgb *= texture2D(mcLightmap, clamp(vMcLight, 0.0, 1.0) * (15.0 / 16.0) + 0.5 / 16.0).rgb;')
     }
 
     this.workers = []
@@ -89,12 +159,28 @@ class WorldRenderer {
     }
   }
 
+  // The game's Smooth Lighting option (default on). Off: every face has one light and no ambient
+  // occlusion. Sections meshed before a change keep the mode they were meshed in.
+  setSmoothLighting (smooth) {
+    if (this.smoothLighting === smooth) return
+    this.smoothLighting = smooth
+    for (const worker of this.workers) worker.postMessage({ type: 'smoothLighting', value: smooth })
+  }
+
+  // The colours each biome gives grass, leaves and water: a table from biomes.js's biomeTable(). Without
+  // one the mesher falls back on the tints of older game data. Set it before columns are added.
+  setBiomeColors (table) {
+    this.biomeColors = table
+    for (const worker of this.workers) worker.postMessage({ type: 'biomeColors', table })
+  }
+
   // Apply an environment from computeEnvironment() to the world's lightmap
-  setEnvironment (env, sceneLight = [1, 1, 1]) {
-    this.uniforms.mcSceneLight.value.setRGB(...sceneLight)
-    this.uniforms.mcSkyFactor.value = env.skyLightFactor
-    this.uniforms.mcSkyLightColor.value.setRGB(...env.skyLightColor)
-    this.uniforms.mcAmbientColor.value.setRGB(...env.ambientColor)
+  setEnvironment (env) {
+    const key = [env.skyLightFactor, ...env.skyLightColor, ...env.ambientColor].join(',')
+    if (key === this.lightmapKey) return
+    this.lightmapKey = key
+    this.lightmap.image.data.set(lightmapPixels(env))
+    this.lightmap.needsUpdate = true
   }
 
   resetWorld () {
@@ -140,11 +226,17 @@ class WorldRenderer {
 
   updateTexturesData () {
     loadTexture(this.texturesDataUrl || `textures/${this.assetsVersion}.png`, texture => {
-      texture.magFilter = THREE.NearestFilter
-      texture.minFilter = THREE.NearestFilter
+      // linear, for the game's way of sampling the atlas (see the material's shader)
+      texture.magFilter = THREE.LinearFilter
+      texture.minFilter = THREE.LinearFilter
+      texture.generateMipmaps = false
       texture.flipY = false
-      this.material.map = texture
-      this.material.needsUpdate = true
+      texture.needsUpdate = true
+      for (const material of [this.material, this.blendMaterial]) {
+        material.map = texture
+        material.needsUpdate = true
+      }
+      if (texture.image && texture.image.width) this.uniforms.mcAtlasSize.value.set(texture.image.width, texture.image.height)
     })
 
     const loadBlockStates = () => {
@@ -153,7 +245,21 @@ class WorldRenderer {
         return loadJSON(`blocksStates/${this.assetsVersion}.json`, resolve)
       })
     }
-    loadBlockStates().then((blockStates) => {
+    // The workers mesh once they have the block states: before that, tell them which textures are
+    // blended (those with partly transparent pixels), which takes the atlas's pixels
+    const loadTextureAlpha = () => {
+      return new Promise(resolve => {
+        if (this.texturesDataUrl) return resolve(null)
+        loadPixels(`textures/${this.assetsVersion}.png`, (image) => resolve(textureAlphaGrid(image)))
+      })
+    }
+    loadTextureAlpha().then((grid) => {
+      if (grid) {
+        this.uniforms.mcAtlasSize.value.set(grid.columns * ALPHA_CELL, grid.rows * ALPHA_CELL)
+        for (const worker of this.workers) worker.postMessage({ type: 'textureAlpha', grid })
+      }
+      return loadBlockStates()
+    }).then((blockStates) => {
       for (const worker of this.workers) {
         worker.postMessage({ type: 'blockStates', json: blockStates })
       }
@@ -161,7 +267,9 @@ class WorldRenderer {
   }
 
   update () {
-    this.uniforms.time.value = performance.now() / 50
+    // animationTicks: a fixed moment for animated textures (0 is every texture's first frame), for
+    // pictures that must come out the same every time; otherwise they run on the clock
+    this.uniforms.time.value = this.animationTicks ?? performance.now() / 50
     if (this.heldGeometry.size > 0) this.applyHeldGeometry(this.verticesPerUpdate)
   }
 
@@ -185,8 +293,11 @@ class WorldRenderer {
     geometry.setAttribute('uv', new THREE.BufferAttribute(data.geometry.uvs, 2))
     geometry.setAttribute('animation', new THREE.BufferAttribute(data.geometry.animations, 3))
     geometry.setIndex(data.geometry.indices)
+    const opaqueCount = data.geometry.opaqueCount ?? data.geometry.indices.length
+    if (opaqueCount > 0) geometry.addGroup(0, opaqueCount, 0)
+    if (data.geometry.indices.length > opaqueCount) geometry.addGroup(opaqueCount, data.geometry.indices.length - opaqueCount, 1)
 
-    mesh = new THREE.Mesh(geometry, this.material)
+    mesh = new THREE.Mesh(geometry, [this.material, this.blendMaterial])
     mesh.position.set(data.geometry.sx, data.geometry.sy, data.geometry.sz)
     this.sectionMeshs[data.key] = mesh
     this.scene.add(mesh)

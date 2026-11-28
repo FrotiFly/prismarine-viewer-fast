@@ -117,6 +117,8 @@ class Entities {
     // What the spawn said about each dropped item, since later partial updates carry only the id
     this.items = {}
     this.lastAnimate = performance.now()
+    // false hides players' name tags (the game hides them with the HUD)
+    this.nameTags = true
   }
 
   setVersion (version) {
@@ -136,10 +138,11 @@ class Entities {
   }
 
   // Tint every entity by the light where it stands. `colorAt(position)` gives the colour its
-  // materials are multiplied by (the game lights an entity with the lightmap at its position,
-  // LevelRenderer.getLightColor at the entity's eye/feet block).
+  // materials are multiplied by: the lightmap for the light at its position (entity.vsh multiplies
+  // the two fixed lights' shade, which shading.js gives every Lambert material, by that).
   setLight (colorAt) {
     for (const mesh of Object.values(this.entities)) {
+      if (mesh.nameTag) mesh.nameTag.visible = this.nameTags
       const color = colorAt({ x: mesh.position.x, y: mesh.position.y + 0.5, z: mesh.position.z })
       if (!color) continue
       mesh.traverse((part) => {
