@@ -124,6 +124,10 @@ class Viewer {
       this.removeColumn(x, z)
     })
 
+    emitter.on('lightUpdate', ({ x, z, chunk, sections }) => {
+      this.world.updateColumnLight(x, z, chunk, sections)
+    })
+
     emitter.on('blockUpdate', ({ pos, stateId }) => {
       this.setBlockStateId(new Vec3(pos.x, pos.y, pos.z), stateId)
     })

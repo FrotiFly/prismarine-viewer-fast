@@ -196,6 +196,26 @@ class WorldRenderer {
     })
   }
 
+  // A loaded column whose light changed: give the workers the column again and re-mesh the sections
+  // that were relit, with the ones above and below them (a face takes the light of the space it faces,
+  // which may be in the next section)
+  updateColumnLight (x, z, chunk, sections) {
+    if (!this.loadedChunks[`${x},${z}`]) return
+    for (const worker of this.workers) {
+      worker.postMessage({ type: 'chunk', x, z, chunk })
+    }
+    this.whenBoundsReady(() => {
+      const dirty = new Set()
+      for (const section of sections) {
+        for (const near of [section - 1, section, section + 1]) {
+          const y = this.minY + near * 16
+          if (y >= this.minY && y < this.minY + this.worldHeight) dirty.add(y)
+        }
+      }
+      for (const y of dirty) this.setSectionDirty(new Vec3(x, y, z))
+    })
+  }
+
   removeColumn (x, z) {
     delete this.loadedChunks[`${x},${z}`]
     this.blockEntities.removeColumn(x, z)
@@ -228,13 +248,21 @@ class WorldRenderer {
     for (const worker of this.workers) {
       worker.postMessage({ type: 'blockUpdate', pos, stateId })
     }
-    this.setSectionDirty(pos)
-    if ((pos.x & 15) === 0) this.setSectionDirty(pos.offset(-16, 0, 0))
-    if ((pos.x & 15) === 15) this.setSectionDirty(pos.offset(16, 0, 0))
-    if ((pos.y & 15) === 0) this.setSectionDirty(pos.offset(0, -16, 0))
-    if ((pos.y & 15) === 15) this.setSectionDirty(pos.offset(0, 16, 0))
-    if ((pos.z & 15) === 0) this.setSectionDirty(pos.offset(0, 0, -16))
-    if ((pos.z & 15) === 15) this.setSectionDirty(pos.offset(0, 0, 16))
+    // The workers relight around the change (lighting.js), and light reaches 15 blocks: re-mesh every
+    // section that far away, not only the block's own
+    const reach = 15
+    const seen = new Set()
+    for (const dx of [-reach, 0, reach]) {
+      for (const dy of [-reach, 0, reach]) {
+        for (const dz of [-reach, 0, reach]) {
+          const section = new Vec3(Math.floor((pos.x + dx) / 16) * 16, Math.floor((pos.y + dy) / 16) * 16, Math.floor((pos.z + dz) / 16) * 16)
+          const key = `${section.x},${section.y},${section.z}`
+          if (seen.has(key) || section.y < this.minY || section.y >= this.minY + this.worldHeight) continue
+          seen.add(key)
+          if (this.loadedChunks[`${section.x},${section.z}`]) this.setSectionDirty(section)
+        }
+      }
+    }
   }
 
   setSectionDirty (pos, value = true) {

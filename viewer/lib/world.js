@@ -1,5 +1,7 @@
+const { relight } = require('./lighting')
 const Chunks = require('prismarine-chunk')
 const mcData = require('minecraft-data')
+const { Vec3 } = require('vec3')
 
 function columnKey (x, z) {
   return `${x},${z}`
@@ -51,6 +53,8 @@ class World {
     // 0 before 1.18, -64 after — used by models.js to cull out-of-world faces
     this.minY = new this.Chunk().minY ?? 0
     this.lightByteOrderSwapped = lightByteOrderSwapped(this.Chunk)
+    this.blocksByStateId = mcData(version).blocksByStateId
+    this.lightInfoCache = {}
   }
 
   addColumn (x, z, json) {
@@ -75,17 +79,77 @@ class World {
     if (!column) return false
 
     column.setBlockStateId(posInChunk(pos.floored()), stateId)
+    // The game client relights around a change itself; the server does not send it
+    if (column.skyLightSections) this.relightAround(pos)
 
     return true
   }
 
   // Block light and sky light (0-15 each) at a position; null where the chunk is not loaded
   getLight (pos) {
-    const column = this.columns[columnKey(Math.floor(pos.x / 16) * 16, Math.floor(pos.z / 16) * 16)]
+    return this.lightAt(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+  }
+
+  lightAt (x, y, z) {
+    const column = this.columns[columnKey(Math.floor(x / 16) * 16, Math.floor(z / 16) * 16)]
     if (!column) return null
-    const loc = posInChunk(pos.floored())
-    if (this.lightByteOrderSwapped) loc.x = swappedLightX(loc.x)
-    return { block: column.getBlockLight(loc), sky: column.getSkyLight(loc) }
+    const loc = this.lightPos(x, y, z)
+    let sky = column.getSkyLight(loc)
+    // The server stores no sky light for the empty sections above the terrain: there it is full
+    // (LevelLightEngine treats sections above the topmost stored one as lit by the sky)
+    if (sky === 0 && column.skyLightSections && y >= this.skyTop(column)) sky = 15
+    return { block: column.getBlockLight(loc), sky }
+  }
+
+  lightPos (x, y, z) {
+    const lx = x & 15
+    return new Vec3(this.lightByteOrderSwapped ? swappedLightX(lx) : lx, y, z & 15)
+  }
+
+  // The first y above every section of a column that has sky light stored
+  skyTop (column) {
+    if (column._skyTop === undefined) {
+      let top = -1
+      column.skyLightSections.forEach((section, index) => { if (section) top = index })
+      column._skyTop = top === -1 ? Infinity : (column.minY ?? 0) + top * 16 // light section i covers world section i - 1
+    }
+    return column._skyTop
+  }
+
+  // What a block does to light: { emit, filter }, or null where the chunk is not loaded
+  lightInfo (x, y, z) {
+    const column = this.columns[columnKey(Math.floor(x / 16) * 16, Math.floor(z / 16) * 16)]
+    const minY = column?.minY ?? 0
+    if (!column || y < minY || y >= minY + (column.worldHeight ?? 256)) return null
+    const stateId = column.getBlockStateId(new Vec3(x & 15, y, z & 15))
+    let info = this.lightInfoCache[stateId]
+    if (!info) {
+      const block = this.blocksByStateId[stateId]
+      info = { emit: block?.emitLight ?? 0, filter: block?.filterLight ?? 0 }
+      this.lightInfoCache[stateId] = info
+    }
+    return info
+  }
+
+  // Recompute the light around a changed block (see lighting.js). Returns how many positions changed.
+  relightAround (pos) {
+    const world = this
+    return relight({
+      info: (x, y, z) => world.lightInfo(x, y, z),
+      // remember what a glowing state emits, so that placing one later lights up too
+      learnEmission (x, y, z, level) {
+        const column = world.columns[columnKey(Math.floor(x / 16) * 16, Math.floor(z / 16) * 16)]
+        const stateId = column.getBlockStateId(new Vec3(x & 15, y, z & 15))
+        world.lightInfoCache[stateId] = { emit: level, filter: world.lightInfo(x, y, z).filter }
+      },
+      get: (x, y, z) => world.lightAt(x, y, z),
+      set (x, y, z, block, sky) {
+        const column = world.columns[columnKey(Math.floor(x / 16) * 16, Math.floor(z / 16) * 16)]
+        const loc = world.lightPos(x, y, z)
+        column.setBlockLight(loc, block)
+        column.setSkyLight(loc, sky)
+      }
+    }, Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
   }
 
   getBlock (pos) {

@@ -35,6 +35,23 @@ function droppedItemName (registry, entity) {
   }
 }
 
+// The section indexes (0 = the lowest section of the world) a light packet carries data for.
+// Light masks cover one section below and one above the world, so bit i is section i - 1; each
+// mask is a list of 64-bit words, given as [high, low] 32-bit halves or as BigInts.
+function lightSections (...masks) {
+  const sections = new Set()
+  for (const mask of masks) {
+    if (!mask) continue
+    mask.forEach((word, wordIndex) => {
+      const value = Array.isArray(word) ? (BigInt(word[0] >>> 0) << 32n) | BigInt(word[1] >>> 0) : BigInt.asUintN(64, BigInt(word))
+      for (let bit = 0; bit < 64; bit++) {
+        if ((value >> BigInt(bit)) & 1n) sections.add(wordIndex * 64 + bit - 1)
+      }
+    })
+  }
+  return [...sections].sort((a, b) => a - b)
+}
+
 class WorldView extends EventEmitter {
   constructor (world, viewDistance, position = new Vec3(0, 0, 0), emitter = null) {
     super()
@@ -51,6 +68,7 @@ class WorldView extends EventEmitter {
     this.emitter = emitter || this
 
     this.listeners = {}
+    this.lightListeners = {}
     this.emitter.on('mouseClick', async (click) => {
       const ori = new Vec3(click.origin.x, click.origin.y, click.origin.z)
       const dir = new Vec3(click.direction.x, click.direction.y, click.direction.z)
@@ -116,6 +134,17 @@ class WorldView extends EventEmitter {
       bot.on(evt, listener)
     }
 
+    // Light changes on its own after a block does (a torch placed, a roof closed): the server sends
+    // the relit sections separately (ClientboundLightUpdatePacket). mineflayer stores them but has no
+    // event for it, so listen to the packet; its own handler is registered first and has run by now.
+    if (bot._client) {
+      this.lightListeners[bot.username] = (packet) => {
+        worldView.updateLight(new Vec3(packet.chunkX * 16, 0, packet.chunkZ * 16),
+          lightSections(packet.skyLightMask, packet.blockLightMask, packet.emptySkyLightMask, packet.emptyBlockLightMask))
+      }
+      bot._client.on('update_light', this.lightListeners[bot.username])
+    }
+
     for (const id in bot.entities) {
       const e = bot.entities[id]
       if (e && e !== bot.entity) {
@@ -124,7 +153,21 @@ class WorldView extends EventEmitter {
     }
   }
 
+  // Send a loaded column's light again and say which sections changed
+  async updateLight (pos, sections) {
+    const key = `${pos.x},${pos.z}`
+    if (!this.loadedChunks[key]) return
+    const generation = this.worldGeneration
+    const column = await this.world.getColumnAt(pos)
+    if (!column || !this.loadedChunks[key] || this.worldGeneration !== generation) return
+    this.emitter.emit('lightUpdate', { x: pos.x, z: pos.z, chunk: column.toJson(), sections })
+  }
+
   removeListenersFromBot (bot) {
+    if (this.lightListeners[bot.username]) {
+      bot._client.removeListener('update_light', this.lightListeners[bot.username])
+      delete this.lightListeners[bot.username]
+    }
     for (const [evt, listener] of Object.entries(this.listeners[bot.username])) {
       bot.removeListener(evt, listener)
     }
@@ -233,4 +276,4 @@ class WorldView extends EventEmitter {
   }
 }
 
-module.exports = { WorldView }
+module.exports = { WorldView, lightSections }
