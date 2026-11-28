@@ -8,6 +8,7 @@ const { Vec3 } = require('vec3')
 const { computeEnvironment, lightmapColor, DAYLIGHT } = require('./environment')
 const { Rain } = require('./rain')
 const { Sky } = require('./sky')
+const { Precipitation } = require('./precipitation')
 
 class Viewer {
   constructor (renderer) {
@@ -31,6 +32,7 @@ class Viewer {
 
     this.rain = new Rain(this.scene)
     this.sky = new Sky(this.scene)
+    this.precipitation = new Precipitation(this.scene)
     this.skyState = {}
     this.environment = DAYLIGHT
 
@@ -56,7 +58,11 @@ class Viewer {
     // directional shading (top brightest), which the fixed light direction provides.
     this.ambientLight.color.setRGB(open[0] * 0.8, open[1] * 0.8, open[2] * 0.8)
     this.directionalLight.color.setRGB(open[0], open[1], open[2])
-    this.rain.setLevel(precipitation)
+    // With a world to ask where the terrain is, rain and snow are drawn as the game draws them;
+    // without one, as plain streaks around the camera
+    const columns = this.lightSource && typeof this.lightSource.precipitationAt === 'function'
+    this.precipitation.setLevel(columns ? rain : 0)
+    this.rain.setLevel(columns ? 0 : precipitation)
     this.skyState = timeline ? { moonPhase, gameTime } : null
     return env
   }
@@ -80,6 +86,7 @@ class Viewer {
     this.world.setVersion(version, assetsVersion)
     this.entities.setVersion(assetsVersion)
     this.sky.setVersion(assetsVersion)
+    this.precipitation.setVersion(assetsVersion)
     this.primitives.clear()
     return true
   }
@@ -175,6 +182,9 @@ class Viewer {
     this.entities.animate()
     if (this.lightSource) this.entities.setLight((pos) => this.entityLightAt(pos))
     this.rain.update(this.camera)
+    if (this.precipitation.level > 0) {
+      this.precipitation.update(this.camera, (x, z) => this.lightSource.precipitationAt(x, z), this.skyState?.gameTime ?? 0, lightmapColor(0, 1, this.environment))
+    }
     if (this.skyState) this.sky.update(this.camera, this.environment, this.skyState)
   }
 

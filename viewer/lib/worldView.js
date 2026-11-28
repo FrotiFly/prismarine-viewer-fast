@@ -1,3 +1,4 @@
+const { precipitationKind } = require('./precipitation.core')
 const { spiral, ViewRect, chunkPos } = require('./simpleUtils')
 const { Vec3 } = require('vec3')
 const EventEmitter = require('events')
@@ -69,6 +70,8 @@ class WorldView extends EventEmitter {
 
     this.listeners = {}
     this.lightListeners = {}
+    this.columnTops = {}
+    this.registry = null
     this.emitter.on('mouseClick', async (click) => {
       const ori = new Vec3(click.origin.x, click.origin.y, click.origin.z)
       const dir = new Vec3(click.direction.x, click.direction.y, click.direction.z)
@@ -109,6 +112,7 @@ class WorldView extends EventEmitter {
         worldView.loadChunk(pos)
       },
       chunkColumnUnload: function (pos) {
+        worldView.columnTops = {}
         worldView.unloadChunk(pos)
       },
       // A dimension change or server transfer unloads every column (each arrives above as a
@@ -118,6 +122,7 @@ class WorldView extends EventEmitter {
         worldView.setWorld(bot.world)
       },
       blockUpdate: function (oldBlock, newBlock) {
+        delete worldView.columnTops[`${oldBlock.position.x},${oldBlock.position.z}`]
         const stateId = newBlock.stateId ? newBlock.stateId : ((newBlock.type << 4) | newBlock.metadata)
         if (worldView.lightWorld && worldView.lightWorld.columnAt(oldBlock.position.x, oldBlock.position.z)?.skyLightSections) {
           worldView.lightWorld.relightAround(oldBlock.position)
@@ -137,6 +142,8 @@ class WorldView extends EventEmitter {
       bot.on(evt, listener)
     }
 
+    this.registry = bot.registry
+    this.columnTops = {}
     // The same light model the mesher uses, reading the bot's own world: for the light at an
     // entity's position, and to relight the bot's world around block changes (the server leaves that
     // to the client, see lighting.js), so that what the bot holds matches what is drawn
@@ -166,6 +173,38 @@ class WorldView extends EventEmitter {
         this.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) })
       }
     }
+  }
+
+  // The terrain top of a column (the first y above every block that stops motion or holds fluid: the
+  // game's MOTION_BLOCKING heightmap) and what falls there ('none', 'rain' or 'snow', by biome).
+  // Cached per column until a block in it changes. null where nothing is loaded.
+  precipitationAt (x, z) {
+    const key = `${x},${z}`
+    if (this.columnTops[key] !== undefined) return this.columnTops[key]
+    let result = null
+    try {
+      const column = this.world.getColumn(Math.floor(x / 16), Math.floor(z / 16))
+      if (column && this.registry) {
+        const minY = column.minY ?? 0
+        const lx = x & 15
+        const lz = z & 15
+        let top = minY
+        for (let y = minY + (column.worldHeight ?? 256) - 1; y >= minY; y--) {
+          // an empty section holds nothing to stop the rain
+          if ((y & 15) === 15 && !column.sections[(y - minY) >> 4]) { y -= 15; continue }
+          const stateId = column.getBlockStateId(new Vec3(lx, y, lz))
+          if (stateId === 0) continue
+          const block = this.registry.blocksByStateId[stateId]
+          if (block && (block.boundingBox === 'block' || block.name === 'water' || block.name === 'lava')) { top = y + 1; break }
+        }
+        const biome = this.registry.biomes[column.getBiome(new Vec3(lx, Math.max(minY, top - 1), lz))]
+        result = { top, kind: precipitationKind(biome) }
+      }
+    } catch (err) {
+      result = null
+    }
+    if (result) this.columnTops[key] = result
+    return result
   }
 
   // Block and sky light (0-15) at a position in the bot's world; null when unknown

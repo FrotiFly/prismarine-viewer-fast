@@ -146,13 +146,28 @@ Stop the server and disconnect users.
 
 ## Day/night, weather and light
 
-`viewer.setEnvironment({ timeline, dimension, ticks, rain, thunder, fogDistance, precipitation })` sets the
-sky and fog colour, the light and the rain for a time of day. `timeline` and `dimension` are the game's own
-data files (`data/minecraft/timeline/day.json` and `data/minecraft/dimension_type/<name>.json`, Minecraft
-1.21.11 and later); they are not shipped here. Without a timeline the scene stays at constant daylight.
+`viewer.setEnvironment({ timeline, dimension, ticks, rain, thunder, fogDistance, precipitation, moonPhase, gameTime })`
+sets the sky, the light and the weather for a moment. `timeline` and `dimension` are the game's own data
+files (`data/minecraft/timeline/day.json` and `data/minecraft/dimension_type/<name>.json`, Minecraft 1.21.11
+and later); they are not shipped here. `moonPhase` is a phase name (`moonPhaseAt(moonTimeline, worldAge)` from
+`viewer/lib/environment.js` gives it from `timeline/moon.json`) and `gameTime` the world's age in ticks, which
+moves the clouds and the rain. Without a timeline the scene stays at constant daylight.
 
-Blocks are lit per face from the chunk's block light and sky light through a port of the game's lightmap
-shader (`viewer/lib/environment.js`), so caves are dark, torches glow and night dims only what the sky
-lights. Verified against Minecraft 26.1.2: the day timeline, the rain and thunder modifiers
-(`WeatherAttributes`) and `lightmap.fsh`. Not modelled: the sun, moon, stars and clouds, smooth lighting,
-sunrise/sunset tint, and rain is drawn as streaks rather than the game's textured columns.
+What is drawn, each derived from Minecraft 26.1.2 (the source is named in the code):
+
+- **Light.** Faces carry the block light and sky light of the space they face, smoothed per vertex as the
+  game's ambient occlusion does, and a port of `lightmap.fsh` turns that into colour: caves are dark,
+  torches glow, night dims only what the sky lights. Entities take the light where they stand.
+- **Light follows the world.** The server sends light only for chunks on the edge of view; elsewhere the
+  game client relights around a block change itself, and so does the viewer (`viewer/lib/lighting.js`).
+  Recomputing light this way reproduces the server's own light exactly on the terrain it was checked on.
+  When attached to a bot (`worldView.listenToBot`) the bot's world is relit too.
+- **Sky.** Sun, moon (eight phases), the game's 1500 stars at their own positions, and the cloud layer,
+  placed by the timeline's angle tracks as `SkyRenderer` and `CloudRenderer` place them.
+- **Weather.** Rain and thunder grey the sky and dim the light (`WeatherAttributes`); rain and snow fall as
+  textured columns from the terrain top, by biome, not under cover (`WeatherEffectRenderer`).
+
+Not modelled: the sunrise/sunset glow, thunder flashes, biome-specific sky and fog colours, the altitude
+adjustment of snow, directional light blocking by slabs and stairs, clouds as boxes (they are a flat layer),
+and held items or armour on entities. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte
+order; the viewer detects and corrects that when reading and writing light.
