@@ -21,6 +21,7 @@ function positionSeed (x, y, z) {
 // java.util.Random's generator (the game's LegacyRandomSource and SingleThreadedRandomSource)
 function javaRandom (seed) {
   let state = (BigInt.asUintN(64, seed) ^ MULTIPLIER) & MASK_48
+  let spare = null
   const next = (bits) => {
     state = (state * MULTIPLIER + 0xBn) & MASK_48
     return Number(BigInt.asIntN(32, state >> BigInt(48 - bits)))
@@ -38,7 +39,26 @@ function javaRandom (seed) {
       return modulo
     },
     nextLong () { return BigInt.asIntN(64, (BigInt(next(32)) << 32n) + BigInt(next(32))) },
-    nextDouble () { return (next(26) * 134217728 + next(27)) / 9007199254740992 }
+    nextDouble () { return (next(26) * 134217728 + next(27)) / 9007199254740992 },
+    nextFloat () { return next(24) / 16777216 },
+    // MarsagliaPolarGaussian (the second of each pair is kept for the next call; setSeed does not clear
+    // it here, so take a new generator per seed)
+    nextGaussian () {
+      if (spare !== null) {
+        const value = spare
+        spare = null
+        return value
+      }
+      let x, y, radius
+      do {
+        x = 2 * this.nextDouble() - 1
+        y = 2 * this.nextDouble() - 1
+        radius = x * x + y * y
+      } while (radius >= 1 || radius === 0)
+      const scale = Math.sqrt(-2 * Math.log(radius) / radius)
+      spare = y * scale
+      return x * scale
+    }
   }
 }
 

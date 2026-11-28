@@ -62,7 +62,8 @@ class Viewer {
   // `waterVision`: 0..1, how far the eyes have adapted under water (the game takes 30 s to reach 1);
   // `smoothLighting: false` is the game's Smooth Lighting: Off; `nameTags: false` hides players' names,
   // as the game does with the HUD hidden.
-  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, precipitation = rain, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true } = {}) {
+  // `weatherTicks`: the tick the rain and the snow stand at (default: `gameTime`, so they fall as it advances).
+  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, precipitation = rain, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true } = {}) {
     this.environmentInputs = timeline ? { timeline, dimension, ticks, rain, thunder } : null
     this.cameraBiome = this.biomeAtCamera()
     const env = timeline ? computeEnvironment({ ...this.environmentInputs, biome: this.biomeColors?.[this.cameraBiome] }) : { ...DAYLIGHT, rain, thunder }
@@ -78,6 +79,7 @@ class Viewer {
     this.rain.setLevel(columns ? 0 : precipitation)
     this.skyState = timeline ? { moonPhase, gameTime, clouds } : null
     this.world.animationTicks = animationTicks
+    this.weatherTicks = weatherTicks
     this.updateFog()
     return env
   }
@@ -364,7 +366,13 @@ class Viewer {
     }
     this.rain.update(this.camera)
     if (this.precipitation.level > 0) {
-      this.precipitation.update(this.camera, (x, z) => this.lightSource.precipitationAt(x, z), this.skyState?.gameTime ?? 0, lightmapColor(0, 1, this.environment))
+      this.precipitation.update(
+        this.camera,
+        (x, z) => this.lightSource.precipitationAt(x, z),
+        this.weatherTicks ?? this.skyState?.gameTime ?? 0,
+        (x, y, z) => this.lightSource.lightAt({ x, y, z }),
+        (block, sky) => lightmapColor(block / 15, sky / 15, this.environment)
+      )
     }
     if (this.skyState) {
       // ClientLevelData.getHorizonHeight: 63, or the bottom of a superflat world

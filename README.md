@@ -154,7 +154,7 @@ and later); they are not shipped here. `moonPhase` is a phase name (`moonPhaseAt
 moves the clouds and the rain. Without a timeline the scene stays at constant daylight. `fogDistance` is the
 render distance in blocks. More options, for matching a particular client: `flat` (a superflat world),
 `waterVision` (0..1, how far the eyes have adapted under water), `smoothLighting: false`, `clouds: false`,
-`nameTags: false`, `animationTicks` (hold animated textures at a tick).
+`nameTags: false`, `animationTicks` and `weatherTicks` (hold animated textures, and the rain, at a tick).
 
 `viewer.setBiomes(table)` gives each biome its own colours: `biomeTable(biomes, colorMaps)` from
 `viewer/lib/biomes.js` makes the table from the game's biome files (`data/minecraft/worldgen/biome/*.json`)
@@ -185,13 +185,15 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   (`viewer/lib/javaModel.js` lays a model box out on its texture as `ModelPart.Cube` does).
 - **Light follows the world.** The server sends light only for chunks on the edge of view; elsewhere the
   game client relights around a block change itself, and so does the viewer (`viewer/lib/lighting.js`).
-- **Weather.** Rain and thunder grey the sky and dim the light (`WeatherAttributes`); rain and snow fall as
-  textured columns from the terrain top, by biome, not under cover (`WeatherEffectRenderer`).
+- **Weather.** Rain and thunder grey the sky and dim the light (`WeatherAttributes`); rain and snow are
+  the game's columns (`WeatherEffectRenderer`): one strip of the rain or snow texture per block column
+  around the camera, at the column's own offset and speed, from the terrain top, by biome, in the light
+  of its place, fogged and cut out as the game does.
 
 Known to differ from the game: entity models (they are an older set of shapes: no item frames, paintings
 or boats, armour stands without armour or pose, sheep without wool, heads that do not turn), block
-entities other than those above (banners, heads, bells, pots, hanging signs, the text on signs), rain and
-snow as streaks rather than the game's textured sheets, thunder flashes, particles, held items and armour,
+entities other than those above (banners, heads, bells, pots, hanging signs, the text on signs), thunder
+flashes and lightning, particles (rain splashes among them), held items and armour,
 mipmaps (the game's default has them; the comparison is made without), the weighted blend of smooth light
 on faces that cover part of a block's side, the still texture standing in for the flowing and the overlay
 ones on water's sides, clouds as a flat layer, and the altitude adjustment of snow. prismarine-chunk (seen
