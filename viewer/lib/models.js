@@ -47,11 +47,12 @@ const elemFaces = {
     dir: [0, -1, 0],
     mask1: [1, 1, 0],
     mask2: [0, 1, 1],
+    // (the texture's first corner is at low x, high z, as the game's bottom faces have it)
     corners: [
-      [1, 0, 1, 0, 1],
-      [0, 0, 1, 1, 1],
-      [1, 0, 0, 0, 0],
-      [0, 0, 0, 1, 0]
+      [1, 0, 1, 1, 0],
+      [0, 0, 1, 0, 0],
+      [1, 0, 0, 1, 1],
+      [0, 0, 0, 0, 1]
     ]
   },
   east: {
@@ -378,12 +379,12 @@ function tileRect (eFace, element, face) {
   const to = element.to
   // the uv a face has when the model gives none: its place on the block's side
   const uv = eFace.uv ?? {
-    north: [to[0], 16 - to[1], from[0], 16 - from[1]],
+    north: [16 - to[0], 16 - to[1], 16 - from[0], 16 - from[1]],
     east: [from[2], 16 - to[1], to[2], 16 - from[1]],
     south: [from[0], 16 - to[1], to[0], 16 - from[1]],
     west: [from[2], 16 - to[1], to[2], 16 - from[1]],
     up: [from[0], from[2], to[0], to[2]],
-    down: [to[0], from[2], from[0], to[2]]
+    down: [from[0], 16 - to[2], to[0], 16 - from[2]]
   }[face]
   const texture = eFace.texture
   const du = uv[2] - uv[0]

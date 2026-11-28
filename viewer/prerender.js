@@ -19,12 +19,19 @@ fs.writeFileSync(path.resolve(publicPath, 'worldBounds.json'), JSON.stringify(
   }))
 ))
 
+// What the prepared block states were made by: raise it when modelsBuilder.js changes what it writes,
+// so that an older public/ is made again (the mesher reads the prepared files as they are)
+const PREPARED_FORMAT = 2
+const formatPath = path.resolve(publicPath, 'prepared.json')
+const preparedFormat = fs.existsSync(formatPath) ? JSON.parse(fs.readFileSync(formatPath, 'utf8')).format : 1
+
 const texturesPath = path.resolve(__dirname, '../public/textures')
-if (fs.existsSync(texturesPath) && !process.argv.includes('-f')) {
+if (fs.existsSync(texturesPath) && preparedFormat === PREPARED_FORMAT && !process.argv.includes('-f')) {
   console.log('textures folder already exists, skipping...')
   process.exit(0)
 }
 fs.mkdirSync(texturesPath, { recursive: true })
+fs.writeFileSync(formatPath, JSON.stringify({ format: PREPARED_FORMAT }))
 
 const blockStatesPath = path.resolve(__dirname, '../public/blocksStates')
 fs.mkdirSync(blockStatesPath, { recursive: true })

@@ -74,14 +74,18 @@ function prepareModel (model, texturesJson) {
         const _from = elem.from
         const _to = elem.to
 
-        // taken from https://github.com/DragonDev1906/Minecraft-Overviewer/
+        // A face without a uv is textured by where it lies on the block's side. The game's rule
+        // (net.minecraft.client.resources.model.cuboid.FaceBakery, Minecraft 26.1.2), with each face's
+        // first corner as models.js's elemFaces has it. Seen from outside a texture reads the right way
+        // round on every side: on the north face, where +x is to the left, its left edge is at the
+        // element's high x.
         uv = {
-          north: [_to[0], 16 - _to[1], _from[0], 16 - _from[1]],
+          north: [16 - _to[0], 16 - _to[1], 16 - _from[0], 16 - _from[1]],
           east: [_from[2], 16 - _to[1], _to[2], 16 - _from[1]],
           south: [_from[0], 16 - _to[1], _to[0], 16 - _from[1]],
           west: [_from[2], 16 - _to[1], _to[2], 16 - _from[1]],
           up: [_from[0], _from[2], _to[0], _to[2]],
-          down: [_to[0], _from[2], _from[0], _to[2]]
+          down: [_from[0], 16 - _to[2], _to[0], 16 - _from[2]]
         }[sideName]
       }
 
