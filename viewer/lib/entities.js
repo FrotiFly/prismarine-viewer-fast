@@ -128,6 +128,20 @@ class Entities {
     }
   }
 
+  // Tint every entity by the light where it stands. `colorAt(position)` gives the colour its
+  // materials are multiplied by (the game lights an entity with the lightmap at its position,
+  // LevelRenderer.getLightColor at the entity's eye/feet block).
+  setLight (colorAt) {
+    for (const mesh of Object.values(this.entities)) {
+      const color = colorAt({ x: mesh.position.x, y: mesh.position.y + 0.5, z: mesh.position.z })
+      if (!color) continue
+      mesh.traverse((part) => {
+        // (a name tag is a sprite hung on the entity and keeps its own brightness, as in the game)
+        if (part.material && part.material.color && !(part.isSprite && part.parent === mesh && mesh.walk)) part.material.color.setRGB(color[0], color[1], color[2])
+      })
+    }
+  }
+
   clear () {
     for (const mesh of Object.values(this.entities)) {
       this.scene.remove(mesh)

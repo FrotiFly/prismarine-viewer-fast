@@ -277,6 +277,15 @@ function getMesh (texture, jsonModel, override) {
   return mesh
 }
 
+// Whether a picture can be found for a texture name in this version (always assumed in the browser)
+function textureExists (texture, version) {
+  if (process.platform === 'browser' || globalThis.isElectron) return true
+  const { resolveTexture } = require('../utils')
+  const path = require('path')
+  const fs = require('fs')
+  return fs.existsSync(resolveTexture(path.resolve(__dirname, '../../../public/' + texture.replace('textures', 'textures/' + version) + '.png')))
+}
+
 class Entity {
   constructor (version, type, scene, textures = {}) {
     const e = entities[type]
@@ -284,7 +293,12 @@ class Entity {
 
     this.mesh = new THREE.Object3D()
     for (const [name, jsonModel] of Object.entries(e.geometry)) {
-      const texture = e.textures[name]
+      // A definition with no picture for a part (the villager has only profession overlays) falls back
+      // to the entity's own, which is where the game keeps it: entity/<type>/<type>.png
+      // (or, for entities that only come in variants such as cats and horses, to the first variant)
+      const fallback = Object.entries(e.textures).find(([key]) => key !== 'enchanted' && key !== 'saddled')?.[1]
+      const own = `textures/entity/${type}/${type}`
+      const texture = e.textures[name] ?? (name === 'default' && !textures[name] ? (textureExists(own, version) ? own : (fallback ?? own)) : undefined)
       if (!texture && !textures[name]) continue
       // console.log(JSON.stringify(jsonModel, null, 2))
       const mesh = getMesh(texture && texture.replace('textures', 'textures/' + version) + '.png', jsonModel, textures[name])

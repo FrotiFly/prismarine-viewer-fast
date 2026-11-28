@@ -90,8 +90,13 @@ class World {
     return this.lightAt(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
   }
 
+  // The loaded column holding a block position (overridden to read another world's columns)
+  columnAt (x, z) {
+    return this.columns[columnKey(Math.floor(x / 16) * 16, Math.floor(z / 16) * 16)]
+  }
+
   lightAt (x, y, z) {
-    const column = this.columns[columnKey(Math.floor(x / 16) * 16, Math.floor(z / 16) * 16)]
+    const column = this.columnAt(x, z)
     if (!column) return null
     const loc = this.lightPos(x, y, z)
     let sky = column.getSkyLight(loc)
@@ -118,7 +123,7 @@ class World {
 
   // What a block does to light: { emit, filter }, or null where the chunk is not loaded
   lightInfo (x, y, z) {
-    const column = this.columns[columnKey(Math.floor(x / 16) * 16, Math.floor(z / 16) * 16)]
+    const column = this.columnAt(x, z)
     const minY = column?.minY ?? 0
     if (!column || y < minY || y >= minY + (column.worldHeight ?? 256)) return null
     const stateId = column.getBlockStateId(new Vec3(x & 15, y, z & 15))
@@ -138,13 +143,13 @@ class World {
       info: (x, y, z) => world.lightInfo(x, y, z),
       // remember what a glowing state emits, so that placing one later lights up too
       learnEmission (x, y, z, level) {
-        const column = world.columns[columnKey(Math.floor(x / 16) * 16, Math.floor(z / 16) * 16)]
+        const column = world.columnAt(x, z)
         const stateId = column.getBlockStateId(new Vec3(x & 15, y, z & 15))
         world.lightInfoCache[stateId] = { emit: level, filter: world.lightInfo(x, y, z).filter }
       },
       get: (x, y, z) => world.lightAt(x, y, z),
       set (x, y, z, block, sky) {
-        const column = world.columns[columnKey(Math.floor(x / 16) * 16, Math.floor(z / 16) * 16)]
+        const column = world.columnAt(x, z)
         const loc = world.lightPos(x, y, z)
         column.setBlockLight(loc, block)
         column.setSkyLight(loc, sky)

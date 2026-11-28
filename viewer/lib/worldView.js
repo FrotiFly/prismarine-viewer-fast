@@ -119,6 +119,9 @@ class WorldView extends EventEmitter {
       },
       blockUpdate: function (oldBlock, newBlock) {
         const stateId = newBlock.stateId ? newBlock.stateId : ((newBlock.type << 4) | newBlock.metadata)
+        if (worldView.lightWorld && worldView.lightWorld.columnAt(oldBlock.position.x, oldBlock.position.z)?.skyLightSections) {
+          worldView.lightWorld.relightAround(oldBlock.position)
+        }
         worldView.emitter.emit('blockUpdate', { pos: oldBlock.position, stateId })
         if (isBlockEntity(oldBlock.name)) {
           worldView.emitter.emit('removeBlockEntity', { pos: oldBlock.position })
@@ -132,6 +135,18 @@ class WorldView extends EventEmitter {
 
     for (const [evt, listener] of Object.entries(this.listeners[bot.username])) {
       bot.on(evt, listener)
+    }
+
+    // The same light model the mesher uses, reading the bot's own world: for the light at an
+    // entity's position, and to relight the bot's world around block changes (the server leaves that
+    // to the client, see lighting.js), so that what the bot holds matches what is drawn
+    try {
+      const { World } = require('./world')
+      const light = new World(bot.version)
+      light.columnAt = (x, z) => worldView.world.getColumn(Math.floor(x / 16), Math.floor(z / 16))
+      this.lightWorld = light
+    } catch (err) {
+      this.lightWorld = null
     }
 
     // Light changes on its own after a block does (a torch placed, a roof closed): the server sends
@@ -150,6 +165,16 @@ class WorldView extends EventEmitter {
       if (e && e !== bot.entity) {
         this.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) })
       }
+    }
+  }
+
+  // Block and sky light (0-15) at a position in the bot's world; null when unknown
+  lightAt (pos) {
+    if (!this.lightWorld) return null
+    try {
+      return this.lightWorld.lightAt(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+    } catch (err) {
+      return null
     }
   }
 

@@ -32,6 +32,19 @@ function textureIndex (root) {
   return textureIndexes[root]
 }
 
+// The entity definitions name some textures as the Bedrock edition does; these are the Java edition's
+// file names for them (assets/minecraft/textures in the client JAR)
+const TEXTURE_NAMES = {
+  sheep_fur: 'sheep_wool',
+  wood: 'armorstand',
+  red_mooshroom: 'mooshroom_red',
+  brown_mooshroom: 'mooshroom_brown',
+  big_sea_turtle: 'turtle',
+  spit: 'llama_spit',
+  fireworks: 'firework_rocket',
+  potion_bottle_splash: 'splash_potion'
+}
+
 function resolveTexture (file) {
   if (fs.existsSync(file)) return file
   // .../public/textures/<version>/<kind>/...: search within the same kind (entity, items)
@@ -39,6 +52,13 @@ function resolveTexture (file) {
   if (!match) return file
   const index = textureIndex(match[1])
   const base = path.basename(file, '.png')
+  const named = TEXTURE_NAMES[base]
+  if (named) {
+    if (index[`${named}.png`]) return index[`${named}.png`][0]
+    // thrown items are drawn with the item's picture, which lives outside the entity textures
+    const everywhere = textureIndex(path.dirname(match[1]))
+    if (everywhere[`${named}.png`]) return everywhere[`${named}.png`][0]
+  }
   // (the plain player model is the wide-armed one, which the game keeps under player/wide)
   const wide = (candidate) => (candidate.includes(`${path.sep}wide${path.sep}`) ? 0 : 1)
   const near = (candidates) => [...candidates].sort((a, b) => commonPrefix(b, file) - commonPrefix(a, file) || wide(a) - wide(b) || a.length - b.length)[0]

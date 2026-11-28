@@ -107,7 +107,19 @@ class Viewer {
     this.camera.rotation.set(pitch, yaw, 0, 'ZYX')
   }
 
+  // The colour entity materials are multiplied by at a position: the lightmap there, with the colour
+  // the scene lights already carry (that of open sky) divided out
+  entityLightAt (pos) {
+    const light = this.lightSource && this.lightSource.lightAt(pos)
+    if (!light) return null
+    const env = this.environment
+    const local = lightmapColor(light.block / 15, light.sky / 15, env)
+    const open = lightmapColor(0, 1, env)
+    return local.map((c, i) => c / Math.max(open[i], 0.001))
+  }
+
   listen (emitter) {
+    if (typeof emitter.lightAt === 'function') this.lightSource = emitter
     emitter.on('entity', (e) => {
       this.updateEntity(e)
     })
@@ -155,6 +167,7 @@ class Viewer {
     TWEEN.update()
     this.world.update()
     this.entities.animate()
+    if (this.lightSource) this.entities.setLight((pos) => this.entityLightAt(pos))
     this.rain.update(this.camera)
   }
 
