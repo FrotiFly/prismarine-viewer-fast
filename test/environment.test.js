@@ -26,6 +26,33 @@ describe('colours and tracks', () => {
     expect(sampleTrack(track, 0)).toBeCloseTo(0.25 + 0.75 * 0.5) // halfway from 23000 back up to 1000
   })
 
+  test('a colour track goes channel by channel (ARGB.srgbLerp), signed ARGB integers as hex strings', () => {
+    // visual/cloud_color's own keyframes: -1 is white, -15132378 is #ff191926
+    const ints = { modifier: 'multiply', keyframes: [{ ticks: 11867, value: -1 }, { ticks: 13670, value: -15132378 }] }
+    const hex = { modifier: 'multiply', keyframes: [{ ticks: 11867, value: '#ffffff' }, { ticks: 13670, value: '#191926' }] }
+    for (let t = 11867; t <= 13670; t += 17) {
+      const color = sampleTrack(ints, t, 24000, 'color')
+      expect(color).toEqual(sampleTrack(hex, t, 24000, 'color'))
+      // a grey going from white to dark blue-grey: never a bright colour of its own
+      expect(Math.max(...color) - Math.min(...color)).toBeLessThanOrEqual((0x26 - 0x19) / 255 + 1e-9)
+      expect(color[2]).toBeGreaterThanOrEqual(color[0])
+    }
+    // whole 8-bit steps, truncated as Mth.lerpInt truncates: halfway from 255 to 25 is 140
+    expect(sampleTrack(ints, (11867 + 13670) / 2, 24000, 'color')[0]).toBe(140 / 255)
+  })
+
+  test('the clouds fade through grey at dusk and dawn, never through other colours', () => {
+    const day = { ...timeline, tracks: { ...timeline.tracks, 'minecraft:visual/cloud_color': { modifier: 'multiply', keyframes: [{ ticks: 133, value: -1 }, { ticks: 11867, value: -1 }, { ticks: 13670, value: -15132378 }, { ticks: 22330, value: -15132378 }] } } }
+    let previous = computeEnvironment({ timeline: day, dimension, ticks: 11800 }).cloudColor
+    for (let t = 11800; t < 24000 + 300; t += 10) {
+      const cloud = computeEnvironment({ timeline: day, dimension, ticks: t % 24000 }).cloudColor
+      expect(Math.max(...cloud) - Math.min(...cloud)).toBeLessThan(0.06)
+      // and no jumps from one moment to the next
+      for (let i = 0; i < 3; i++) expect(Math.abs(cloud[i] - previous[i])).toBeLessThan(0.03)
+      previous = cloud
+    }
+  })
+
   test('a constant-ease track holds the earlier keyframe', () => {
     expect(sampleTrack({ ease: 'constant', keyframes: [{ ticks: 100, value: 1 }, { ticks: 200, value: 5 }] }, 150)).toBe(1)
   })

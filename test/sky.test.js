@@ -65,3 +65,47 @@ describe('moon and weather', () => {
     expect(rain.cloudColor[0]).toBeLessThan(1)
   })
 })
+
+describe('the Fast cloud layer (CloudRenderer)', () => {
+  const { cloudCells, cloudPlacement, flatCloudGeometry } = require('../viewer/lib/sky')
+  // a 4x4 picture with clouds (alpha 255) at (1, 0) and (2, 3), and one too faint to count (alpha 9) at (3, 3)
+  const pixels = { width: 4, height: 4, data: new Uint8Array(64) }
+  const paint = (x, y, alpha) => { pixels.data[(x + y * 4) * 4 + 3] = alpha }
+  paint(1, 0, 255)
+  paint(2, 3, 255)
+  paint(3, 3, 9)
+  const cells = cloudCells(pixels)
+
+  test('a cell holds a cloud from an alpha of 10', () => {
+    expect([...cells.filled]).toEqual([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0])
+  })
+
+  test('the camera\'s cell: the picture repeats, the layer drifts 0.03 blocks a tick east and sits 3.96 blocks north', () => {
+    expect(cloudPlacement(cells, 0, 0, 0)).toEqual({ cellX: 0, cellZ: 0, xInCell: 0, zInCell: expect.closeTo(3.96, 6) })
+    // 400 ticks drift 12 blocks: one cell
+    expect(cloudPlacement(cells, 0, 0, 400).cellX).toBe(1)
+    // the picture is 48 blocks across, so 50 blocks east is 2 blocks into the first cell again
+    const east = cloudPlacement(cells, 50, -10, 0)
+    expect(east.cellX).toBe(0)
+    expect(east.xInCell).toBeCloseTo(2)
+    expect(east.cellZ).toBe(3)
+    expect(east.zInCell).toBeCloseTo(-10 + 3.96 + 48 - 36)
+    // the drift wraps with the picture's width times 400 ticks
+    expect(cloudPlacement(cells, 7, 0, 4 * 400 + 100)).toEqual(cloudPlacement(cells, 7, 0, 100))
+  })
+
+  test('one square 12 blocks across for each cell with a cloud within the range, in blocks from the camera\'s cell', () => {
+    const squares = (range) => {
+      const position = flatCloudGeometry(cells, 0, 0, range).getAttribute('position')
+      const found = []
+      for (let i = 0; i < position.count; i += 6) found.push([position.getX(i), position.getZ(i)])
+      for (let i = 0; i < position.count; i++) expect(position.getY(i)).toBe(0)
+      return found.sort()
+    }
+    // a range of one chunk is two cells out (ceil(16 / 12)): of the repeating picture only (1, 0) is
+    // within that circle; (2, 3) is one row north of the camera's, two cells east: 5 > 2 * 2
+    expect(squares(1)).toEqual([[12, 0]])
+    // two chunks, three cells: (1, 0) again three cells west (9 <= 9), and (2, 3) both ways
+    expect(squares(2)).toEqual([[-36, 0], [-24, -12], [12, 0], [24, -12]].sort())
+  })
+})

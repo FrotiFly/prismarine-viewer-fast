@@ -190,7 +190,9 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   seed (`Mth.getSeed`), so a field of grass has the game's pattern; `uvlock`; animated textures.
 - **Fog and sky.** The game's two fog ramps (`fog.glsl`) with the fog colour of `FogRenderer`, under
   water too; the sky as `SkyRenderer` draws it (the sky colour overhead fading into the fog colour, the
-  sunrise glow, the dark half below the horizon), sun, moon (eight phases), the 1500 stars, the cloud layer.
+  sunrise glow, the dark half below the horizon), sun, moon (eight phases), the 1500 stars, the cloud layer as `CloudRenderer` draws Fast clouds (a
+  square for each cell of clouds.png out to the cloud range, placed and drifting as the game's, its colour
+  from the timeline interpolated channel by channel as every colour track is, fading out with distance).
 - **Biomes.** Grass, leaves, water and sky in each biome's colours, the swamp's grass by its noise.
 - **Fluids** as `FluidRenderer` draws them: no face against the same fluid or a solid block, corners
   sloped by their neighbours, the still texture on a resting surface and the flowing one turned the way
@@ -236,7 +238,8 @@ players), held items of mobs, what an entity's or a block entity's own data adds
 banner patterns, the items on a campfire, a tropical fish's pattern), name tags (a plain label; the
 game's has a background and its own font), thunder flashes and lightning, particles (rain splashes among
 them), mipmaps (the game's default has them; the comparison is made without), the weighted blend of
-smooth light on faces that cover part of a block's side, clouds as a flat layer, and the altitude
+smooth light on faces that cover part of a block's side, Fancy clouds (the viewer's are Fast, one flat
+layer), and the altitude
 adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order; the
 viewer detects and corrects that.
 

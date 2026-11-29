@@ -62,7 +62,11 @@ function cubicBezier ([x1, y1, x2, y2], x) {
 // keyframes the value is interpolated, linearly unless the track names an ease ('constant' holds the
 // earlier one, { cubic_bezier } bends the progress). Two keyframes at the same tick are a jump: the
 // later one is the value from that tick on (the sun's angle goes 360 -> 0 at noon).
-function sampleTrack (track, ticks, period = 24000) {
+// `kind: 'color'` is a colour attribute (AttributeTypes.RGB_COLOR / ARGB_COLOR): it is interpolated
+// channel by channel (LerpFunction.ofColor, ARGB.srgbLerp) whether its keyframes are '#rrggbb' strings
+// or signed ARGB integers (visual/cloud_color's are -1 and -15132378: lerped as numbers, the integers
+// between them are any colour at all, and the clouds flashed through them at dusk and dawn).
+function sampleTrack (track, ticks, period = 24000, kind) {
   const frames = track.keyframes
   if (frames.length === 0) return undefined
   if (frames.length === 1) return frames[0].value
@@ -81,6 +85,7 @@ function sampleTrack (track, ticks, period = 24000) {
   const passed = (time - before.ticks + period) % period
   let progress = passed / span
   if (track.ease && track.ease.cubic_bezier) progress = cubicBezier(track.ease.cubic_bezier, progress)
+  if (kind === 'color') return lerpColor8(progress, parseColor(before.value), parseColor(after.value))
   return lerpValue(progress, before.value, after.value)
 }
 
@@ -162,22 +167,24 @@ function computeEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0
   if (biome?.fogColor) attributes['minecraft:visual/fog_color'] = biome.fogColor
   const tracks = timeline?.tracks ?? {}
   const period = timeline?.period_ticks ?? 24000
-  const at = (name, base) => {
+  const at = (name, base, kind) => {
     const track = tracks[`minecraft:${name}`]
-    return track ? applyModifier(base, sampleTrack(track, ticks, period), track.modifier) : base
+    return track ? applyModifier(base, sampleTrack(track, ticks, period, kind), track.modifier) : base
   }
   let env = {
-    skyColor: parseColor(at('visual/sky_color', attributes['minecraft:visual/sky_color'] ?? '#78a7ff')),
-    fogColor: parseColor(at('visual/fog_color', attributes['minecraft:visual/fog_color'] ?? '#c0d8ff')),
+    skyColor: parseColor(at('visual/sky_color', attributes['minecraft:visual/sky_color'] ?? '#78a7ff', 'color')),
+    fogColor: parseColor(at('visual/fog_color', attributes['minecraft:visual/fog_color'] ?? '#c0d8ff', 'color')),
     skyLightFactor: at('visual/sky_light_factor', 1),
-    skyLightColor: parseColor(at('visual/sky_light_color', '#ffffff')),
+    skyLightColor: parseColor(at('visual/sky_light_color', '#ffffff', 'color')),
     ambientColor: parseColor(attributes['minecraft:visual/ambient_light_color'] ?? '#0a0a0a'),
     // degrees, as the game's tracks give them
     sunAngle: at('visual/sun_angle', 0),
     moonAngle: at('visual/moon_angle', 180),
     starAngle: at('visual/star_angle', 0),
     starBrightness: at('visual/star_brightness', 0),
-    cloudColor: parseColor(at('visual/cloud_color', attributes['minecraft:visual/cloud_color'] ?? '#ccffffff')),
+    cloudColor: parseColor(at('visual/cloud_color', attributes['minecraft:visual/cloud_color'] ?? '#ccffffff', 'color')),
+    // the layer's alpha: the dimension's (#cc...: 0.8), which the timeline's opaque multiply keeps
+    cloudAlpha: parseArgb(attributes['minecraft:visual/cloud_color'] ?? '#ccffffff')[3],
     cloudHeight: attributes['minecraft:visual/cloud_height'] ?? 192.33,
     // [r, g, b, a]: the glow towards the sun at sunrise and sunset; alpha 0 the rest of the day
     // the fog of the water the camera may be in: the biome's, or the attribute's default
@@ -331,6 +338,6 @@ vec3 mcLightmap(vec2 light) {
 `
 
 // What the scene looked like before this module existed: constant daylight
-const DAYLIGHT = { skyColor: parseColor('#78a7ff'), fogColor: parseColor('#c0d8ff'), skyLightFactor: 1, skyLightColor: [1, 1, 1], ambientColor: parseColor('#0a0a0a'), sunAngle: 0, moonAngle: 180, starAngle: 0, starBrightness: 0, cloudColor: [1, 1, 1], cloudHeight: 192.33, sunriseColor: [0, 0, 0, 0], rain: 0, thunder: 0 }
+const DAYLIGHT = { skyColor: parseColor('#78a7ff'), fogColor: parseColor('#c0d8ff'), skyLightFactor: 1, skyLightColor: [1, 1, 1], ambientColor: parseColor('#0a0a0a'), sunAngle: 0, moonAngle: 180, starAngle: 0, starBrightness: 0, cloudColor: [1, 1, 1], cloudAlpha: 0.8, cloudHeight: 192.33, sunriseColor: [0, 0, 0, 0], rain: 0, thunder: 0 }
 
 module.exports = { cubicBezier, moonPhaseAt, parseColor, parseArgb, computeFog, skyFogAt, sampleTrack, applyModifier, blendToGray, computeEnvironment, lightmapColor, lightmapPixels, LIGHTMAP_GLSL, DAYLIGHT, BLOCK_LIGHT_TINT }

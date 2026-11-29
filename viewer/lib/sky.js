@@ -1,5 +1,5 @@
 const THREE = require('three')
-const { loadTexture } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
+const { loadTexture, loadPixels } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
 
 // The sun, the moon, the stars and the clouds, as the game's SkyRenderer and CloudRenderer place them.
 // Everything celestial sits on a sphere of radius 100 around the camera: the sky is first turned -90
@@ -14,6 +14,80 @@ const STAR_SEED = 10842n
 const CLOUD_CELL = 12
 const CLOUD_DRIFT = 0.03
 const CLOUD_Z_OFFSET = 3.96
+// The Cloud Distance option in chunks (Options.cloudRange): cells are drawn out to this many blocks over
+// 16, and fade out over that distance (FogEnvironment's cloudEnd, at most visual/cloud_fog_end_distance)
+const CLOUD_RANGE = 32
+
+/**
+ * Which cells of clouds.png hold a cloud (CloudRenderer.isCellEmpty: alpha below 10 is none), from the
+ * picture's RGBA pixels: { width, height, filled: Uint8Array }.
+ */
+function cloudCells (pixels) {
+  const filled = new Uint8Array(pixels.width * pixels.height)
+  for (let i = 0; i < filled.length; i++) filled[i] = pixels.data[i * 4 + 3] >= 10 ? 1 : 0
+  return { width: pixels.width, height: pixels.height, filled }
+}
+
+/**
+ * Where the cloud layer stands for a camera (CloudRenderer.render): the cell of clouds.png the camera is
+ * under and how far into it, in blocks. The layer drifts east with the world's age.
+ */
+function cloudPlacement (cells, cameraX, cameraZ, gameTime) {
+  const drift = gameTime % (cells.width * 400)
+  let cloudX = cameraX + drift * CLOUD_DRIFT
+  let cloudZ = cameraZ + CLOUD_Z_OFFSET
+  const widthBlocks = cells.width * CLOUD_CELL
+  const heightBlocks = cells.height * CLOUD_CELL
+  cloudX -= Math.floor(cloudX / widthBlocks) * widthBlocks
+  cloudZ -= Math.floor(cloudZ / heightBlocks) * heightBlocks
+  const cellX = Math.floor(cloudX / CLOUD_CELL)
+  const cellZ = Math.floor(cloudZ / CLOUD_CELL)
+  return { cellX, cellZ, xInCell: cloudX - cellX * CLOUD_CELL, zInCell: cloudZ - cellZ * CLOUD_CELL }
+}
+
+/**
+ * The Fast cloud layer around a cell (CloudRenderer.buildMesh with buildFlatCell): one square, 12 blocks
+ * across, for each cell with a cloud within `range` chunks, in blocks from the corner of the camera's
+ * cell. Positions only: the colour is the layer's.
+ */
+function flatCloudGeometry (cells, cellX, cellZ, range = CLOUD_RANGE) {
+  const radius = Math.ceil(range * 16 / CLOUD_CELL)
+  const positions = []
+  for (let x = -radius; x <= radius; x++) {
+    for (let z = -radius; z <= radius; z++) {
+      if (x * x + z * z > radius * radius) continue
+      const column = ((cellX + x) % cells.width + cells.width) % cells.width
+      const row = ((cellZ + z) % cells.height + cells.height) % cells.height
+      if (!cells.filled[column + row * cells.width]) continue
+      const x0 = x * CLOUD_CELL
+      const z0 = z * CLOUD_CELL
+      const x1 = x0 + CLOUD_CELL
+      const z1 = z0 + CLOUD_CELL
+      positions.push(x0, 0, z0, x1, 0, z0, x1, 0, z1, x0, 0, z0, x1, 0, z1, x0, 0, z1)
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  return geometry
+}
+
+// rendertype_clouds: the layer's colour (visual/cloud_color, its alpha included) times the top face's
+// 1.0, as Fast clouds have it, its alpha falling linearly to nothing at the cloud fog's end (linear_fog_value
+// on the distance from the eye, fog_spherical_distance)
+const CLOUD_VERTEX = `
+uniform float mcCloudEnd;
+varying float vFade;
+void main () {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vFade = 1.0 - clamp(length(world.xyz - cameraPosition) / mcCloudEnd, 0.0, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`
+const CLOUD_FRAGMENT = `
+uniform vec4 mcCloudColor;
+varying float vFade;
+void main () {
+  gl_FragColor = vec4(mcCloudColor.rgb, mcCloudColor.a * vFade);
+}`
 
 // java.util.Random (the game's LegacyRandomSource), to put the stars where the game puts them
 function javaRandom (seed) {
@@ -169,9 +243,17 @@ class Sky {
     this.group.add(this.dome, this.sunrise, this.stars, this.sun.pivot, this.moon.pivot)
     scene.add(this.group)
 
-    this.cloudMaterial = new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.5, opacity: 0.8, fog: false, side: THREE.DoubleSide, depthWrite: false })
-    this.clouds = new THREE.Mesh(new THREE.PlaneGeometry(256 * CLOUD_CELL, 256 * CLOUD_CELL), this.cloudMaterial)
-    this.clouds.rotation.x = -Math.PI / 2
+    this.cloudMaterial = new THREE.ShaderMaterial({
+      uniforms: { mcCloudColor: { value: new THREE.Vector4(1, 1, 1, 0.8) }, mcCloudEnd: { value: CLOUD_RANGE * 16 } },
+      vertexShader: CLOUD_VERTEX,
+      fragmentShader: CLOUD_FRAGMENT,
+      transparent: true,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    })
+    this.cloudCells = null
+    this.cloudCell = null
+    this.clouds = new THREE.Mesh(new THREE.BufferGeometry(), this.cloudMaterial)
     this.clouds.visible = false
     this.clouds.frustumCulled = false
     scene.add(this.clouds)
@@ -187,15 +269,9 @@ class Sky {
     this.clouds.visible = false
     const dir = `textures/${assetsVersion}/environment`
     this.loadInto(this.sun.mesh, `${dir}/celestial/sun.png`)
-    loadTexture(`${dir}/clouds.png`, (texture) => {
-      texture.magFilter = THREE.NearestFilter
-      texture.minFilter = THREE.NearestFilter
-      texture.wrapS = THREE.RepeatWrapping
-      texture.wrapT = THREE.RepeatWrapping
-      texture.needsUpdate = true
-      this.cloudMaterial.map = texture
-      this.cloudMaterial.needsUpdate = true
-      this.cloudsLoaded = true
+    loadPixels(`${dir}/clouds.png`, (pixels) => {
+      this.cloudCells = cloudCells(pixels)
+      this.cloudCell = null
     })
   }
 
@@ -250,15 +326,22 @@ class Sky {
     this.starMaterial.color.setScalar(Math.min(1, brightness * 2))
 
     this.clouds.visible = false
-    if (this.cloudsLoaded && clouds) {
+    if (this.cloudCells && clouds) {
       this.clouds.visible = true
-      const size = 256 * CLOUD_CELL
-      this.clouds.position.set(camera.position.x, env.cloudHeight, camera.position.z)
-      this.cloudMaterial.color.setRGB(...env.cloudColor)
-      // the layer is fixed to the world and drifts west to east; the plane follows the camera
-      this.cloudMaterial.map.offset.set((camera.position.x + gameTime * CLOUD_DRIFT) / size, -(camera.position.z + CLOUD_Z_OFFSET) / size)
+      // the layer is fixed to the world and drifts west to east; its squares are laid out again only when
+      // the camera passes into another cell, as the game's are
+      const place = cloudPlacement(this.cloudCells, camera.position.x, camera.position.z, gameTime)
+      const cell = `${place.cellX},${place.cellZ}`
+      if (cell !== this.cloudCell) {
+        this.cloudCell = cell
+        this.clouds.geometry.dispose()
+        this.clouds.geometry = flatCloudGeometry(this.cloudCells, place.cellX, place.cellZ)
+      }
+      this.clouds.position.set(camera.position.x - place.xInCell, env.cloudHeight, camera.position.z - place.zInCell)
+      const color = env.cloudColor
+      this.cloudMaterial.uniforms.mcCloudColor.value.set(color[0], color[1], color[2], env.cloudAlpha ?? 0.8)
     }
   }
 }
 
-module.exports = { Sky, starPositions, celestialDirection, javaRandom, sunriseMatrix }
+module.exports = { Sky, starPositions, celestialDirection, javaRandom, sunriseMatrix, cloudCells, cloudPlacement, flatCloudGeometry }
