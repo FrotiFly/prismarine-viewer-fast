@@ -15,10 +15,52 @@ Web based viewer for servers and bots
 
 Supports versions 1.8.8, 1.9.4, 1.10.2, 1.11.2, 1.12.2, 1.13.2, 1.14.4, 1.15.2, 1.16.1, 1.16.4, 1.17.1, 1.18.1, 1.19, 1.20.1, 1.21.1, 1.21.4. Other versions of the same major (e.g. 1.21.8) render with the textures and models of the closest supported one.
 
+## This fork
+
+This fork draws Minecraft 26.1.x the way the game's own client draws it, checked view by view against
+screenshots of the real client (`test/screenshots`). Beside upstream's features it adds:
+
+- **The game's own data.** Day and night, the sky, sun, moon, stars, clouds, fog, rain and snow follow
+  the game's timeline and dimension files, and each biome its own colours, read from the server JAR
+  (`npm run game-data`, below). Entities, block entities and items are drawn from the game's own models,
+  which the real client writes down about itself (`test/screenshots`, `models`).
+- **Light and terrain as the game draws them.** Per-face block and sky light through the game's lightmap,
+  smooth lighting as its ambient occlusion works it out, relighting around block changes, fluids, block
+  model details, atlas sampling, cut-out and blended layers (the list under "Drawn as the game draws it").
+- **A headless renderer process.** `lib/renderProcess.js` renders beside a bot without holding up its
+  event loop, and answers frames as PNG or JPEG ("Rendering beside a bot without slowing it").
+- **The web viewer gets the same data.** `mineflayer(bot, { ...readGameData(dir) })` serves the models file
+  to the page and sends it the timeline, dimension, biome colours, time and weather.
+- **Tests.** Unit tests for each of these (`npm run unitTest`), and the screenshot tests against the real
+  client.
+
 ## Install
 
 ```bash
 npm install prismarine-viewer
+```
+
+This fork from GitHub: `npm install github:builderpepc/prismarine-viewer`.
+
+## The game's data
+
+The viewer draws with defaults where it is not given the game's own data (constant daylight, older biome
+tints, built-in entity shapes). The data is Mojang's and is generated on your machine, never shipped:
+
+```bash
+npm run game-data -- 26.1.2        # the day and moon timelines, dimension types and biomes, from the
+                                   # official server JAR, into game-data/26.1.2/data/minecraft/
+cd test/screenshots && npm install && npm run shots -- models
+                                   # the game's own models, written by the real client: game-data/26.1.2/models.json
+```
+
+The second needs what the screenshot tests need (a JDK 25, `xvfb-run`; `test/screenshots/README.md`).
+`readGameData(dir)` reads such a folder into the options `mineflayer(bot, options)` and the renderer
+process take (`{ timeline, moon, dimension, biomes, models }`; whatever is missing is left out):
+
+```js
+const { mineflayer: mineflayerViewer, readGameData } = require('prismarine-viewer')
+mineflayerViewer(bot, { port: 3007, ...readGameData('game-data/26.1.2') })
 ```
 
 ## Example
@@ -156,7 +198,16 @@ Stop the server and disconnect users.
 
 ## Tests
 
-`npm run jestTest -- -t "1.9.4"`
+```bash
+npm run unitTest                   # the unit tests, in Node (no browser)
+npm run jestTest -- -t "1.9.4"     # upstream's tests that drive a page in a browser (puppeteer)
+cd test/screenshots && npm install && npm run shots -- test    # the viewer against the real client
+```
+
+The screenshot tests (`test/screenshots/README.md`) draw some 680 views of a built scene world and of
+generated terrain with both the viewer and the real Minecraft 26.1.2 client, and compare them: the
+references are taken by the real client on your machine (`npm run shots -- references`), and the pass
+limits are measured from the game's own variation between two screenshots half a pixel apart.
 
 ## Day/night, weather and light
 
@@ -176,8 +227,8 @@ and its colour maps; `lib/renderProcess.js` does so when its `init` message carr
 
 ## Drawn as the game draws it
 
-The picture is checked against screenshots of the real Minecraft 26.1.2 client, view by view. What is
-drawn, each derived from
+The picture is checked against screenshots of the real Minecraft 26.1.2 client, view by view
+(`test/screenshots`). What is drawn, each derived from
 Minecraft 26.1.2 (the class, shader or data file is named in the code):
 
 - **Terrain light.** No light direction: a face has a fixed shade by the way it points (`CardinalLighting`),
@@ -190,9 +241,10 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   seed (`Mth.getSeed`), so a field of grass has the game's pattern; `uvlock`; animated textures.
 - **Fog and sky.** The game's two fog ramps (`fog.glsl`) with the fog colour of `FogRenderer`, under
   water too; the sky as `SkyRenderer` draws it (the sky colour overhead fading into the fog colour, the
-  sunrise glow, the dark half below the horizon), sun, moon (eight phases), the 1500 stars, the cloud layer as `CloudRenderer` draws Fast clouds (a
-  square for each cell of clouds.png out to the cloud range, placed and drifting as the game's, its colour
-  from the timeline interpolated channel by channel as every colour track is, fading out with distance).
+  sunrise glow, the dark half below the horizon), sun, moon (eight phases), the 1500 stars, the cloud
+  layer as `CloudRenderer` draws Fast clouds (a square for each cell of clouds.png out to the cloud range,
+  placed and drifting as the game's, its colour from the timeline interpolated channel by channel as every
+  colour track is, fading out with distance).
 - **Biomes.** Grass, leaves, water and sky in each biome's colours, the swamp's grass by its noise.
 - **Fluids** as `FluidRenderer` draws them: no face against the same fluid or a solid block, corners
   sloped by their neighbours, the still texture on a resting surface and the flowing one turned the way
@@ -205,11 +257,12 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   for leaves, the file's own for glass), which is why the atlas is built and loaded as bytes
   (`viewer/lib/png.js`) and not through a canvas.
 - **Entities, block entities and items from the game's own models.** Nothing of their shapes is written
-  here. The real client writes a file about itself (a client mod asks every `EntityRenderer`,
-  `BlockEntityRenderer` and the item
+  here. The real client writes a file about itself (`npm run shots -- models` in `test/screenshots`, which
+  asks every `EntityRenderer`, `BlockEntityRenderer` and the item
   renderer what it submits: part trees, cubes, pose matrices, textures, tints, render types), and
   `viewer/lib/gameModels.js` builds it part by part. Give the renderer the file (`init`'s `models`, the web
-  server's `models` option, or `loadGameModels(file)`). An entity's metadata picks its model (young, a sheep's colour and whether it
+  server's `models` option, or `loadGameModels(file)`). An entity's metadata picks its model (young, a
+  sheep's colour and whether it
   is shorn, a villager's type and trade, cats, wolves, cows and the other registry variants, horses,
   armour stand parts and pose); heads turn and nod and limbs swing by what the file says of each part;
   item frames, paintings, boats, minecarts with their loads, experience orbs; banners, heads, bells,
@@ -239,8 +292,7 @@ banner patterns, the items on a campfire, a tropical fish's pattern), name tags 
 game's has a background and its own font), thunder flashes and lightning, particles (rain splashes among
 them), mipmaps (the game's default has them; the comparison is made without), the weighted blend of
 smooth light on faces that cover part of a block's side, Fancy clouds (the viewer's are Fast, one flat
-layer), and the altitude
-adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order; the
+layer), and the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order; the
 viewer detects and corrects that.
 
 ## Rendering beside a bot without slowing it
