@@ -5,7 +5,8 @@
  * Exits code 1 if node-canvas-webgl fails to load or any check fails.
  */
 
-global.THREE = require('three')
+const THREE = require('three')
+global.THREE = THREE
 global.Worker = require('worker_threads').Worker
 
 let createCanvas

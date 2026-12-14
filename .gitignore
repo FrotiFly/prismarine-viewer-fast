@@ -14,3 +14,5 @@ examples/standalone/public/blocksStates/
 *.DS_Store
 test/server_*
 public/prepared.json
+# the game's own data and models (Mojang's files: npm run game-data, and test/screenshots for models.json)
+game-data/

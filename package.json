@@ -5,11 +5,13 @@
   "main": "index.js",
   "scripts": {
     "jestTest": "jest --verbose --runInBand --forceExit",
+    "unitTest": "jest -c jest.unit.config.js --forceExit",
     "test": "npm run test",
     "pretest": "npm run lint",
     "lint": "standard",
     "prepare": "node viewer/prerender.js && webpack",
-    "fix": "standard --fix"
+    "fix": "standard --fix",
+    "game-data": "node scripts/game-data.js"
   },
   "author": "PrismarineJS",
   "license": "MIT",
@@ -18,7 +20,8 @@
       "examples/electron/",
       "examples/exporter/",
       "examples/standalone/",
-      "examples/web_client/"
+      "examples/web_client/",
+      "test/screenshots/"
     ]
   },
   "dependencies": {

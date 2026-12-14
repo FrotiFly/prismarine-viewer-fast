@@ -1,11 +1,30 @@
 import {Bot} from "mineflayer";
 
+/** The game's own data the viewer draws by, as readGameData returns it (each part optional). */
+export interface GameData {
+    /** data/minecraft/timeline/day.json: sky, fog, light and clouds over the day */
+    timeline?: unknown;
+    /** data/minecraft/timeline/moon.json: the moon's phases */
+    moon?: unknown;
+    /** data/minecraft/dimension_type/<dimension>.json */
+    dimension?: unknown;
+    /** data/minecraft/worldgen/biome/*.json by name */
+    biomes?: Record<string, unknown>;
+    /** The path of the game's own entity, block entity and item models (models.json) */
+    models?: string;
+}
+
 export function mineflayer(bot: Bot, settings: {
     viewDistance?: number;
     firstPerson?: boolean;
     port?: number;
     prefix?: string;
-});
+    /** The interface to listen on (all of them by default) */
+    host?: string;
+} & GameData);
+
+/** Read a folder of the game's data (`npm run game-data` writes game-data/<version>) */
+export function readGameData(dir: string, options?: { dimension?: string }): GameData;
 
 export function standalone(options: {
     version: versions;

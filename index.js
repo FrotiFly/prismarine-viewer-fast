@@ -3,5 +3,6 @@ module.exports = {
   standalone: require('./lib/standalone'),
   headless: require('./lib/headless'),
   viewer: require('./viewer'),
-  supportedVersions: require('./viewer').supportedVersions
+  supportedVersions: require('./viewer').supportedVersions,
+  readGameData: require('./lib/gameData').readGameData
 }
