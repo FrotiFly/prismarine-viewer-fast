@@ -1,0 +1,3 @@
+node_modules/
+# everything generated: worlds, the game's screenshots (Mojang's textures), runs, servers, the client's game directory
+work/

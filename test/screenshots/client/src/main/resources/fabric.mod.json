@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "viewershots",
+  "version": "${version}",
+  "name": "Reference screenshot client",
+  "description": "Takes screenshots on request, for comparing a renderer with the game.",
+  "license": "MIT",
+  "environment": "client",
+  "mixins": ["viewershots.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.19.0",
+    "minecraft": ">=26.1",
+    "java": ">=25"
+  }
+}

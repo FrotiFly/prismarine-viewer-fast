@@ -1,0 +1,27 @@
+{
+  "name": "prismarine-viewer-screenshot-tests",
+  "private": true,
+  "description": "The viewer held against the real Minecraft client: the same views drawn by both and compared (README.md)",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "shots": "./shots.sh",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "check": "tsc --noEmit -p tsconfig.json && eslint . && vitest run"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.4",
+    "eslint": "10.16.0",
+    "mineflayer": "4.39.0",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vec3": "0.1.10",
+    "vitest": "5.1.2"
+  }
+}

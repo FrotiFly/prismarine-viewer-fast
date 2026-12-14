@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "prismarineviewer.shots.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["GameRendererMixin", "GlxMixin", "WindowMixin", "ItemEntityRendererMixin", "LocalPlayerMixin", "TextureManagerMixin", "WeatherEffectRendererMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

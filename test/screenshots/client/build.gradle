@@ -1,0 +1,70 @@
+// A dev-environment Minecraft client that takes reference screenshots for the viewer's screenshot tests
+// (../README.md). `runClient` launches the real 26.1.2 client, offline, against one of the tests' own
+// offline-mode servers; the mod in src/ waits for requests from ../src/capture-client.ts.
+//   ./gradlew runClient -Pshots.port=<game port> -Pshots.dir=<request dir> [-Pshots.run=<game dir>]
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+group = 'prismarineviewer'
+version = '0.1.0'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${loader_version}"
+}
+
+def shotsPort = providers.gradleProperty('shots.port').getOrElse('25565')
+def shotsDir = providers.gradleProperty('shots.dir').getOrElse("${projectDir}/run/shots")
+def shotsRun = providers.gradleProperty('shots.run').getOrElse("${projectDir}/run")
+def shotsHeap = providers.gradleProperty('shots.heap').getOrElse('2G')
+// true: draw with the GPU through EGL on GLFW's null platform instead of the X server's OpenGL (GlxMixin, WindowMixin)
+def shotsGpu = providers.gradleProperty('shots.gpu').getOrElse('false')
+
+loom {
+    runs {
+        client {
+            // The game directory (options.txt, logs) is outside the source tree: work/ is gitignored.
+            runDir = rootProject.relativePath(file(shotsRun))
+            programArgs '--username', 'Shot', '--width', '640', '--height', '360',
+                    '--quickPlayMultiplayer', "127.0.0.1:${shotsPort}"
+            vmArgs "-Xmx${shotsHeap}", "-Dshots.dir=${shotsDir}", "-Dshots.gpu=${shotsGpu}",
+                    // No account, and nothing to ask Mojang's services: every service host points nowhere.
+                    '-Dminecraft.api.auth.host=http://127.0.0.1:9', '-Dminecraft.api.account.host=http://127.0.0.1:9',
+                    '-Dminecraft.api.session.host=http://127.0.0.1:9', '-Dminecraft.api.services.host=http://127.0.0.1:9',
+                    '-Dminecraft.api.profiles.host=http://127.0.0.1:9'
+        }
+    }
+}
+
+processResources {
+    def metadata = [version: project.version]
+    inputs.properties metadata
+    filesMatching('fabric.mod.json') {
+        expand metadata
+    }
+}
+
+// On ARM Linux, Loom takes LWJGL (classes and natives) from Maven Central only, where Mojang's own build
+// of lwjgl-freetype ("3.4.1-mojang-2.15.0.3": LWJGL 3.4.1 with a newer FreeType) does not exist and for
+// which Mojang publishes no linux-arm64 natives. LWJGL's own 3.4.1 release stands in for it; it draws
+// the fonts only, and screenshots are taken with the HUD hidden.
+configurations.configureEach {
+    resolutionStrategy.eachDependency { details ->
+        if (details.requested.group == 'org.lwjgl' && details.requested.name == 'lwjgl-freetype' && details.requested.version?.contains('mojang')) {
+            details.useVersion('3.4.1')
+            details.because('Mojang publishes no linux-arm64 natives for its lwjgl-freetype build')
+        }
+    }
+}

@@ -1,7 +1,7 @@
 // Entities and block entities drawn from the game's own models.
 //
 // The geometry is not written here: it is read from a file that the real client wrote about itself
-// (by a client mod, ModelDumper: each of the game's EntityRenderers and
+// (test/screenshots/client, ModelDumper: each of the game's EntityRenderers and
 // BlockEntityRenderers is asked to `submit` what it draws into a collector that records it). A file entry
 // is a list of layers as the renderer submitted them:
 //   - a model: the pose matrix (PoseStack) it was submitted under, its texture, tint and render type, and
