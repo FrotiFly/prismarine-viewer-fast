@@ -11,12 +11,16 @@
 //   - loose quads (block models, item models, custom geometry such as paintings), already in the
 //     entity's space.
 // Parts of living entities carry how they follow the head (`ly`, `lp`: radians per radian of head yaw
-// and pitch) and the rotation a walk adds at eight phases of its cycle (`w`).
+// and pitch), the rotation a walk adds at eight phases of its cycle (`w`), what a swing of the arm adds at
+// twelve (`a`: place and rotation) and whether they sway as idle arms do (`b`). A player's model is posed
+// by humanoid.js instead. What an entity wears and holds is put on it by wearing.js, from the same file.
 //
 // Without the file (loadGameModels never called) nothing here is used and the viewer draws its older
 // built-in shapes.
 const THREE = require('three')
-const { loadTexture } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
+const { loadTexture, loadPixels } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
+const { humanoidPose, armSway } = require('./humanoid')
+const { prepareSkin } = require('./skin')
 
 // A walk cycle in units of walk position: the limbs swing with cos(position * 0.6662)
 // (HumanoidModel.setupAnim, QuadrupedModel.setupAnim)
@@ -25,6 +29,10 @@ const WALK_CYCLE = 2 * Math.PI / 0.6662
 // Render types that are not surfaces of the entity: the boat's mask that keeps water out of it, effects
 // drawn with shaders of their own
 const SKIPPED_RENDER_TYPES = /^(water_mask|breeze_wind|beacon_beam|end_portal|end_gateway|energy_swirl)/
+
+// What this reads of the file (ModelDumper's FORMAT): an older file still gives the models themselves, but
+// not what entities wear and hold
+const FORMAT = 2
 
 let data = null
 let geometries = new Map()
@@ -42,6 +50,19 @@ function loadGameModels (file) {
 function setGameModels (models) {
   data = models
   geometries = new Map()
+  if (models && models.entities && Object.keys(models.entities).length > 100 && (models.format ?? 1) < FORMAT) {
+    console.warn('prismarine-viewer: the models file is of an older format: write it again (npm run shots -- models) for players\' models, armour and held items')
+  }
+}
+
+// The whole file as it is used now, or null
+function gameData () {
+  return data
+}
+
+// The entry of the file for a key, or undefined
+function gameEntity (key) {
+  return data ? data.entities[key] : undefined
 }
 
 function hasGameModel (key) {
@@ -73,7 +94,9 @@ function variantNames (type) {
 
 // 'minecraft:textures/block/stone.png' -> 'textures/<version>/blocks/stone.png' (the asset folders of
 // the viewer name blocks and items in the plural)
+// (a player's skin is a path or an address already)
 function texturePath (version, texture) {
+  if (/^(https?:|data:|textures\/)/.test(texture)) return texture
   const path = texture.replace(/^minecraft:textures\//, '').replace(/^block\//, 'blocks/').replace(/^item\//, 'items/')
   return `textures/${version}/${path}`
 }
@@ -87,7 +110,9 @@ function texturesPending () {
   return pending
 }
 
-function withTexture (path, cb) {
+// `made`, if given, is { key, from: (done) => void }: a picture that is worked out rather than loaded.
+function withTexture (path, cb, made) {
+  if (made) path = made.key
   if (textures.has(path)) {
     const entry = textures.get(path)
     if (entry.texture) cb(entry.texture)
@@ -99,10 +124,11 @@ function withTexture (path, cb) {
   pending++
   // (a picture that cannot be found never arrives: stop waiting for it after a second)
   const giveUp = setTimeout(() => { if (!entry.texture && !entry.gaveUp) { entry.gaveUp = true; pending-- } }, 1000)
-  loadTexture(path, loaded => {
+  const load = made ? made.from : (done) => loadTexture(path, done)
+  load(loaded => {
     clearTimeout(giveUp)
     if (!entry.gaveUp) pending--
-    const texture = new THREE.Texture(loaded.image)
+    const texture = loaded.isDataTexture ? loaded : new THREE.Texture(loaded.image)
     texture.magFilter = THREE.NearestFilter
     texture.minFilter = THREE.NearestFilter
     texture.flipY = false
@@ -117,7 +143,8 @@ function withTexture (path, cb) {
 
 // The material of a layer: its render type decides whether it is cut out, blended or glows
 // (net.minecraft.client.renderer.rendertype.RenderTypes), `cull` whether back faces are drawn
-function layerMaterial (version, renderType, cull, texture, tint, owned) {
+// (`overlay`: it reddens when its entity is hurt)
+function layerMaterial (version, renderType, cull, texture, tint, owned, overlay = false) {
   const bright = /^eyes|emissive/.test(renderType)
   const blended = /translucent|^eyes|banner_pattern/.test(renderType)
   const options = {
@@ -140,16 +167,52 @@ function layerMaterial (version, renderType, cull, texture, tint, owned) {
   const rgb = tint === undefined ? [1, 1, 1] : [(tint >> 16 & 255) / 255, (tint >> 8 & 255) / 255, (tint & 255) / 255]
   material.userData.tint = rgb
   material.userData.bright = bright
+  material.userData.reddens = overlay && !bright
   material.color.setRGB(rgb[0], rgb[1], rgb[2])
   if (tint !== undefined && blended) material.opacity = (tint >>> 24) / 255
   material.visible = false
-  withTexture(texturePath(version, texture), map => {
+  const made = typeof texture === 'object' ? texture : undefined
+  withTexture(made ? made.key : texturePath(version, texture), map => {
     material.map = map
     material.visible = true
     material.needsUpdate = true
-  })
+  }, made)
   owned.push(material)
   return material
+}
+
+// A player's skin as a picture to wear: the server's, made whole as the game does (skin.js)
+function skinPicture (path) {
+  return { key: 'skin:' + path, from: done => loadTexture(path, loaded => done(prepareSkin(loaded))) }
+}
+
+// A trim's picture: the pattern's, whose eight greys stand for the colours of a palette
+// (assets/minecraft/atlases/armor_trims.json: paletted_permutations, keyed by trim_palette.png)
+function trimPicture (version, layerType, pattern, palette) {
+  const folder = `textures/${version}/trims`
+  return {
+    key: `trim:${version}:${layerType}:${pattern}:${palette}`,
+    from: done => loadPixels(`${folder}/entity/${layerType}/${pattern}.png`, picture => {
+      loadPixels(`${folder}/color_palettes/trim_palette.png`, from => loadPixels(`${folder}/color_palettes/${palette}.png`, to => {
+        done(new THREE.DataTexture(swapPalette(picture.data, from.data, to.data), picture.width, picture.height, THREE.RGBAFormat))
+      }))
+    })
+  }
+}
+
+// RGBA with each colour of one palette turned into the colour at its place in another, alpha kept
+// (PalettedPermutations.createPaletteMapping: what is not in the palette stays as it is)
+function swapPalette (pixels, from, to) {
+  const swaps = new Map()
+  for (let at = 0; at < from.length; at += 4) if (from[at + 3] !== 0) swaps.set(from[at] << 16 | from[at + 1] << 8 | from[at + 2], at)
+  const out = new Uint8Array(pixels)
+  for (let at = 0; at < out.length; at += 4) {
+    if (out[at + 3] === 0) continue
+    const place = swaps.get(out[at] << 16 | out[at + 1] << 8 | out[at + 2])
+    if (place === undefined) continue
+    out.set([to[place], to[place + 1], to[place + 2], Math.round(out[at + 3] * to[place + 3] / 255)], at)
+  }
+  return out
 }
 
 // The triangles of some cubes of the file's table: { position, normal, uv } in blocks
@@ -214,7 +277,9 @@ function buildPart (part, material, model) {
   for (const child of part.k ?? []) group.add(buildPart(child, material, model))
   if (!model.parts[part.n]) model.parts[part.n] = []
   model.parts[part.n].push(group)
-  if (part.ly || part.lp || part.w) model.moving.push({ group, rest: [xRot, yRot, zRot], lookYaw: part.ly, lookPitch: part.lp, walk: part.w })
+  if (part.ly || part.lp || part.w || part.a || part.b) {
+    model.moving.push({ group, rest: [xRot, yRot, zRot], place: [x, y, z], lookYaw: part.ly, lookPitch: part.lp, walk: part.w, attack: part.a, sway: part.b })
+  }
   return group
 }
 
@@ -235,15 +300,16 @@ function buildLayers (layers, version, model, owned, ownedGeometries, poses) {
     const pose = poses ? poses[index] : layer.m
     if (layer.root) {
       if (!layer.tex || layer.tex === 'null') return
-      const material = layerMaterial(version, layer.rt, layer.cull, layer.tex, layer.tint, owned)
+      const material = layerMaterial(version, layer.rt, layer.cull, layer.tex, layer.tint, owned, layer.ov)
       const posed = posedGroup(pose)
+      if (model.posed) model.posed.push(posed)
       posed.add(buildPart(layer.root, material, model))
       root.add(posed)
     } else {
       const parent = pose ? posedGroup(pose) : root
       if (pose) root.add(parent)
       for (const [texture, quads] of Object.entries(layer.quads)) {
-        const material = layerMaterial(version, layer.rt, layer.cull, texture, undefined, owned)
+        const material = layerMaterial(version, layer.rt, layer.cull, texture, undefined, owned, layer.ov)
         material.vertexColors = true
         const geometry = quadsGeometry(quads)
         ownedGeometries.push(geometry)
@@ -254,22 +320,36 @@ function buildLayers (layers, version, model, owned, ownedGeometries, poses) {
   return root
 }
 
-// What the file has of an item: { layers } or { flat, ground }, with the poses of other displays
-// (`fixed`: in a frame, `hand`: in a right hand seen from outside); undefined when it has nothing
+// What the file has of an item (or of an item in some state: 'bow@13', 'crossbow#arrow'): { layers } or
+// { flat, ground, sprites }, with what other displays make of it (`fixed`: in a frame, `hand` and
+// `lefthand`: held, seen from outside, `head`: worn on it): the poses of its layers there, or, where
+// the game shows another model, that model the same way; undefined when it has nothing
 function gameItem (name) {
   return data && data.items ? data.items[name] : undefined
 }
 
+// An item under a display: { layers, poses? } for a model, { flat, pose, sprites? } for a sprite
+// ([[texture, tint?], ...]: the pictures that lie on each other); undefined when the file does not say.
+// 'given' is the ground's display for an item that does not lie there (a fox has it in its mouth).
+function gameItemDisplay (name, display) {
+  const item = gameItem(name)
+  if (!item) return undefined
+  const shown = display === 'ground' || display === 'given' ? item : item[display]
+  if (!shown) return undefined
+  if (!(shown instanceof Array)) return shown.flat ? { flat: true, pose: shown.ground, sprites: shown.sprites } : { layers: shown.layers }
+  return item.flat ? { flat: true, pose: shown[0], sprites: item.sprites } : { layers: item.layers, poses: shown }
+}
+
 /**
- * An item's model under a display ('ground', 'fixed' or 'hand') as the game's item renderer poses it,
+ * An item's model under a display ('ground', 'fixed', 'hand', ...) as the game's item renderer poses it,
  * for an item the file has the model of (not a sprite: see gameItemPose for those); else null.
  */
 function gameItemMesh (name, display, version) {
-  const item = gameItem(name)
-  if (!item || !item.layers) return null
+  const shown = gameItemDisplay(name, display)
+  if (!shown || !shown.layers) return null
   const owned = []
   const ownedGeometries = []
-  const mesh = buildLayers(item.layers, version, { parts: {}, moving: [] }, owned, ownedGeometries, display === 'ground' ? undefined : item[display])
+  const mesh = buildLayers(shown.layers, version, { parts: {}, moving: [] }, owned, ownedGeometries, shown.poses)
   mesh.dispose = () => {
     for (const material of owned) material.dispose()
     for (const geometry of ownedGeometries) geometry.dispose()
@@ -281,96 +361,40 @@ function gameItemMesh (name, display, version) {
 // the game's model has it from 0 to 1, so half a block is put back first. Undefined when the file has
 // no such item.
 function gameItemPose (name, display) {
-  const item = gameItem(name)
-  if (!item || !item.flat) return undefined
-  const pose = display === 'ground' ? item.ground : item[display] && item[display][0]
-  if (!pose) return undefined
-  return new THREE.Matrix4().fromArray(pose).multiply(new THREE.Matrix4().makeTranslation(0.5, 0.5, 0.5))
-}
-
-// The layers of an entity entry that are armour (HumanoidArmorLayer's render type), each with the slot
-// it covers, told by which parts it shows: { head, chest, legs, feet }
-function armourLayers (key) {
-  if (!data || !data.entities[key]) return {}
-  const shown = (part, names = []) => {
-    if (part.h) return names
-    if (part.c) names.push(part.n)
-    for (const child of part.k ?? []) shown(child, names)
-    return names
-  }
-  const slots = {}
-  for (const layer of data.entities[key].layers) {
-    if (!/^armor/.test(layer.rt) || !layer.root) continue
-    const parts = shown(layer.root)
-    const slot = parts.includes('head') ? 'head' : parts.includes('right_arm') ? 'chest' : /leggings/.test(layer.tex) ? 'legs' : 'feet'
-    if (!slots[slot]) slots[slot] = []
-    slots[slot].push(layer)
-  }
-  return slots
-}
-
-// Put the armour of a slot, as another entry wears it, on a game model's mesh. As HumanoidArmorLayer
-// does (the wearer's model copies its pose to the armour's), each armour part stands and moves as the
-// wearer's part of the same name. Returns what was added (remove and dispose it to take it off), or null
-// when the file has no such armour or the mesh no such parts.
-function addArmour (mesh, key, slot, version) {
-  const layers = armourLayers(key)[slot]
-  const host = mesh.gameModel
-  if (!layers || !host.parts.head || !host.parts.body) return null
-  const worn = { parts: {}, moving: [] }
-  const owned = []
-  // (under the wearer's own pose, which is not the armour stand's for a wearer of another size)
-  const wearerPose = mesh.children[0].children.find(child => !child.matrixAutoUpdate)
-  const added = buildLayers(layers, version, worn, owned, [], wearerPose ? layers.map(() => wearerPose.matrix.toArray()) : undefined)
-  for (const [name, groups] of Object.entries(worn.parts)) {
-    const like = host.parts[name] && host.parts[name][0]
-    if (!like || name === 'root') continue
-    const moves = host.moving.find(part => part.group === like)
-    for (const group of groups) {
-      group.position.copy(like.position)
-      group.rotation.copy(like.rotation)
-      group.scale.copy(like.scale)
-      host.parts[name].push(group)
-      if (moves) host.moving.push({ ...moves, group })
-    }
-  }
-  added.dispose = () => {
-    for (const material of owned) material.dispose()
-    for (const groups of Object.values(worn.parts)) {
-      for (const group of groups) {
-        for (const list of Object.values(host.parts)) if (list.includes(group)) list.splice(list.indexOf(group), 1)
-        const at = host.moving.findIndex(part => part.group === group)
-        if (at >= 0) host.moving.splice(at, 1)
-      }
-    }
-  }
-  mesh.children[0].add(added)
-  return added
+  const shown = gameItemDisplay(name, display)
+  if (!shown || !shown.flat || !shown.pose) return undefined
+  return new THREE.Matrix4().fromArray(shown.pose).multiply(new THREE.Matrix4().makeTranslation(0.5, 0.5, 0.5))
 }
 
 /**
  * The entity the file has under `key` (an entity type, or `type#variant`), standing at the origin and
  * facing the way the viewer's entities face at a yaw of 0; null when the file has none.
  * `mesh.gameModel` holds its parts by name and `poseGameModel` moves them.
+ * For a player: `skin` is the picture of the skin they wear, `cape` of their cape (a path or an address).
  */
-function gameEntityMesh (key, version) {
+function gameEntityMesh (key, version, { skin, cape } = {}) {
   if (!hasGameModel(key)) return null
-  const model = { key, parts: {}, moving: [], headYaw: 0, headPitch: 0, walkPos: 0, walkSpeed: 0 }
+  const entry = data.entities[key]
+  // (avatar: a player, or a mannequin, which is one that stands still)
+  const model = { key, parts: {}, moving: [], posed: [], headYaw: 0, headPitch: 0, walkPos: 0, walkSpeed: 0, attackTime: 0, age: REST_AGE, avatar: entry.renderer === 'AvatarRenderer' }
   const owned = []
   const ownedGeometries = []
   const mesh = new THREE.Group()
   // The file's poses are for an entity with a yaw of 0, which the game draws turned half round
   // (LivingEntityRenderer.setupRotations: 180 degrees less the body's yaw); the viewer turns an entity
   // by pi less the game's yaw, so half a turn is taken back here.
-  // (armour is not part of who wears it: wearArmour puts on what the entity has on)
-  const layers = data.entities[key].layers.filter(layer => !/^armor/.test(layer.rt))
+  // (armour is not part of who wears it: wearing.js puts on what the entity has on)
+  let layers = entry.layers.filter(layer => !/^armor/.test(layer.rt))
+  if (skin) layers = layers.map((layer, index) => index === 0 ? { ...layer, tex: skinPicture(skin) } : layer)
+  if (cape && entry.cape) layers = [...layers, { ...entry.cape, tex: cape }]
   const turned = buildLayers(layers, version, model, owned, ownedGeometries)
   // What these renderers draw is turned to the camera (they pose it by the camera's orientation, which
   // was none when the file was written): faceGameModel turns the mesh each frame instead.
-  model.facesCamera = CAMERA_FACING_RENDERERS.has(data.entities[key].renderer)
+  model.facesCamera = CAMERA_FACING_RENDERERS.has(entry.renderer)
   if (!model.facesCamera) turned.rotation.y = Math.PI
   mesh.add(turned)
   mesh.gameModel = model
+  if (cape && entry.cape) model.cape = { posed: model.posed[model.posed.length - 1], rest: new THREE.Matrix4().fromArray(entry.cape.m) }
   mesh.dispose = () => {
     for (const material of owned) material.dispose()
     for (const geometry of ownedGeometries) geometry.dispose()
@@ -386,16 +410,19 @@ function faceGameModel (mesh, camera) {
   if (mesh.gameModel.facesCamera) mesh.quaternion.copy(camera.quaternion)
 }
 
-// Turn the head and swing the limbs of a game model. yaw and pitch are the game's (radians: the head's
-// yaw less the body's, and pitch positive looking down); walkPos and walkSpeed are
-// LivingEntityRenderState's walkAnimationPos and walkAnimationSpeed.
-function poseGameModel (mesh, { headYaw, headPitch, walkPos, walkSpeed } = {}) {
+// The age, in ticks, the file's poses are of (ModelDumper's REST_AGE), and of everything in a still picture
+const REST_AGE = 1
+
+// Turn the head, swing the limbs and sway the arms of a game model. yaw and pitch are the game's (radians:
+// the head's yaw less the body's, and pitch positive looking down); walkPos, walkSpeed, attackTime and age
+// are its render state's walkAnimationPos, walkAnimationSpeed, attackTime and ageInTicks. For a player any
+// of humanoid.js's state besides. What is not given stays as it was.
+function poseGameModel (mesh, state = {}) {
   const model = mesh.gameModel
-  if (headYaw !== undefined) model.headYaw = headYaw
-  if (headPitch !== undefined) model.headPitch = headPitch
-  if (walkPos !== undefined) model.walkPos = walkPos
-  if (walkSpeed !== undefined) model.walkSpeed = walkSpeed
+  for (const [key, value] of Object.entries(state)) if (value !== undefined) model[key] = value
+  if (model.avatar) return poseAvatar(mesh)
   const phase = ((model.walkPos % WALK_CYCLE) + WALK_CYCLE) % WALK_CYCLE / WALK_CYCLE
+  const [swayX, swayZ] = armSway(model.age).map((now, axis) => now - armSway(REST_AGE)[axis])
   for (const part of model.moving) {
     const rotation = [part.rest[0], part.rest[1], part.rest[2]]
     for (let axis = 0; axis < 3; axis++) {
@@ -409,7 +436,65 @@ function poseGameModel (mesh, { headYaw, headPitch, walkPos, walkSpeed } = {}) {
         rotation[axis] += (part.walk[from][axis] * (1 - mix) + part.walk[to][axis] * mix) * Math.min(1, model.walkSpeed)
       }
     }
+    if (part.sway) {
+      rotation[0] += part.sway * swayX
+      rotation[2] += part.sway * swayZ
+    }
+    if (part.attack) {
+      // (a swing ends where it started: past the last of its moments is none at all)
+      const at = Math.min(1, Math.max(0, model.attackTime)) * part.attack.length
+      const from = Math.floor(at)
+      const add = (index) => {
+        const step = part.attack[from] ? part.attack[from][index] : 0
+        const next = part.attack[from + 1] ? part.attack[from + 1][index] : 0
+        return step + (next - step) * (at - from)
+      }
+      part.group.position.set((part.place[0] + add(0)) / 16, (part.place[1] + add(1)) / 16, (part.place[2] + add(2)) / 16)
+      for (let axis = 0; axis < 3; axis++) rotation[axis] += add(3 + axis)
+    }
     part.group.rotation.set(rotation[0], rotation[1], rotation[2], 'ZYX')
+  }
+}
+
+// A player's model: every part of a name (the body's, its armour's, the hands that hold things) stands as
+// HumanoidModel.setupAnim stands it
+function poseAvatar (mesh) {
+  const model = mesh.gameModel
+  for (const [name, at] of Object.entries(humanoidPose(model))) {
+    for (const group of model.parts[name] ?? []) {
+      group.position.set((at.x + (group.userData.shift ?? 0)) / 16, at.y / 16, at.z / 16)
+      group.rotation.set(at.xRot, at.yRot, at.zRot, 'ZYX')
+    }
+  }
+  // ElytraModel.setupAnim, for wings that are folded (ElytraAnimationState's targets standing and sneaking)
+  const [xRot, yRot, zRot, y] = model.crouching ? [Math.PI * 2 / 9, 0.08726646, -Math.PI / 4, 3] : [Math.PI / 12, 0, -Math.PI / 12, 0]
+  for (const [name, side] of [['left_wing', 1], ['right_wing', -1]]) {
+    for (const group of model.parts[name] ?? []) {
+      group.position.y = y / 16
+      group.rotation.set(xRot, side * yRot, side * zRot, 'ZYX')
+    }
+  }
+  // AvatarRenderer.getRenderOffset: someone sneaking is drawn an eighth of a block lower
+  mesh.children[0].position.y = model.crouching ? -0.125 : 0
+}
+
+// CapeLayer: a cape hangs a little lower and further out over a chestplate, and not at all under wings
+function hangCape (mesh, over) {
+  const cape = mesh.gameModel.cape
+  if (!cape) return
+  cape.posed.visible = over !== 'wings'
+  cape.posed.matrix.copy(cape.rest)
+  if (over === 'armour') cape.posed.matrix.multiply(new THREE.Matrix4().makeTranslation(0, -0.053125, 0.06875))
+  cape.posed.matrixWorldNeedsUpdate = true
+}
+
+// The second layer of a skin, by the bit of the player's settings that shows each part of it
+// (net.minecraft.world.entity.player.PlayerModelPart)
+const SKIN_PARTS = { cape: 1, jacket: 2, left_sleeve: 4, right_sleeve: 8, left_pants: 16, right_pants: 32, hat: 64 }
+
+function showSkinParts (mesh, mask) {
+  for (const [name, bit] of Object.entries(SKIN_PARTS)) {
+    for (const group of mesh.gameModel.parts[name] ?? []) group.visible = (mask & bit) !== 0
   }
 }
 
@@ -445,7 +530,7 @@ function gameBlockMesh (name, properties, version) {
   if (!data) return null
   const index = data.blocks[blockStateKey(name, properties)]
   if (index === undefined) return null
-  const model = { key: name, parts: {}, moving: [] }
+  const model = { key: name, parts: {}, moving: [], posed: [] }
   const owned = []
   const ownedGeometries = []
   const mesh = buildLayers(data.blockModels[index], version, model, owned, ownedGeometries)
@@ -457,4 +542,34 @@ function gameBlockMesh (name, properties, version) {
   return mesh
 }
 
-module.exports = { gameModelFar, gameBlockNames, faceGameModel, gameItem, gameItemMesh, gameItemPose, addArmour, loadGameModels, setGameModels, hasGameModel, gameModelBox, variantNames, gameEntityMesh, poseGameModel, rotateGameModelPart, hasGameBlockModel, gameBlockMesh, blockStateKey, texturePath, texturesPending, WALK_CYCLE }
+module.exports = {
+  gameData,
+  gameEntity,
+  gameModelFar,
+  gameBlockNames,
+  faceGameModel,
+  gameItem,
+  gameItemDisplay,
+  gameItemMesh,
+  gameItemPose,
+  buildLayers,
+  trimPicture,
+  swapPalette,
+  loadGameModels,
+  setGameModels,
+  hasGameModel,
+  gameModelBox,
+  variantNames,
+  gameEntityMesh,
+  poseGameModel,
+  showSkinParts,
+  hangCape,
+  rotateGameModelPart,
+  hasGameBlockModel,
+  gameBlockMesh,
+  blockStateKey,
+  texturePath,
+  texturesPending,
+  REST_AGE,
+  WALK_CYCLE
+}

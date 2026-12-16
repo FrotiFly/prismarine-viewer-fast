@@ -5,7 +5,7 @@
 
 const EventEmitter = require('events')
 const { Vec3 } = require('vec3')
-const { WorldView } = require('../viewer/lib/worldView')
+const { WorldView, shownItem } = require('../viewer/lib/worldView')
 
 // A world whose getColumnAt stays pending until the test resolves it, so a load can be left in
 // flight while the column is unloaded or the world is replaced.
@@ -79,5 +79,81 @@ describe('WorldView in-flight chunk loads', () => {
     await flush()
     expect(events).toEqual([['load', 0, 0, 'old']])
     expect(view.loadedChunks['0,0']).toBe(true)
+  })
+})
+
+describe('what WorldView tells of entities and blocks', () => {
+  const registry = { entitiesByName: { player: { metadataKeys: ['shared_flags', 'living_entity_flags'] } }, items: { 896: { name: 'arrow' }, 900: { name: 'firework_rocket' } } }
+  function watched (options) {
+    const { bot } = setup()
+    Object.assign(bot, { registry, players: {}, _client: new EventEmitter(), version: '1.21.4' })
+    bot.entity = { id: 1, name: 'player', username: 'bot', position: pos, equipment: [], metadata: [] }
+    bot.entities = { 1: bot.entity, 2: { id: 2, name: 'player', username: 'Ada', position: pos, equipment: [{ name: 'iron_sword' }], metadata: [2] } }
+    bot._client.write = jest.fn()
+    const view = new WorldView(bot.world, 4, pos, null, options)
+    const told = []
+    for (const name of ['entity', 'blockAction']) view.on(name, data => told.push({ name, ...data }))
+    view.listenToBot(bot)
+    return { bot, view, told }
+  }
+
+  it('an entity with what it holds, how it stands and its name', () => {
+    const { told } = watched()
+    expect(told).toHaveLength(1)
+    expect(told[0]).toMatchObject({ id: 2, equipment: ['iron_sword', null, null, null, null, null], meta: { shared_flags: 2 }, nameTag: { text: [{ text: 'Ada' }] } })
+  })
+
+  it('swings of either hand, being hurt, dying, and what blocks do', () => {
+    const { bot, view, told } = watched()
+    told.length = 0
+    bot._client.emit('animation', { entityId: 2, animation: 0 })
+    bot._client.emit('animation', { entityId: 2, animation: 3 })
+    bot._client.emit('animation', { entityId: 2, animation: 4 }) // a critical hit's sparks: no swing
+    bot._client.emit('animation', { entityId: 1, animation: 0 }) // the bot itself is not drawn
+    bot.emit('entityHurt', bot.entities[2])
+    bot.emit('entityDead', bot.entities[2])
+    bot._client.emit('block_action', { location: { x: 1, y: 2, z: 3 }, byte1: 1, byte2: 1, blockId: 9 })
+    expect(told).toEqual([
+      { name: 'entity', id: 2, swing: 'main' }, { name: 'entity', id: 2, swing: 'off' },
+      { name: 'entity', id: 2, hurt: true }, { name: 'entity', id: 2, dead: true },
+      { name: 'blockAction', pos: { x: 1, y: 2, z: 3 }, action: 1, param: 1 }
+    ])
+    view.removeListenersFromBot(bot)
+    expect(bot._client.listenerCount('animation') + bot._client.listenerCount('block_action')).toBe(0)
+    expect(bot.listenerCount('entityHurt')).toBe(1) // (the view setup() made)
+  })
+
+  it('with `self`, the bot as the others see it: its own swings too', () => {
+    const { bot, view, told } = watched({ self: true })
+    const write = bot._client.write
+    expect(told.map(({ id }) => id)).toEqual([1, 2])
+    told.length = 0
+    bot.heldItem = { name: 'torch' }
+    bot.emit('heldItemChanged', bot.heldItem)
+    bot._client.write('arm_animation', { hand: 0 })
+    expect(told[0].equipment[0]).toBe('torch')
+    expect(told[1]).toEqual({ name: 'entity', id: 1, swing: 'main' })
+    // it dies and comes back: what lay there is gone and it stands again
+    told.length = 0
+    bot.emit('entityDead', bot.entity)
+    bot.entity = bot.entities[1] = { ...bot.entity, id: 7 }
+    bot.emit('spawn')
+    expect(told.map(({ id, dead, delete: gone, username }) => [id, dead ?? gone ?? username])).toEqual([[1, true], [1, true], [7, 'bot']])
+    view.removeListenersFromBot(bot)
+    expect(bot._client.write).not.toBe(write)
+    told.length = 0
+    bot._client.write('arm_animation', { hand: 0 })
+    expect(told).toEqual([])
+  })
+
+  it('items with what of their components shows', () => {
+    expect(shownItem({ name: 'dirt', components: [] }, registry)).toBe('dirt')
+    expect(shownItem(null, registry)).toBe(null)
+    const components = [{ type: 'dyed_color', data: 255 }, { type: 'trim', data: { material: { materialId: 4 }, pattern: { patternId: 1 } } }]
+    expect(shownItem({ name: 'leather_boots', components }, registry)).toEqual({ name: 'leather_boots', dye: 255, trim: { material: 4, pattern: 1 } })
+    const loaded = (itemId) => shownItem({ name: 'crossbow', components: [{ type: 'charged_projectiles', data: { projectiles: [{ itemId }] } }] }, registry).charged
+    expect([loaded(896), loaded(900)]).toEqual(['arrow', 'rocket'])
+    // (before components)
+    expect(shownItem({ name: 'leather_boots', nbt: { value: { display: { value: { color: { value: 0xff0000 } } } } } }, registry)).toEqual({ name: 'leather_boots', dye: 0xff0000 })
   })
 })

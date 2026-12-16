@@ -4,9 +4,12 @@ const TWEEN = require('@tweenjs/tween.js')
 const Entity = require('./entity/Entity')
 const { getItemMesh, animateItem } = require('./entity/Item')
 const { dispose3 } = require('./dispose')
-const { hasGameModel, gameModelFar, gameModelBox, variantNames, gameEntityMesh, poseGameModel, rotateGameModelPart, addArmour, faceGameModel } = require('./gameModels')
-
-const { createCanvas } = require('canvas')
+const { gameEntity, hasGameModel, gameModelFar, gameModelBox, variantNames, gameEntityMesh, poseGameModel, showSkinParts, hangCape, rotateGameModelPart, faceGameModel, REST_AGE } = require('./gameModels')
+const { wearArmour, holdItems, thrustSpear, swingOf, undress, itemName } = require('./wearing')
+const { humanoidPose, armPoses } = require('./humanoid')
+const { Living, fallen } = require('./living')
+const { NameTag, tagHeight, tagKey } = require('./nameTag')
+const { hurtOverlay } = require('./shading')
 
 const unknownTypes = new Set()
 
@@ -28,9 +31,10 @@ function registryIndex (value) {
 /**
  * The game model (gameModels.js) for an entity of a type with this look-deciding metadata
  * (worldView.js's `meta`), most particular first: `sheep#c14#baby`, else `sheep#baby`, else `sheep`.
- * Undefined when the game's models have none.
+ * A mob that is about to strike or shoot has its arms up, by what it holds (`equipment`: zombie#aggressive,
+ * skeleton#aggressive#bow). Undefined when the game's models have none.
  */
-function gameModelKey (name, meta = {}) {
+function gameModelKey (name, meta = {}, equipment) {
   const baby = meta.baby ? '#baby' : ''
   const looks = []
   if (name === 'sheep' && typeof meta.wool === 'number') {
@@ -57,8 +61,21 @@ function gameModelKey (name, meta = {}) {
     const flags = meta.client_flags
     looks.push(`${flags & 4 ? '#arms' : ''}${flags & 8 ? '#nobase' : ''}${flags & 1 ? '#small' : ''}`)
   }
-  const keys = [...looks.map(look => name + look + baby), ...looks.map(look => name + look), name + baby, name]
+  const arms = raisedArms(name, meta, itemName(equipment?.[0]), equipment?.[0])
+  const keys = [...arms.map(look => name + look + baby), ...arms.map(look => name + look), ...looks.map(look => name + look + baby), ...looks.map(look => name + look), name + baby, name]
   return keys.find(hasGameModel)
+}
+
+// The looks of a mob whose arms are posed by its anger and its weapon, most particular first
+// (SkeletonModel, AnimationUtils.animateZombieArms, IllagerModel, PiglinModel; the mob flags' bit 4 is
+// Mob.isAggressive)
+function raisedArms (name, meta, weapon, item) {
+  if (name === 'pillager') return weapon === 'crossbow' ? ['#crossbow'] : []
+  if (name === 'piglin' && weapon === 'crossbow' && item.charged) return ['#charged']
+  if (typeof meta.mob_flags !== 'number' || !(meta.mob_flags & 4)) return []
+  if (name === 'piglin' || name === 'piglin_brute') return weapon && /_(sword|axe|spear)$/.test(weapon) ? ['#aggressive#melee'] : []
+  if (weapon === 'bow' || weapon === 'trident') return [`#aggressive#${weapon}`, '#aggressive']
+  return ['#aggressive']
 }
 
 /**
@@ -109,29 +126,46 @@ const STAND_POSES = {
   right_leg_pose: ['right_leg']
 }
 
-// mineflayer's equipment slots that are armour, and the piece of each
-const ARMOUR_SLOTS = { 5: ['head', /^(.*)_helmet$/], 4: ['chest', /^(.*)_chestplate$/], 3: ['legs', /^(.*)_leggings$/], 2: ['feet', /^(.*)_boots$/] }
-
-// Dress a game model in the armour its entity wears (`equipment`: item names by mineflayer's slots)
-function wearArmour (mesh, equipment = [], version) {
-  if (!mesh.armour) mesh.armour = {}
-  for (const [index, [slot, pattern]] of Object.entries(ARMOUR_SLOTS)) {
-    const item = equipment[index] ?? null
-    const worn = mesh.armour[slot]
-    if ((worn ? worn.item : null) === item) continue
-    if (worn && worn.added) {
-      worn.added.parent.remove(worn.added)
-      worn.added.dispose()
-    }
-    const match = item ? pattern.exec(item) : null
-    mesh.armour[slot] = { item, added: match ? addArmour(mesh, `armor#${match[1]}`, slot, version) : null }
+// Dress a game model in what its entity wears and has in its hands. (What an item in use looks like changes
+// as it is used: Entities.animate keeps that up.)
+function dress (mesh, entity) {
+  const meta = entity.meta ?? {}
+  const equipment = entity.equipment
+  if (equipment || mesh.armour) {
+    const changed = wearArmour(mesh, equipment, entity.version, entity.cape)
+    const chest = itemName(equipment?.[4])
+    if (changed) hangCape(mesh, chest === 'elytra' ? 'wings' : /_chestplate$/.test(chest) ? 'armour' : undefined)
   }
+  mesh.holds = { main: equipment?.[0] ?? null, off: equipment?.[1] ?? null, head: equipment?.[5] ?? null }
+  // (Avatar: 0 is the left hand; Mob's flags have bit 2 for the left-handed)
+  mesh.mainArm = meta.player_main_hand === 0 || (typeof meta.mob_flags === 'number' && (meta.mob_flags & 2)) ? 'left' : 'right'
+  if (mesh.gameModel.avatar) showSkinParts(mesh, meta.player_mode_customisation ?? 127)
+  holdWhat(mesh)
 }
+
+// Put into a mesh's hands what its entity holds at this moment (`use`: { using, useTicks })
+function holdWhat (mesh, use = mesh.use ?? {}) {
+  mesh.use = use
+  if (mesh.holds) holdItems(mesh, mesh.holds, { mainArm: mesh.mainArm, ...use }, mesh.version)
+}
+
+// LivingEntity's flags: 1 is using an item, 2 with the off hand
+function usedHand (meta = {}) {
+  const flags = meta.living_entity_flags
+  return typeof flags === 'number' && (flags & 1) ? (flags & 2 ? 'off' : 'main') : null
+}
+
+// Entity's flags: 2 is the sneak key held (which a name tag goes by), 32 invisible. The pose (5 is
+// crouching) is what the body goes by.
+const isSneaking = (meta = {}) => (Number(meta.shared_flags ?? 0) & 2) !== 0
+const isInvisible = (meta = {}) => (Number(meta.shared_flags ?? 0) & 32) !== 0
+const CROUCHING = 5
+const isCrouching = (meta = {}) => meta.pose === undefined ? isSneaking(meta) : meta.pose === CROUCHING || meta.pose === 'crouching'
 
 // What an entity's metadata and equipment do to a game model beyond choosing it
 function applyLook (mesh, entity) {
   const meta = entity.meta ?? {}
-  if (entity.equipment || mesh.armour) wearArmour(mesh, entity.equipment, entity.version)
+  dress(mesh, entity)
   if (entity.name === 'armor_stand') {
     for (const [key, parts] of Object.entries(STAND_POSES)) {
       const pose = meta[key]
@@ -168,16 +202,31 @@ function applyLook (mesh, entity) {
   }
 }
 
+// The file's model for an entity: a player's by the width of their arms, any other's by its metadata
+function modelKey (entity) {
+  if (entity.name !== 'player') return entity.name ? gameModelKey(entity.name, entity.meta, entity.equipment) : undefined
+  return ['player#slim', 'player'].slice(entity.skinModel === 'slim' ? 0 : 1).find(hasGameModel)
+}
+
+function defaultSkinPath (entity, version) {
+  if (!entity.defaultSkin) return undefined
+  return `textures/${version}/entity/player/${entity.skinModel === 'slim' ? 'slim' : 'wide'}/${entity.defaultSkin}.png`
+}
+
 function getEntityMesh (entity, scene, version) {
   // A dropped item is its own item's model, and the stack only arrives after the spawn.
   if (entity.itemName) return getItemMesh(entity.itemName, version, () => missingModel(entity))
   if (entity.name === 'item') return null
   // The game's own model where the game's models have been loaded
-  const key = entity.name && entity.name !== 'player' ? gameModelKey(entity.name, entity.meta) : undefined
+  const key = modelKey(entity)
   if (key) {
-    const mesh = gameEntityMesh(key, version)
+    const worn = entity.name === 'player' ? { skin: entity.skin ?? defaultSkinPath(entity, version), cape: entity.cape } : {}
+    const mesh = gameEntityMesh(key, version, worn)
     mesh.modelKey = key
-    if (mesh.gameModel.moving.some(part => part.walk)) mesh.walk = { lastPos: null, speed: 0, pos: 0, age: 0, riding: false }
+    mesh.version = version
+    // (what is alive walks, strikes and is hurt: the file marks what reddens. An armour stand stands as its
+    // own metadata has it.)
+    if (entity.name !== 'armor_stand' && (mesh.gameModel.avatar || mesh.gameModel.moving.length > 0 || gameEntity(key).layers.some(layer => layer.ov))) mesh.living = new Living()
     return mesh
   }
   if (entity.name) {
@@ -185,37 +234,18 @@ function getEntityMesh (entity, scene, version) {
       const textures = {}
       if (entity.skin) textures.default = entity.skin
       // (a player without a skin of their own: the game's default skin for their UUID)
-      else if (entity.name === 'player' && entity.defaultSkin) textures.default = `textures/${version}/entity/player/${entity.skinModel === 'slim' ? 'slim' : 'wide'}/${entity.defaultSkin}.png`
+      else if (entity.name === 'player' && entity.defaultSkin) textures.default = defaultSkinPath(entity, version)
       if (entity.cape) textures.cape = entity.cape
       const model = entity.name === 'player' && entity.skinModel === 'slim' ? 'player_slim' : entity.name
       const e = new Entity('1.16.4', model, scene, textures)
 
-      if (entity.username !== undefined) {
-        const canvas = createCanvas(500, 100)
-
-        const ctx = canvas.getContext('2d')
-        ctx.font = '50pt Arial'
-        ctx.fillStyle = '#000000'
-        ctx.textAlign = 'left'
-        ctx.textBaseline = 'top'
-
-        const txt = entity.username
-        ctx.fillText(txt, 100, 0)
-
-        const tex = new THREE.Texture(canvas)
-        tex.needsUpdate = true
-        const spriteMat = new THREE.SpriteMaterial({ map: tex })
-        const sprite = new THREE.Sprite(spriteMat)
-        sprite.position.y += entity.height + 0.6
-
-        e.mesh.add(sprite)
-        e.mesh.nameTag = sprite
-      }
       const limbs = {}
       for (const name of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) limbs[name] = e.mesh.getObjectByName(name)
       if (Object.values(limbs).every(Boolean)) {
-        e.mesh.walk = { limbs, lastPos: null, speed: 0, pos: 0, age: 0, riding: false, zombieArms: zombieArmMobs.has(entity.name) }
+        e.mesh.limbs = limbs
+        e.mesh.zombieArms = zombieArmMobs.has(entity.name)
       }
+      e.mesh.living = new Living()
 
       return e.mesh
     } catch (err) {
@@ -241,48 +271,57 @@ function missingModel (entity) {
 
 const zombieArmMobs = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin'])
 
-// Vanilla rotations are in a y-down model space; this model is y-up, so x and z angles are negated
-function animateWalk (mesh, ticks) {
-  const w = mesh.walk
-  const lastPos = w.lastPos
-  w.lastPos = mesh.position.clone()
-  w.age += ticks
-  if (!lastPos) return
-
-  if (w.riding) {
-    w.speed = 0
-    w.pos = 0
-  } else {
-    const moved = Math.hypot(mesh.position.x - lastPos.x, mesh.position.z - lastPos.z)
-    const target = Math.min(1, moved / ticks * 4)
-    w.speed += (target - w.speed) * (1 - Math.pow(0.6, ticks))
-    w.pos += w.speed * ticks
-  }
-
+// Pose a mesh as it is at a moment (living.js `moment`, with headYaw and headPitch)
+function poseLiving (mesh, moment) {
   if (mesh.gameModel) {
-    // (the game's own swing, as the model file has it at each phase of the cycle)
-    poseGameModel(mesh, { walkPos: w.pos, walkSpeed: w.speed })
+    const { holds = {}, mainArm = 'right' } = mesh
+    const hand = moment.attackHand === 'off' ? holds.off : holds.main
+    const swing = swingOf(hand)
+    const attackArm = (moment.attackHand === 'off') === (mainArm === 'right') ? 'left' : 'right'
+    const state = { ...moment, attackArm, swing: swing.type }
+    if (mesh.gameModel.avatar) {
+      const charged = { main: !!holds.main?.charged, off: !!holds.off?.charged }
+      Object.assign(state, armPoses({ main: itemName(holds.main), off: itemName(holds.off), mainArm, usingHand: moment.using, charged, swinging: moment.swinging }))
+      // (HumanoidRenderState.isUsingItem and useItemHand; a name of its own for "using")
+      Object.assign(state, { using: !!moment.using, useHand: moment.using ?? 'main', mainArm })
+    }
+    poseGameModel(mesh, state)
+    if (moment.using || mesh.use?.using) holdWhat(mesh, { using: moment.using, useTicks: moment.useTicks })
+    thrustSpear(mesh, attackArm, moment.attackTime, swing.type === 'STAB' ? swing.reach : undefined)
+    // LivingEntityRenderer.setupRotations: the dying fall over on their side (within the half turn the
+    // model is under, which Z comes after)
+    mesh.children[0].rotation.order = 'ZYX'
+    mesh.children[0].rotation.z = fallen(moment.deathTime) * (FALLS_OVER.has(mesh.entityName) ? Math.PI : Math.PI / 2)
     return
   }
-  const { leftArm, rightArm, leftLeg, rightLeg } = w.limbs
-  const { speed, pos } = w
-  const t = pos * 0.6662
-  leftArm.rotation.set(-Math.cos(t) * speed, 0, 0)
-  rightArm.rotation.set(-Math.cos(t + Math.PI) * speed, 0, 0)
-  leftLeg.rotation.set(-Math.cos(t + Math.PI) * 1.4 * speed, -0.005, 0.005)
-  rightLeg.rotation.set(-Math.cos(t) * 1.4 * speed, 0.005, -0.005)
-  if (w.riding) {
-    leftArm.rotation.x += Math.PI / 5
-    rightArm.rotation.x += Math.PI / 5
-    leftLeg.rotation.set(1.4137167, -Math.PI / 10, 0.07853982)
-    rightLeg.rotation.set(1.4137167, Math.PI / 10, -0.07853982)
+  if (!mesh.limbs) return
+  // The built-in shapes: y runs up in them, so turns about x and z are the other way round
+  const pose = humanoidPose({ ...moment, attackArm: moment.attackHand === 'off' ? 'left' : 'right', using: false })
+  const { leftArm, rightArm, leftLeg, rightLeg } = mesh.limbs
+  for (const [limb, { xRot, yRot, zRot }] of [[leftArm, pose.left_arm], [rightArm, pose.right_arm], [leftLeg, pose.left_leg], [rightLeg, pose.right_leg]]) {
+    limb.rotation.set(-xRot, yRot, -zRot, 'ZYX')
   }
-
-  if (w.zombieArms) {
-    const age = w.age
+  if (mesh.head) mesh.head.rotation.set(-(moment.headPitch ?? 0), moment.headYaw ?? 0, 0, 'ZYX')
+  if (mesh.zombieArms) {
+    const age = moment.age
     leftArm.rotation.set(Math.PI / 2.25 + Math.sin(age * 0.067) * 0.05, 0.1, Math.cos(age * 0.09) * 0.05 + 0.05)
     rightArm.rotation.set(Math.PI / 2.25 - Math.sin(age * 0.067) * 0.05, -0.1, -(Math.cos(age * 0.09) * 0.05 + 0.05))
   }
+}
+
+// Those whose renderer's getFlipDegrees is 180: they die on their backs
+const FALLS_OVER = new Set(['spider', 'cave_spider', 'silverfish', 'endermite'])
+
+// Redden what reddens of a mesh while it is hurt (armour and what it holds do not)
+function redden (mesh) {
+  mesh.traverse(({ material }) => {
+    if (material && (mesh.gameModel ? material.userData.reddens : true)) hurtOverlay(THREE, material, !!mesh.hurt, mesh.light)
+  })
+}
+
+// The moment of its life an entity is held at in a still picture: at rest but for what `hold` names
+function heldMoment (moment, { age = REST_AGE, attack = 0, attackArm = 'right', hurt = false, death = 0, walk = [0, 0] }) {
+  return { ...moment, age, attackTime: attack, attackHand: attackArm === 'left' ? 'off' : 'main', swinging: false, hurt: hurt || death > 0, deathTime: death, walkPos: walk[0], walkSpeed: walk[1] }
 }
 
 class Entities {
@@ -296,8 +335,11 @@ class Entities {
     this.lastAnimate = performance.now()
     // false hides players' name tags (the game hides them with the HUD)
     this.nameTags = true
-    // true holds dropped items at the start of their spin and bob (for comparing pictures)
+    // true holds dropped items at the start of their spin and bob, and everything alive at one moment of
+    // its life (for comparing pictures): `hold` says which, { age, attack, attackArm, hurt, death, walk:
+    // [position, speed] }, what it leaves out being as it is at rest
     this.stillItems = false
+    this.hold = null
     // Entity.viewScale: stretches how far off entities are drawn (see drawDistance)
     this.viewScale = 1
   }
@@ -320,10 +362,86 @@ class Entities {
       }
     }
     if (ticks === 0) return
-    for (const mesh of Object.values(this.entities)) {
-      if (mesh.walk) animateWalk(mesh, ticks)
+    for (const [id, mesh] of Object.entries(this.entities)) {
+      if (mesh.living) this.animateLiving(mesh, this.known[id], ticks)
       if (mesh.item) animateItem(mesh, ticks, this.stillItems)
     }
+    if (camera) this.placeTags(camera)
+  }
+
+  // Let a living entity's time go by and pose it as it is now
+  animateLiving (mesh, record = {}, ticks) {
+    const { living } = mesh
+    const player = record.name === 'player'
+    // (the viewer's yaw is pi less the game's)
+    const look = record.headYaw ?? record.yaw
+    living.advance(ticks, { x: mesh.position.x, z: mesh.position.z, yaw: player && look !== undefined ? Math.PI - (record.yaw ?? look) : undefined })
+    let moment = living.moment()
+    if (this.stillItems) moment = heldMoment(moment, this.hold ?? {})
+    // The head's yaw less the body's, as the game counts, and its pitch positive down: both the other way
+    // round in the viewer's angles
+    let body = record.yaw
+    if (player && moment.bodyYaw !== undefined) {
+      body = Math.PI - moment.bodyYaw
+      mesh.rotation.y = body
+    }
+    moment.headYaw = look === undefined || body === undefined ? 0 : Math.atan2(Math.sin(body - look), Math.cos(body - look))
+    moment.headPitch = -(record.pitch ?? 0)
+    moment.crouching = isCrouching(record.meta) && (player || record.name === 'mannequin')
+    poseLiving(mesh, moment)
+    if (mesh.hurt !== moment.hurt) {
+      mesh.hurt = moment.hurt
+      redden(mesh)
+    }
+  }
+
+  // Where every player stands
+  players () {
+    return Object.entries(this.entities).filter(([id]) => this.known[id]?.name === 'player').map(([, mesh]) => ({ x: mesh.position.x, y: mesh.position.y, z: mesh.position.z }))
+  }
+
+  // The name tags, each over its entity and turned to the camera
+  placeTags (camera) {
+    for (const [id, mesh] of Object.entries(this.entities)) {
+      const tag = mesh.nameTag
+      if (!tag) continue
+      const record = this.known[id] ?? {}
+      const crouching = isCrouching(record.meta)
+      // (someone crouching is 1.5 blocks tall and drawn an eighth lower)
+      const top = crouching ? 1.5 - 0.125 : gameEntity(mesh.modelKey)?.tag ?? record.height ?? 1.8
+      tag.position.set(mesh.position.x, mesh.position.y + tagHeight(top), mesh.position.z)
+      tag.face(camera)
+      if (!this.nameTags || isInvisible(record.meta) || mesh.visible === false) tag.visible = false
+    }
+  }
+
+  // Give an entity the tag its record calls for, or none
+  updateTag (mesh, record) {
+    const content = record.nameTag ? { ...record.nameTag, sneaking: isSneaking(record.meta) } : null
+    if ((mesh.nameTag ? mesh.nameTag.key : null) === tagKey(content)) return
+    this.removeTag(mesh)
+    if (!content) return
+    mesh.nameTag = new NameTag(content, this.version)
+    mesh.nameTag.visible = false // (until it has been placed)
+    this.scene.add(mesh.nameTag)
+  }
+
+  removeTag (mesh) {
+    if (!mesh.nameTag) return
+    this.scene.remove(mesh.nameTag)
+    mesh.nameTag.dispose()
+    mesh.nameTag = undefined
+  }
+
+  // Do away with an entity's mesh and what goes with it
+  discard (id) {
+    const mesh = this.entities[id]
+    if (!mesh) return
+    this.removeTag(mesh)
+    if (mesh.gameModel) undress(mesh)
+    this.scene.remove(mesh)
+    dispose3(mesh)
+    delete this.entities[id]
   }
 
   // Tint every entity by the light where it stands. `colorAt(position)` gives the colour its
@@ -331,12 +449,14 @@ class Entities {
   // the two fixed lights' shade, which shading.js gives every Lambert material, by that).
   setLight (colorAt) {
     for (const mesh of Object.values(this.entities)) {
-      if (mesh.nameTag) mesh.nameTag.visible = this.nameTags
       const color = colorAt({ x: mesh.position.x, y: mesh.position.y + 0.5, z: mesh.position.z })
       if (!color) continue
+      // (a name is never quite dark: LightCoordsUtil.lightCoordsWithEmission(light, 2), but for someone sneaking)
+      if (mesh.nameTag) mesh.nameTag.light(mesh.nameTag.content.sneaking ? color : colorAt({ x: mesh.position.x, y: mesh.position.y + 0.5, z: mesh.position.z }, 2))
+      mesh.light = color
+      if (mesh.hurt) redden(mesh)
       mesh.traverse((part) => {
-        // (a name tag is a sprite hung on the entity and keeps its own brightness, as in the game)
-        if (!part.material || !part.material.color || (part.isSprite && part.parent === mesh && mesh.walk)) return
+        if (!part.material || !part.material.color) return
         // (a game model's layer has a tint of its own under the light, and its glowing layers no light)
         const tint = part.material.userData.tint
         if (part.material.userData.bright) return
@@ -347,35 +467,39 @@ class Entities {
   }
 
   clear () {
-    for (const mesh of Object.values(this.entities)) {
-      this.scene.remove(mesh)
-      dispose3(mesh)
-    }
+    for (const id of Object.keys(this.entities)) this.discard(id)
     this.entities = {}
     this.items = {}
     this.known = {}
   }
 
   update (entity) {
+    // (a move says nothing of how it looks: what it wears is gone through only when told of, or anew)
+    const looks = entity.meta !== undefined || entity.equipment !== undefined || entity.frameItem !== undefined || !this.entities[entity.id]
     if (entity.name === 'item') this.items[entity.id] = { name: entity.name, width: entity.width, height: entity.height }
     if (this.items[entity.id]) entity = { ...this.items[entity.id], ...entity }
     if (entity.delete) delete this.items[entity.id]
-    if (entity.name && entity.name !== 'item' && entity.name !== 'player') this.known[entity.id] = { name: entity.name, width: entity.width, height: entity.height, meta: {} }
+    if (entity.name && entity.name !== 'item') {
+      const { name, width, height, username, skin, skinModel, cape, defaultSkin } = entity
+      this.known[entity.id] = { name, width, height, username, skin, skinModel, cape, defaultSkin, meta: {}, nameTag: username === undefined ? null : { text: [{ text: username }] } }
+    }
     const record = this.known[entity.id]
     if (record) {
       if (entity.meta) record.meta = { ...record.meta, ...entity.meta }
       if (entity.frameItem !== undefined) record.frameItem = entity.frameItem
       if (entity.equipment) record.equipment = entity.equipment
+      if (entity.nameTag !== undefined) record.nameTag = entity.nameTag
       for (const key of ['pos', 'yaw', 'pitch', 'headYaw']) if (entity[key] !== undefined) record[key] = entity[key]
       if (entity.delete) delete this.known[entity.id]
-      // A look that calls for another model (a sheep shorn, a villager given a trade): build it anew
+      // A look that calls for another model (a sheep shorn, a villager given a trade, a skeleton drawing its
+      // bow): build it anew. What it was in the middle of goes on.
       const shown = this.entities[entity.id]
-      if (shown && shown.gameModel && !entity.delete && gameModelKey(record.name, record.meta) !== shown.modelKey) {
-        this.scene.remove(shown)
-        dispose3(shown)
-        delete this.entities[entity.id]
+      if (shown && shown.gameModel && !entity.delete && modelKey(record) !== shown.modelKey) {
+        record.living = shown.living
+        this.discard(entity.id)
       }
-      entity = { ...entity, name: record.name, width: record.width, height: record.height, meta: record.meta, frameItem: record.frameItem, equipment: record.equipment, version: this.version }
+      const { name, width, height, meta, username, skin, skinModel, cape, defaultSkin } = record
+      entity = { ...entity, name, width, height, meta, username, skin, skinModel, cape, defaultSkin, frameItem: record.frameItem, equipment: record.equipment, version: this.version }
       if (HANGING.has(record.name) && record.pos) {
         const key = gameModelKey(record.name, record.meta)
         if (key) entity.pos = hangingPosition(record.name, record.pos, record.yaw, record.pitch, gameModelBox(key))
@@ -385,11 +509,7 @@ class Entities {
 
     // A dropped item's stack arrives after its spawn and can change; its mesh is that stack's model.
     const known = this.entities[entity.id]
-    if (known && entity.itemName !== undefined && known.itemName !== entity.itemName) {
-      this.scene.remove(known)
-      dispose3(known)
-      delete this.entities[entity.id]
-    }
+    if (known && entity.itemName !== undefined && known.itemName !== entity.itemName) this.discard(entity.id)
     if (!this.entities[entity.id]) {
       if (!entity.pos) return
       const mesh = getEntityMesh(entity, this.scene, this.version)
@@ -398,8 +518,13 @@ class Entities {
       // (by the model it was given where it has one: a painting's distance goes by its size)
       if (entity.name !== 'player') mesh.drawFar = drawDistance(mesh.modelKey ?? entity.name, entity.width, entity.height)
       mesh.head = mesh.getObjectByName ? mesh.getObjectByName('head') : undefined
-      // AvatarRenderer.scale: the game draws players at 15/16 of their model
-      if (entity.name === 'player' && mesh.scale) mesh.scale.setScalar(0.9375)
+      // AvatarRenderer.scale: the game draws players at 15/16 of their model (the file's is so already)
+      if (entity.name === 'player' && !mesh.gameModel) mesh.scale.setScalar(0.9375)
+      mesh.entityName = entity.name
+      if (record?.living) {
+        mesh.living = record.living
+        delete record.living
+      }
       this.entities[entity.id] = mesh
       this.scene.add(mesh)
       if (entity.pos) mesh.position.set(entity.pos.x, entity.pos.y, entity.pos.z)
@@ -409,8 +534,9 @@ class Entities {
 
     const e = this.entities[entity.id]
     if (e.gameModel && !entity.delete) {
-      applyLook(e, entity)
-      if (record && (entity.pitch !== undefined || entity.headYaw !== undefined || entity.yaw !== undefined)) {
+      if (looks || e.modelKey !== e.dressedAs) applyLook(e, entity)
+      e.dressedAs = e.modelKey
+      if (record && !e.living && record.name !== 'armor_stand' && (entity.pitch !== undefined || entity.headYaw !== undefined || entity.yaw !== undefined)) {
         // The viewer's yaw is pi less the game's and its pitch the game's negated: the head's yaw less
         // the body's, the way the game counts, is the body's less the head's here
         const turn = record.headYaw === undefined || record.yaw === undefined ? 0 : Math.atan2(Math.sin(record.yaw - record.headYaw), Math.cos(record.yaw - record.headYaw))
@@ -419,22 +545,22 @@ class Entities {
     }
 
     if (entity.delete) {
-      this.scene.remove(e)
-      dispose3(e)
-      delete this.entities[entity.id]
+      this.discard(entity.id)
+      return
     }
+    if (record) this.updateTag(e, record)
 
     if (entity.pos) {
       new TWEEN.Tween(e.position).to({ x: entity.pos.x, y: entity.pos.y, z: entity.pos.z }, 50).start()
     }
-    if (e.walk) {
-      if (entity.riding !== undefined) e.walk.riding = entity.riding
-      if (entity.hurt) e.walk.speed = 1.5
-    }
-    if (entity.pitch !== undefined && e.head) {
-      // The head nods with where the entity looks (the game's models turn the head part by the head's
-      // pitch). `pitch` is positive looking up, which in this model is a positive turn about x.
-      e.head.rotation.x = entity.pitch
+    if (e.living) {
+      if (entity.riding !== undefined) e.living.riding = entity.riding
+      if (entity.hurt) e.living.hurt()
+      if (entity.dead) e.living.die()
+      // (`swing`: the hand, 'main' or 'off'; a spear takes longer than a bare hand)
+      if (entity.swing) e.living.swing(entity.swing, swingOf(record?.equipment?.[entity.swing === 'off' ? 1 : 0]).ticks)
+      e.living.use(usedHand(record?.meta))
+      e.living.baby = !!record?.meta?.baby
     }
     if (record && HANGING.has(record.name)) {
       // A frame on a floor or a ceiling: ItemFrameRenderer turns it a quarter about x under its half turn
@@ -446,6 +572,8 @@ class Entities {
     } else if (e.item) {
       // (a dropped item is turned by its spin alone: ItemEntityRenderer never reads the entity's yaw,
       // which the game sets at random for a dropped item and mineflayer gives as pi less the game's)
+    } else if (e.living && record?.name === 'player') {
+      // (a player's body comes round after the head: animateLiving)
     } else if (entity.yaw) {
       const da = (entity.yaw - e.rotation.y) % (Math.PI * 2)
       const dy = 2 * da % (Math.PI * 2) - da

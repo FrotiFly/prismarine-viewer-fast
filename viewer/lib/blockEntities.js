@@ -3,6 +3,7 @@ const { loadTexture } = globalThis.isElectron ? require('./utils.electron.js') :
 const { dispose3 } = require('./dispose')
 const { modelGeometry, FACING_YAW } = require('./javaModel')
 const { gameBlockMesh, gameBlockNames } = require('./gameModels')
+const { blockAnimation, otherHalf } = require('./blockAnimations')
 
 const BLOCK_ENTITY_NAMES = new Set([
   'chest', 'trapped_chest', 'ender_chest',
@@ -111,12 +112,30 @@ function makeChestGroup (material, properties = {}) {
   const transform = new THREE.Matrix4().makeTranslation(0.5, 0, 0.5)
     .multiply(new THREE.Matrix4().makeRotationY(-yaw * Math.PI / 180))
     .multiply(new THREE.Matrix4().makeTranslation(-0.5, 0, -0.5))
+  return hingedGroup(CHEST_PARTS[type], ['bottom', 'lid', 'lock'], transform, material)
+}
+
+// A model whose parts can move (blockAnimations.js): each stands in a group of its own at its pose's
+// offset. `gameModel` holds them by name, as a model of the models file does.
+function hingedGroup (parts, names, transform, material) {
   const group = new THREE.Group()
-  group.add(new THREE.Mesh(modelGeometry(CHEST_PARTS[type], [64, 64], transform), material))
+  const posed = new THREE.Group()
+  posed.matrixAutoUpdate = false
+  posed.matrix.copy(transform)
+  group.add(posed)
+  group.gameModel = { parts: {}, moving: [], posed: [posed] }
+  parts.forEach((part, index) => {
+    const hinge = new THREE.Group()
+    const [x, y, z] = part.pose?.offset ?? [0, 0, 0]
+    hinge.position.set(x / 16, y / 16, z / 16)
+    hinge.add(new THREE.Mesh(modelGeometry([{ ...part, pose: undefined }], [64, 64]), material))
+    posed.add(hinge)
+    group.gameModel.parts[names[index]] = [hinge]
+  })
   return group
 }
 
-// A shulker box, as net.minecraft.client.renderer.blockentity.ShulkerBoxRenderer draws it shut: the lid
+// A shulker box, as net.minecraft.client.renderer.blockentity.ShulkerBoxRenderer draws it: the lid
 // and the base of ShulkerModel (on a 64x64 texture), turned to the way the box faces
 // (Direction.getRotation) and flipped into the game's model space.
 const SHULKER_PARTS = [
@@ -141,9 +160,7 @@ function makeShulkerGroup (material, properties = {}) {
     .multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(turn[0], turn[1], turn[2], 'ZYX')))
     .multiply(new THREE.Matrix4().makeScale(1, -1, -1))
     .multiply(new THREE.Matrix4().makeTranslation(0, -1, 0))
-  const group = new THREE.Group()
-  group.add(new THREE.Mesh(modelGeometry(SHULKER_PARTS, [64, 64], transform), material))
-  return group
+  return hingedGroup(SHULKER_PARTS, ['lid', 'base'], transform, material)
 }
 
 // Maps block name → { texPath, makeGroup }
@@ -199,6 +216,10 @@ function getEntityConfig (blockName, version, properties = {}) {
   return null
 }
 
+// The enchanting table's book in a still picture that says nothing of it: shut, as it is when the server's
+// ticks are frozen (its time at 1, as everything's is)
+const BOOK_AT_REST = [1, 0, 0, 0]
+
 class BlockEntities {
   constructor (scene, version) {
     this.scene = scene
@@ -206,6 +227,12 @@ class BlockEntities {
     this.meshes = {} // posKey → THREE.Group
     this.colKeys = {} // chunkKey → Set<posKey>
     this.materials = {} // texPath → THREE.MeshLambertMaterial
+    // What moves: posKey → { animation, clock, pos, properties, partial, moving }
+    this.clocks = new Map()
+    this.lastAnimate = performance.now()
+    // A still picture's moment (Entities.hold): { lid: 0..1, bell: [ticks, side], pot: 0..1, book: [time, flip, open, turn] }
+    this.still = false
+    this.hold = null
   }
 
   setVersion (version) {
@@ -216,6 +243,11 @@ class BlockEntities {
   setBlock (pos, blockName, properties) {
     const posKey = `${pos.x},${pos.y},${pos.z}`
     this._remove(posKey)
+    const animation = blockAnimation(blockName)
+    // (a block that is only told of again, its chunk sent anew, goes on with what it was doing)
+    const before = this.clocks.get(posKey)
+    if (!animation) this.clocks.delete(posKey)
+    else this.clocks.set(posKey, { animation, clock: before?.animation === animation ? before.clock : new animation.Clock(), pos: { x: pos.x, y: pos.y, z: pos.z }, half: otherHalf(properties), partial: 0, moving: true })
 
     // What the game's own renderer draws for this state, where the game's models are loaded (banners,
     // heads, bells, pots, hanging signs, books, and the shapes below as the game has them)
@@ -261,6 +293,61 @@ class BlockEntities {
 
   removeBlock (pos) {
     this._remove(`${pos.x},${pos.y},${pos.z}`)
+    this.clocks.delete(`${pos.x},${pos.y},${pos.z}`)
+  }
+
+  // Something happened to a block (the server's block event: an action and its number): a chest is opened,
+  // a bell is rung
+  act (pos, action, param) {
+    const moved = this.clocks.get(`${pos.x},${pos.y},${pos.z}`)
+    if (!moved) return
+    moved.clock.act(action, param)
+    moved.moving = true
+    // (the other half of a double chest opens with this one)
+    const other = this._otherHalf(moved)
+    if (other) other.moving = true
+  }
+
+  _otherHalf ({ half, pos }) {
+    return half ? this.clocks.get(`${pos.x + half[0]},${pos.y},${pos.z + half[1]}`) : undefined
+  }
+
+  // Let time go by for what moves. `nearest(x, y, z)`: the nearest player within three blocks of a place,
+  // from it ([x, z]), or null.
+  animate (nearest = () => null) {
+    const now = performance.now()
+    const ticks = Math.min(200, (now - this.lastAnimate) / 50)
+    this.lastAnimate = now
+    // Every clock first, then every pose: the halves of a double chest look at each other's
+    for (const moved of this.clocks.values()) {
+      if (!moved.moving) continue
+      moved.partial += ticks
+      while (moved.partial >= 1) {
+        moved.partial--
+        const { x, y, z } = moved.pos
+        moved.running = moved.animation.hold === 'book' ? moved.clock.tick(nearest(x + 0.5, y + 0.5, z + 0.5)) : moved.clock.tick()
+      }
+    }
+    for (const [posKey, moved] of this.clocks) {
+      const model = this.meshes[posKey]?.gameModel
+      if (!model) continue
+      const held = this.still ? this.hold?.[moved.animation.hold] ?? (moved.animation.hold === 'book' ? BOOK_AT_REST : undefined) : undefined
+      if (held !== undefined) {
+        moved.animation.pose(model, held)
+        moved.moving = true
+        continue
+      }
+      if (!moved.moving) continue
+      let at = moved.clock.at(moved.partial)
+      const other = this._otherHalf(moved)
+      // (ChestBlock.opennessCombiner: a double chest is as open as the half that is open further)
+      if (other) at = Math.max(at, other.clock.at(other.partial))
+      moved.animation.pose(model, at)
+      if (moved.running === false) {
+        moved.moving = !!other && other.running !== false && other.moving
+        moved.partial = 0
+      }
+    }
   }
 
   // Tint every block entity by the light of the block it is in. The game draws them as it draws
@@ -287,7 +374,10 @@ class BlockEntities {
     const chunkKey = `${x},${z}`
     const keys = this.colKeys[chunkKey]
     if (keys) {
-      for (const key of keys) this._remove(key)
+      for (const key of keys) {
+        this._remove(key)
+        this.clocks.delete(key)
+      }
       delete this.colKeys[chunkKey]
     }
   }
@@ -295,6 +385,7 @@ class BlockEntities {
   clear () {
     for (const key of Object.keys(this.meshes)) this._remove(key)
     this.colKeys = {}
+    this.clocks.clear()
   }
 
   _remove (posKey) {

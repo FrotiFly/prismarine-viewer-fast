@@ -1,5 +1,5 @@
 const THREE = require('three')
-const { gameItemMesh, gameItemPose } = require('../gameModels')
+const { gameItemDisplay, gameItemMesh, gameItemPose, texturePath: gameTexturePath } = require('../gameModels')
 const { loadTexture, loadPixels, loadJSON } = globalThis.isElectron ? require('../utils.electron.js') : require('../utils')
 
 // Ground display of the two item model parents: item/generated is the sprite at half scale extruded one
@@ -147,11 +147,13 @@ function blockAtlas (version, cb) {
 }
 
 /**
- * A dropped item of `itemName`. The mesh stays empty until the version's texture index and the texture
+ * An item of `itemName` (or the name of one of its states, such as 'bow@13'), dropped on the ground or,
+ * by `display`, as it shows elsewhere ('fixed', 'hand', ...: gameModels.js gameItemDisplay). `dye`: the
+ * colour of dyed leather. The mesh stays empty until the version's texture index and the texture
  * have loaded; an item the index has no usable texture for gets `fallback()` instead. Disposing the group
  * frees what it created and drops any load still in flight.
  */
-function getItemMesh (itemName, version, fallback, display = 'ground') {
+function getItemMesh (itemName, version, fallback, display = 'ground', { dye } = {}) {
   const group = new THREE.Object3D()
   const pivot = new THREE.Object3D()
   group.add(pivot)
@@ -197,6 +199,29 @@ function getItemMesh (itemName, version, fallback, display = 'ground') {
   // Without the game's poses: the `fixed` display of the two item model parents (an item in a frame) is
   // the sprite at full size turned half round, the block at half size
   if (!ground && !pose) pivot.rotation.y = Math.PI
+
+  // A sprite whose pictures the file names: each on the last (an overlay, the dyed part under it)
+  const sprites = gameItemDisplay(itemName, display)?.sprites
+  if (pose && sprites) {
+    sprites.forEach(([texture, tint], index) => {
+      const path = gameTexturePath(version, texture)
+      loadPixels(path, pixels => loadTexture(path, map => {
+        if (disposed) return
+        map.magFilter = THREE.NearestFilter
+        map.minFilter = THREE.NearestFilter
+        const mesh = new THREE.Mesh(spriteGeometry(pixels, 1, FLAT_DEPTH), new THREE.MeshLambertMaterial({ map, transparent: true, alphaTest: 0.1 }))
+        const colour = tint === undefined ? 0xffffff : dye ?? tint
+        mesh.material.userData.tint = [(colour >> 16 & 255) / 255, (colour >> 8 & 255) / 255, (colour & 255) / 255]
+        mesh.material.color.setRGB(...mesh.material.userData.tint)
+        mesh.renderOrder = index
+        mesh.matrixAutoUpdate = false
+        mesh.matrix.copy(pose)
+        attach(pivot, mesh)
+        rest()
+      }))
+    })
+    return group
+  }
 
   itemTextures(version).then(byName => {
     if (disposed) return

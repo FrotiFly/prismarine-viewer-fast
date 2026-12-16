@@ -52,7 +52,10 @@ Set a block at this position
 
 Updates an entity
 
-* e is a prismarine-entity
+* e is a prismarine-entity, or the part of one that changed, by its `id`. Besides where it is and looks
+  (`pos`, `yaw`, `pitch`, `headYaw`): `equipment` (six items: main hand, off hand, feet, legs, chest, head; a
+  name, or `{ name, dye, trim, charged }`), `meta` (its metadata by name), `nameTag` (`{ text, below }`, runs of
+  styled text), and what happens to it: `swing: 'main' | 'off'`, `hurt: true`, `dead: true`
 
 #### updatePrimitive (p)
 
@@ -77,6 +80,7 @@ the emitter should emit these events:
 * loadChunk({x, z, chunk}) ; add a column
 * unloadChunk({x, z}) ; removes a column
 * blockUpdate({pos, stateId}) ; update a block
+* blockAction({pos, action, param}) ; a block does something (the server's block event): a chest opens, a bell rings
 it also listen to these events:
 * mouseClick({ origin, direction, button })
 

@@ -115,21 +115,36 @@ describe('the game\'s own models, read from the file the client wrote', () => {
     expect(cow.quaternion.equals(new THREE.Quaternion())).toBe(true)
   })
 
-  test('armour is not part of who wears it; a slot\'s layers go on a wearer and come off again', () => {
+  test('armour a file has on an entity is not part of it (wearing.js puts on what it wears)', () => {
     const stand = gameModels.gameEntityMesh('armor#iron', '26.1')
     expect(stand.children[0].children.length).toBe(1) // the stand alone
-    const cow = gameModels.gameEntityMesh('cow', '26.1')
-    gameModels.poseGameModel(cow, { headYaw: 0.4 })
-    const helmet = gameModels.addArmour(cow, 'armor#iron', 'head', '26.1')
-    expect(cow.gameModel.parts.head.length).toBe(2)
-    expect(cow.gameModel.parts.head[1].rotation.y).toBeCloseTo(0.4) // stands as the wearer's head stands
-    gameModels.poseGameModel(cow, { headYaw: -0.2 })
-    expect(cow.gameModel.parts.head[1].rotation.y).toBeCloseTo(-0.2) // and moves with it
-    expect(gameModels.addArmour(cow, 'armor#gold', 'head', '26.1')).toBe(null)
-    helmet.parent.remove(helmet)
-    helmet.dispose()
-    expect(cow.gameModel.parts.head.length).toBe(1)
-    expect(gameModels.addArmour(cow, 'armor#iron', 'legs', '26.1')).not.toBe(null)
+  })
+
+  test('an arm swings by what the file says of it and is back where it was at the end; idle arms sway', () => {
+    const file = fixture()
+    const arm = file.entities.cow.layers[0].root.k.find(({ n }) => n === 'right_arm')
+    arm.a = Array.from({ length: 12 }, (_, at) => at === 3 ? [16, 0, 0, 1, 0, 0] : [0, 0, 0, 0, 0, 0])
+    arm.b = 1
+    gameModels.setGameModels(file)
+    const mesh = gameModels.gameEntityMesh('cow', '26.1')
+    const group = mesh.gameModel.parts.right_arm[0]
+    gameModels.poseGameModel(mesh, { attackTime: 3 / 12 })
+    expect([group.position.x, group.rotation.x]).toEqual([1, 1])
+    gameModels.poseGameModel(mesh, { attackTime: 3.5 / 12 })
+    expect(group.position.x).toBeCloseTo(0.5)
+    gameModels.poseGameModel(mesh, { attackTime: 1 })
+    expect([group.position.x, group.rotation.x]).toEqual([0, 0])
+    gameModels.poseGameModel(mesh, { attackTime: 0, age: 25 })
+    expect(group.rotation.z).not.toBe(0)
+    gameModels.poseGameModel(mesh, { age: gameModels.REST_AGE })
+    expect(group.rotation.z).toBeCloseTo(0)
+  })
+
+  test('a trim is its pattern with one palette\'s colours for the other\'s, and what is clear stays clear', () => {
+    const grey = [224, 224, 224, 255, 0, 0, 0, 255]
+    const gold = [255, 253, 144, 255, 98, 56, 0, 255]
+    const pixels = [0, 0, 0, 255, 224, 224, 224, 255, 224, 224, 224, 0, 1, 2, 3, 255]
+    expect(Array.from(gameModels.swapPalette(pixels, grey, gold))).toEqual([98, 56, 0, 255, 255, 253, 144, 255, 224, 224, 224, 0, 1, 2, 3, 255])
   })
 
   test('an item: its model under a display\'s pose, or for a sprite the pose alone', () => {
@@ -157,6 +172,18 @@ describe('which model an entity\'s metadata calls for', () => {
     expect(gameModelKey('sheep', { wool: 3 })).toBe(undefined)
     expect(gameModelKey('painting', { painting_variant: { variantId: 1 } })).toBe('painting#pool')
     expect(gameModelKey('zombie', {})).toBe(undefined)
+  })
+
+  test('a mob about to strike has its arms up, by its flags and its weapon', () => {
+    const file = fixture()
+    for (const key of ['skeleton', 'skeleton#aggressive', 'skeleton#aggressive#bow', 'pillager', 'pillager#crossbow', 'zombie', 'zombie#baby', 'zombie#aggressive', 'zombie#aggressive#baby']) file.entities[key] = file.entities.cow
+    gameModels.setGameModels(file)
+    expect(gameModelKey('skeleton', { mob_flags: 0 }, ['bow'])).toBe('skeleton')
+    expect(gameModelKey('skeleton', { mob_flags: 4 }, ['bow'])).toBe('skeleton#aggressive#bow')
+    expect(gameModelKey('skeleton', { mob_flags: 4 }, ['stone_sword'])).toBe('skeleton#aggressive')
+    expect(gameModelKey('pillager', {}, [{ name: 'crossbow', charged: 'arrow' }])).toBe('pillager#crossbow')
+    expect(gameModelKey('zombie', { mob_flags: 4, baby: true })).toBe('zombie#aggressive#baby')
+    expect(gameModelKey('zombie', { baby: true })).toBe('zombie#baby')
   })
 })
 

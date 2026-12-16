@@ -63,8 +63,10 @@ class Viewer {
   // `smoothLighting: false` is the game's Smooth Lighting: Off; `nameTags: false` hides players' names,
   // as the game does with the HUD hidden.
   // `weatherTicks`: the tick the rain and the snow stand at (default: `gameTime`, so they fall as it advances).
+  // `hold`: with `animationTicks`, the moment everything that moves is held at: { age, attack, hurt, walk, ... }
+  // (Entities.hold) and { lid, bell, pot, book } (BlockEntities.hold).
   // `biome`: the biome the camera is in, for a viewer without a world of its own to ask (the browser page).
-  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, precipitation = rain, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, biome } = {}) {
+  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, precipitation = rain, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, hold, biome } = {}) {
     this.environmentInputs = timeline ? { timeline, dimension, ticks, rain, thunder } : null
     this.cameraBiome = biome ?? this.biomeAtCamera()
     const env = timeline ? computeEnvironment({ ...this.environmentInputs, biome: this.biomeColors?.[this.cameraBiome] }) : { ...DAYLIGHT, rain, thunder }
@@ -84,6 +86,8 @@ class Viewer {
     this.world.animationTicks = animationTicks
     // (with the animated textures held at a moment, dropped items are held at the start of their spin)
     this.entities.stillItems = animationTicks !== undefined
+    this.entities.hold = hold ?? null
+    if (this.world.blockEntities) Object.assign(this.world.blockEntities, { still: animationTicks !== undefined, hold: hold ?? null })
     this.weatherTicks = weatherTicks
     this.updateFog()
     return env
@@ -193,6 +197,7 @@ class Viewer {
   }
 
   setFirstPersonCamera (pos, yaw, pitch) {
+    this.firstPerson = true
     if (pos) {
       let y = pos.y + this.playerHeight
       if (this.isSneaking) y -= 0.3
@@ -303,10 +308,11 @@ class Viewer {
 
   // The colour entity materials are multiplied by at a position: the lightmap for the light there
   // (the game lights an entity with the lightmap at the block it stands in)
-  entityLightAt (pos) {
+  // `emission`: the least light it has of its own.
+  entityLightAt (pos, emission = 0) {
     const light = this.lightSource && this.lightSource.lightAt(pos)
     if (!light) return null
-    return lightmapColor(light.block / 15, light.sky / 15, this.environment)
+    return lightmapColor(Math.max(light.block, emission) / 15, Math.max(light.sky, emission) / 15, this.environment)
   }
 
   listen (emitter) {
@@ -346,6 +352,10 @@ class Viewer {
       this.world.blockEntities.setBlock(pos, name, properties)
     })
 
+    emitter.on('blockAction', ({ pos, action, param }) => {
+      this.world.blockEntities.act(pos, action, param)
+    })
+
     emitter.on('removeBlockEntity', ({ pos }) => {
       this.world.blockEntities.removeBlock(pos)
     })
@@ -365,10 +375,11 @@ class Viewer {
     TWEEN.update()
     this.world.update()
     this.entities.animate(this.camera)
+    this.world.blockEntities.animate((x, y, z) => this.nearestPlayer(x, y, z))
     this.followBiome()
     this.updateFog()
     if (this.lightSource) {
-      this.entities.setLight((pos) => this.entityLightAt(pos))
+      this.entities.setLight((pos, emission) => this.entityLightAt(pos, emission))
       this.world.blockEntities.setLight((pos) => this.entityLightAt(pos))
     }
     this.rain.update(this.camera)
@@ -386,6 +397,23 @@ class Viewer {
       const horizon = this.fogSettings && this.fogSettings.flat ? this.world.minY : 63
       this.sky.update(this.camera, this.environment, { ...this.skyState, fog: this.fog, darkDisc: this.camera.position.y < horizon })
     }
+  }
+
+  // Where the nearest player within three blocks of a place stands from it, as [x, z], or null
+  // (Level.getNearestPlayer, as the enchanting table's book asks). In the first person the camera is one.
+  nearestPlayer (x, y, z) {
+    const players = this.entities.players()
+    if (this.firstPerson) players.push({ x: this.camera.position.x, y: this.camera.position.y - this.playerHeight, z: this.camera.position.z })
+    let nearest = null
+    let least = 3
+    for (const at of players) {
+      const away = Math.hypot(at.x - x, at.y - y, at.z - z)
+      if (away < least) {
+        least = away
+        nearest = [at.x - x, at.z - z]
+      }
+    }
+    return nearest
   }
 
   async waitForChunksToRender () {

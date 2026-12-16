@@ -2,6 +2,7 @@ const { spiral, ViewRect, chunkPos } = require('./simpleUtils')
 const { Vec3 } = require('vec3')
 const EventEmitter = require('events')
 const { isBlockEntity } = require('./blockEntities')
+const { componentRuns, textColor } = require('./nameTag')
 
 // Skin and cape texture URLs of a player entity (textures.minecraft.net on
 // online-mode servers); a player without skin data has one of the game's default skins
@@ -44,7 +45,7 @@ function droppedItemName (registry, entity) {
 
 // The entity metadata that decides how an entity is drawn, by the names minecraft-data gives the keys
 // (gameModels.js picks the model from them)
-const LOOK_KEYS = new Set(['baby', 'wool', 'villager_data', 'variant', 'type_variant', 'type', 'client_flags', 'head_pose', 'body_pose',
+const LOOK_KEYS = new Set(['shared_flags', 'pose', 'living_entity_flags', 'mob_flags', 'player_main_hand', 'player_mode_customisation', 'baby', 'wool', 'villager_data', 'variant', 'type_variant', 'type', 'client_flags', 'head_pose', 'body_pose',
   'left_arm_pose', 'right_arm_pose', 'left_leg_pose', 'right_leg_pose', 'rotation', 'painting_variant', 'size'])
 
 // { meta: { key: value }, frameItem } for an entity: its look-deciding metadata and, for an item frame,
@@ -66,11 +67,83 @@ function entityLook (registry, entity) {
   return frameItem === undefined ? { meta } : { meta, frameItem }
 }
 
+// An item as the viewer draws it on someone (viewer/lib/wearing.js): its name, or with what of its
+// components shows { name, dye, trim: { material, pattern }, charged }; null for none
+function shownItem (item, registry) {
+  if (!item || !item.name) return null
+  const component = (type) => item.components?.find?.(one => one.type === type)?.data
+  const shown = { name: item.name }
+  // (before components: a number in the item's NBT)
+  const dye = component('dyed_color') ?? item.nbt?.value?.display?.value?.color?.value
+  const color = typeof dye === 'object' && dye !== null ? dye.color ?? dye.rgb : dye
+  if (typeof color === 'number') shown.dye = color & 0xffffff
+  const trim = component('trim')
+  const material = trim?.material?.materialId ?? trim?.material
+  const pattern = trim?.pattern?.patternId ?? trim?.pattern
+  if (typeof material === 'number' && typeof pattern === 'number') shown.trim = { material, pattern }
+  const projectiles = component('charged_projectiles')?.projectiles
+  if (projectiles?.length > 0) shown.charged = registry?.items[projectiles[0].itemId]?.name === 'firework_rocket' ? 'rocket' : 'arrow'
+  else if (item.name === 'crossbow' && item.nbt?.value?.Charged?.value) shown.charged = 'arrow'
+  return Object.keys(shown).length > 1 ? shown : item.name
+}
+
 // What an entity holds and wears, by mineflayer's slots (0 main hand, 1 off hand, 2 feet, 3 legs,
-// 4 chest, 5 head): item names, null for an empty slot. Undefined for an entity with nothing on.
-function entityEquipment (entity) {
+// 4 chest, 5 head): items as shownItem has them. Undefined for an entity with nothing on.
+function entityEquipment (registry, entity) {
   if (!entity.equipment || !entity.equipment.some(Boolean)) return undefined
-  return Array.from({ length: 6 }, (_, slot) => entity.equipment[slot]?.name ?? null)
+  return Array.from({ length: 6 }, (_, slot) => shownItem(entity.equipment[slot], registry))
+}
+
+/**
+ * The name tag over an entity as the game words it, for viewer/lib/nameTag.js: { text: runs, below?: runs },
+ * or null for none. A player's is their name in their team's prefix, suffix and colour
+ * (PlayerTeam.formatNameForTeam), with the score under names where the server shows one; anything else has
+ * one when it was given a name that always shows.
+ */
+function entityNameTag (bot, entity) {
+  if (entity.username !== undefined) {
+    const team = bot.teamMap?.[entity.username]
+    if (team && !showsName(team, bot.teamMap?.[bot.username])) return null
+    const color = textColor(typeof team?.color === 'object' ? team.color?.name : team?.color)
+    const style = color === undefined ? {} : { color }
+    const tag = { text: [...componentRuns(json(team?.prefix), style), { text: entity.username, ...style }, ...componentRuns(json(team?.suffix), style)] }
+    const score = bot.scoreboard?.belowName
+    if (score) {
+      const value = score.itemsMap?.[entity.username]?.value ?? 0
+      tag.below = [{ text: `${value} ` }, ...componentRuns(typeof score.title === 'string' ? score.title : json(score.title))]
+    }
+    return tag
+  }
+  const keys = bot.registry?.entitiesByName?.[entity.name]?.metadataKeys
+  if (!keys || !entity.metadata) return undefined
+  const name = entity.metadata[keys.indexOf('custom_name')]
+  if (name === undefined || name === null || !entity.metadata[keys.indexOf('custom_name_visible')]) return null
+  const text = componentRuns(name)
+  return text.length > 0 ? { text } : null
+}
+
+// prismarine-chat's messages keep the component they were made from
+const json = (message) => message?.json ?? message
+
+// LivingEntityRenderer.shouldShowName, by the team's name tag visibility and the viewer's own team
+function showsName (team, mine) {
+  switch (String(team.nameTagVisibility).replace(/_/g, '').toLowerCase()) {
+    case 'never': return false
+    case 'hideforotherteams': return !mine || mine.team === team.team
+    case 'hideforownteam': return !mine || mine.team !== team.team
+    default: return true
+  }
+}
+
+// Everything a viewer is told of an entity when it first sees it
+function entityDescription (bot, e) {
+  return { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...entityLook(bot.registry, e), equipment: e === bot.entity ? ownEquipment(bot) : entityEquipment(bot.registry, e), nameTag: entityNameTag(bot, e), ...playerSkin(bot, e) }
+}
+
+// The bot's own equipment: the server does not send a player what it wears itself, it is in its inventory
+function ownEquipment (bot) {
+  const slots = bot.inventory?.slots ?? []
+  return [bot.heldItem, slots[45], slots[8], slots[7], slots[6], slots[5]].map(item => shownItem(item, bot.registry))
 }
 
 // The section indexes (0 = the lowest section of the world) a light packet carries data for.
@@ -97,9 +170,11 @@ class WorldView extends EventEmitter {
   //   relight: false       - do not relight the bot's world around block changes
   //   lightPackets: true   - forward the server's light packets as they are ('lightPacket') instead of
   //                          re-sending the whole column ('lightUpdate')
+  // and for one that sees the bot from outside:
+  //   self: true           - send the bot itself too, as the entity it is
   constructor (world, viewDistance, position = new Vec3(0, 0, 0), emitter = null, options = {}) {
     super()
-    this.options = { blockEntities: true, relight: true, lightPackets: false, ...options }
+    this.options = { blockEntities: true, relight: true, lightPackets: false, self: false, ...options }
     this.world = world
     this.viewDistance = viewDistance
     this.loadedChunks = {}
@@ -114,6 +189,8 @@ class WorldView extends EventEmitter {
 
     this.listeners = {}
     this.lightListeners = {}
+    this.packetListeners = {}
+    this.forgetSelf = {}
     this.emitter.on('mouseClick', async (click) => {
       const ori = new Vec3(click.origin.x, click.origin.y, click.origin.z)
       const dir = new Vec3(click.direction.x, click.direction.y, click.direction.z)
@@ -125,26 +202,33 @@ class WorldView extends EventEmitter {
 
   listenToBot (bot) {
     const worldView = this
+    const hidden = (e) => e === bot.entity && !worldView.options.self
+    const send = (entity) => worldView.emitter.emit('entity', entity)
+    const sendNames = () => {
+      for (const e of Object.values(bot.entities)) if (e && !hidden(e) && e.username !== undefined) send({ id: e.id, nameTag: entityNameTag(bot, e) })
+    }
     this.listeners[bot.username] = {
       // 'move': botPosition,
       entitySpawn: function (e) {
-        if (e === bot.entity) return
-        worldView.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...entityLook(bot.registry, e), equipment: entityEquipment(e), ...playerSkin(bot, e) })
+        if (hidden(e)) return
+        send(entityDescription(bot, e))
       },
       entityUpdate: function (e) {
         const itemName = droppedItemName(bot.registry, e)
         if (itemName !== undefined) worldView.emitter.emit('entity', { id: e.id, pos: e.position, itemName })
-        else if (e !== bot.entity && e.name !== 'item') {
+        else if (!hidden(e) && e.name !== 'item') {
           // (metadata arrives after the spawn, and changes: a sheep is shorn, a frame is given an item)
           const look = entityLook(bot.registry, e)
-          if (look.meta && (Object.keys(look.meta).length > 0 || look.frameItem !== undefined)) worldView.emitter.emit('entity', { id: e.id, ...look })
+          const nameTag = entityNameTag(bot, e)
+          if (nameTag !== undefined) look.nameTag = nameTag
+          if ((look.meta && Object.keys(look.meta).length > 0) || look.frameItem !== undefined || look.nameTag) send({ id: e.id, ...look })
         }
       },
       entityMoved: function (e) {
         worldView.emitter.emit('entity', { id: e.id, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw })
       },
       entityEquip: function (e) {
-        if (e !== bot.entity) worldView.emitter.emit('entity', { id: e.id, equipment: Array.from({ length: 6 }, (_, slot) => e.equipment[slot]?.name ?? null) })
+        if (e !== bot.entity) send({ id: e.id, equipment: Array.from({ length: 6 }, (_, slot) => shownItem(e.equipment[slot], bot.registry)) })
       },
       entityAttach: function (e) {
         worldView.emitter.emit('entity', { id: e.id, riding: true })
@@ -153,7 +237,21 @@ class WorldView extends EventEmitter {
         worldView.emitter.emit('entity', { id: e.id, riding: false })
       },
       entityHurt: function (e) {
-        worldView.emitter.emit('entity', { id: e.id, hurt: true })
+        send({ id: e.id, hurt: true })
+      },
+      entityDead: function (e) {
+        send({ id: e.id, dead: true })
+      },
+      // (a name tag goes by its player's team and, under it, the score)
+      teamCreated: sendNames,
+      teamRemoved: sendNames,
+      teamUpdated: sendNames,
+      teamMemberAdded: sendNames,
+      teamMemberRemoved: sendNames,
+      // (mineflayer says so before it has put it there)
+      scoreboardPosition: () => setImmediate(sendNames),
+      scoreUpdated: (scoreboard) => {
+        if (scoreboard === bot.scoreboard?.belowName) sendNames()
       },
       entityGone: function (e) {
         worldView.emitter.emit('entity', { id: e.id, delete: true })
@@ -219,11 +317,60 @@ class WorldView extends EventEmitter {
       bot._client.on('update_light', this.lightListeners[bot.username])
     }
 
+    if (bot._client) {
+      const packets = this.packetListeners[bot.username] = {
+        // ClientboundAnimatePacket: 0 a swing of the main hand, 3 of the other (mineflayer has a name for
+        // the first alone)
+        animation: ({ entityId, animation }) => {
+          if ((animation === 0 || animation === 3) && bot.entities[entityId] && !hidden(bot.entities[entityId])) send({ id: entityId, swing: animation === 0 ? 'main' : 'off' })
+        },
+        // Something a block does (a chest opened, a bell rung): which and how is the client's to know
+        // (viewer/lib/blockAnimations.js)
+        block_action: ({ location, byte1, byte2 }) => {
+          worldView.emitter.emit('blockAction', { pos: { x: location.x, y: location.y, z: location.z }, action: byte1, param: byte2 })
+        }
+      }
+      for (const [name, listener] of Object.entries(packets)) bot._client.on(name, listener)
+    }
+
+    if (this.options.self) this.listenToSelf(bot, send)
+
     for (const id in bot.entities) {
       const e = bot.entities[id]
-      if (e && e !== bot.entity) {
-        this.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...entityLook(bot.registry, e), equipment: entityEquipment(e), ...playerSkin(bot, e) })
+      if (e && !hidden(e)) send(entityDescription(bot, e))
+    }
+  }
+
+  // What the server tells everyone of the bot but the bot itself: where it goes, what it has on and holds,
+  // the swings of its arm and whether it sneaks
+  listenToSelf (bot, send) {
+    const id = () => bot.entity.id
+    const moved = () => send({ id: id(), pos: bot.entity.position, pitch: bot.entity.pitch, yaw: bot.entity.yaw })
+    const dressed = () => send({ id: id(), equipment: ownEquipment(bot) })
+    // (back from the dead, or in another world: a body of its own, the old one gone)
+    let shown = id()
+    const again = () => {
+      send({ id: shown, delete: true })
+      shown = id()
+      send(entityDescription(bot, bot.entity))
+    }
+    Object.assign(this.listeners[bot.username], { move: moved, heldItemChanged: dressed, spawn: again })
+    bot.on('move', moved)
+    bot.on('heldItemChanged', dressed)
+    bot.on('spawn', again)
+    bot.inventory?.on?.('updateSlot', dressed)
+    // (there is no event for what the bot does itself: the packet it sends is one)
+    const client = bot._client
+    const write = client?.write
+    if (write) {
+      client.write = function (name, params) {
+        if (name === 'arm_animation') send({ id: id(), swing: params?.hand === 1 ? 'off' : 'main' })
+        return write.apply(client, arguments)
       }
+    }
+    this.forgetSelf[bot.username] = () => {
+      bot.inventory?.removeListener?.('updateSlot', dressed)
+      if (write) client.write = write
     }
   }
 
@@ -262,6 +409,10 @@ class WorldView extends EventEmitter {
       bot._client.removeListener('update_light', this.lightListeners[bot.username])
       delete this.lightListeners[bot.username]
     }
+    for (const [name, listener] of Object.entries(this.packetListeners[bot.username] ?? {})) bot._client.removeListener(name, listener)
+    delete this.packetListeners[bot.username]
+    this.forgetSelf[bot.username]?.()
+    delete this.forgetSelf[bot.username]
     for (const [evt, listener] of Object.entries(this.listeners[bot.username])) {
       bot.removeListener(evt, listener)
     }
@@ -375,4 +526,4 @@ class WorldView extends EventEmitter {
   }
 }
 
-module.exports = { defaultSkin, WorldView, lightSections }
+module.exports = { shownItem, entityNameTag, defaultSkin, WorldView, lightSections }

@@ -82,12 +82,39 @@ function installShading (THREE) {
     '#endif'
   ].join('\n')
 
+  // entity.fsh: what is hurt is mixed with the overlay texture's red (OverlayTexture) after its own light
+  // and before the lightmap, which the red takes too. `mcOverlay` is that red, already in the lightmap's
+  // light, and how much of it there is (hurtOverlay below); all nought, as it is unless set, changes nothing.
+  const lambert = THREE.ShaderLib.lambert
+  if (!lambert.fragmentShader.includes('mcOverlay')) {
+    lambert.fragmentShader = 'uniform vec4 mcOverlay;\n' + lambert.fragmentShader.replace('#include <fog_fragment>',
+      'gl_FragColor.rgb = gl_FragColor.rgb * ( 1.0 - mcOverlay.a ) + mcOverlay.rgb;\n\t#include <fog_fragment>')
+  }
+
   // every material carries the environmental ramp; a material with a hook of its own calls
   // attachFogUniforms from it
   THREE.Material.prototype.onBeforeCompile = function (shader) {
     attachFogUniforms(shader)
+    // (a uniform of the material's own, since each entity is hurt for itself)
+    if (this.isMeshLambertMaterial) {
+      if (!this.userData.overlay) this.userData.overlay = { value: new THREE.Vector4(0, 0, 0, 0) }
+      shader.uniforms.mcOverlay = this.userData.overlay
+    }
   }
   return fogUniforms
+}
+
+// OverlayTexture: the red of being hurt is 0xB2FF0000, laid on as `mix(overlay.rgb, color.rgb, overlay.a)`
+const HURT_SHARE = 1 - 178 / 255
+
+// Redden a material, or stop: `light` is the lightmap's colour where its entity stands
+function hurtOverlay (THREE, material, hurt, light = [1, 1, 1]) {
+  if (!material.isMeshLambertMaterial) return
+  if (!material.userData.overlay) {
+    if (!hurt) return
+    material.userData.overlay = { value: new THREE.Vector4(0, 0, 0, 0) }
+  }
+  material.userData.overlay.value.set(hurt ? HURT_SHARE * light[0] : 0, 0, 0, hurt ? HURT_SHARE : 0)
 }
 
 // Give a shader being compiled the shared fog uniforms (for a material's own onBeforeCompile)
@@ -95,4 +122,4 @@ function attachFogUniforms (shader) {
   shader.uniforms.mcFogEnv = fogUniforms.mcFogEnv
 }
 
-module.exports = { installShading, attachFogUniforms, fogUniforms, entityLight, fogValue }
+module.exports = { hurtOverlay, HURT_SHARE, installShading, attachFogUniforms, fogUniforms, entityLight, fogValue }

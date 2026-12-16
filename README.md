@@ -27,6 +27,9 @@ screenshots of the real client (`test/screenshots`). Beside upstream's features 
 - **Light and terrain as the game draws them.** Per-face block and sky light through the game's lightmap,
   smooth lighting as its ambient occlusion works it out, relighting around block changes, fluids, block
   model details, atlas sampling, cut-out and blended layers (the list under "Drawn as the game draws it").
+- **What entities do, wear and hold.** Armour (dyed, trimmed, on young and old), items in the hands and on
+  the head, the swing of an arm, the red of being hurt, idle arms, name tags in the game's font, and blocks
+  that move: chests, shulker boxes, bells, pots, the enchanting table's book.
 - **A headless renderer process.** `lib/renderProcess.js` renders beside a bot without holding up its
   event loop, and answers frames as PNG or JPEG ("Rendering beside a bot without slowing it").
 - **The web viewer gets the same data.** `mineflayer(bot, { ...readGameData(dir) })` serves the models file
@@ -53,6 +56,9 @@ npm run game-data -- 26.1.2        # the day and moon timelines, dimension types
 cd test/screenshots && npm install && npm run shots -- models
                                    # the game's own models, written by the real client: game-data/26.1.2/models.json
 ```
+
+Run the second again after an update of the viewer that says so: it warns of a models file of an older format
+(players' models, armour and held items need the current one).
 
 The second needs what the screenshot tests need (a JDK 25, `xvfb-run`; `test/screenshots/README.md`).
 `readGameData(dir)` reads such a folder into the options `mineflayer(bot, options)` and the renderer
@@ -219,7 +225,8 @@ and later); they are not shipped here. `moonPhase` is a phase name (`moonPhaseAt
 moves the clouds and the rain. Without a timeline the scene stays at constant daylight. `fogDistance` is the
 render distance in blocks. More options, for matching a particular client: `flat` (a superflat world),
 `waterVision` (0..1, how far the eyes have adapted under water), `smoothLighting: false`, `clouds: false`,
-`nameTags: false`, `animationTicks` and `weatherTicks` (hold animated textures, and the rain, at a tick).
+`nameTags: false`, `hold` (with `animationTicks`: the moment of their animations everything is held at, such as
+`{ attack: 0.4, hurt: true, age: 20, walk: [2, 1], lid: 0.5 }`; `test/screenshots/src/manifest.ts` lists them), `animationTicks` and `weatherTicks` (hold animated textures, and the rain, at a tick).
 
 `viewer.setBiomes(table)` gives each biome its own colours: `biomeTable(biomes, colorMaps)` from
 `viewer/lib/biomes.js` makes the table from the game's biome files (`data/minecraft/worldgen/biome/*.json`)
@@ -268,14 +275,34 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   item frames, paintings, boats, minecarts with their loads, experience orbs; banners, heads, bells,
   pots, hanging signs, lecterns' and enchanting tables' books, beds, chests, signs, shulker boxes;
   dropped items and items in frames under the game's pose for that display (a dropped item turned by
-  its spin alone, never by the entity's yaw, as `ItemEntityRenderer` has it); armour on whoever wears it.
+  its spin alone, never by the entity's yaw, as `ItemEntityRenderer` has it).
   All under the game's two fixed lights (`light.glsl`) and the lightmap where they stand.
-  Without the file: an older built-in set of entity shapes; beds, chests, signs and shulker boxes
+  Without the file: an older built-in set of entity shapes (which walk, strike and redden, but wear and hold
+  nothing); beds, chests, signs and shulker boxes
   written out from the game's model definitions (`viewer/lib/javaModel.js`); a block item drawn from
   the block's own model, each face with its texture and turn, at the scale of `models/block/block.json`
   (tinted faces, a grass block's top and side overlay, stay untinted: the item's tint is in the file).
   Entities are not drawn beyond the distance the game draws them to (`Entity.shouldRenderAtSqrDistance`:
   a dropped item is gone at 16 blocks), which the file gives per type.
+- **Players**, from the same file: the model of either arm width in the player's own skin and cape, showing
+  the second layers they show, posed as `HumanoidModel.setupAnim` poses them (`viewer/lib/humanoid.js`, held
+  against 400 poses the real client worked out: `test/fixtures/playerPoses.json`): the look, the walk,
+  sneaking, riding, idle arms that sway, and what the arms do with a bow, a crossbow, a shield, a trident, a
+  spyglass, a horn, a brush or a spear. The body comes round after the head as it does in the game.
+- **Armour and held items** (`viewer/lib/wearing.js`): each wearer's own armour model as its renderer has it,
+  in its material's pictures, dyed leather, trims, elytra; heads and blocks on the head; items in either hand
+  in the game's pose for it, at the stage of being used they are at (a bow drawn, a crossbow loaded). A mob
+  about to strike has its arms up. The web viewer shows the bot itself that way too.
+- **Strikes, hurt and death** (`viewer/lib/living.js`, the client's own clocks): the arm swings for six ticks
+  (a spear's thrust for its own time), what is hurt is red for ten (`OverlayTexture`; its armour is not), and
+  the dead fall over.
+- **Blocks that move** (`viewer/lib/blockAnimations.js`), from the server's block events: the lids of chests
+  (both halves of a double one) and shulker boxes, bells, decorated pots, and the enchanting table's book,
+  which opens to whoever is near.
+- **Name tags** (`viewer/lib/nameTag.js`, `gameFont.js`): the game's font and styles on its dark panel, faint
+  through walls and full in front of them, in the team's colour, prefix and suffix and by its visibility,
+  the score under the name within ten blocks; fainter and not through walls for someone sneaking; none
+  beyond 64 blocks. Mobs with a name that always shows have one too.
 - **Light follows the world.** The server sends light only for chunks on the edge of view; elsewhere the
   game client relights around a block change itself, and so does the viewer (`viewer/lib/lighting.js`).
 - **Weather.** Rain and thunder grey the sky and dim the light (`WeatherAttributes`); rain and snow are
@@ -286,10 +313,12 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
 Players without skin data wear the game's default skin for their UUID (`DefaultPlayerSkin`), at the game's
 15/16 scale, their heads nodding with their pitch.
 
-Known to differ from the game: the player's model (the built-in one; with it, held items, and armour on
-players), held items of mobs, what an entity's or a block entity's own data adds (the text on signs,
-banner patterns, the items on a campfire, a tropical fish's pattern), name tags (a plain label; the
-game's has a background and its own font), thunder flashes and lightning, particles (rain splashes among
+Known to differ from the game: the glint of enchanted things; swimming, gliding and sleeping players (they
+stand), a cape's flutter, a spear's charge; armour, saddles and carpets on animals; invisible entities (drawn
+all the same), fire on what burns; the haste or fatigue of a swing; characters the game takes from GNU Unifont
+(written in a font of the machine's); what an entity's or a block entity's own data adds (the text on signs,
+banner and shield patterns, the skin on a player's head, the items on a campfire, a tropical fish's pattern),
+thunder flashes and lightning, particles (rain splashes among
 them), mipmaps (the game's default has them; the comparison is made without), the weighted blend of
 smooth light on faces that cover part of a block's side, Fancy clouds (the viewer's are Fast, one flat
 layer), and the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order; the

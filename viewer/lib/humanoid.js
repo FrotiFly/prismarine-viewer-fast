@@ -1,0 +1,223 @@
+// How the game poses a player's model (Minecraft 26.1.2, net.minecraft.client.model.HumanoidModel.setupAnim
+// with AnimationUtils, SpearAnimations and PlayerModel): the look, the walk, a swing of the arm, what the
+// hands do with what they hold, sneaking, riding, and the sway of idle arms. Mobs do not come through here:
+// the models file says how their parts move (gameModels.js).
+//
+// Plain numbers in, plain numbers out: angles in radians, places in the model's sixteenths, all in the
+// game's own model space (y down), which the models file's parts are in too.
+// test/humanoid.test.js holds it against poses the real client worked out (test/fixtures/playerPoses.json).
+const PI = Math.PI
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
+const lerp = (by, from, to) => from + by * (to - from)
+
+// HumanoidModel.ArmPose: whether the pose takes both arms, and whether it sets the other arm as well
+const TWO_HANDED = new Set(['BOW_AND_ARROW', 'CROSSBOW_CHARGE', 'CROSSBOW_HOLD'])
+const POSES_OTHER_ARM = new Set(['BOW_AND_ARROW', 'THROW_TRIDENT', 'CROSSBOW_CHARGE', 'CROSSBOW_HOLD', 'SPEAR'])
+
+// Where the parts are before anything moves them (HumanoidModel.createMesh's PartPoses)
+const REST = { head: [0, 0, 0], body: [0, 0, 0], right_arm: [-5, 2, 0], left_arm: [5, 2, 0], right_leg: [-1.9, 12, 0], left_leg: [1.9, 12, 0] }
+
+// The part of `time` that lies between `start` and `end`, 0..1 (SpearAnimations.progress)
+const progress = (time, start, end) => clamp((time - start) / (end - start), 0, 1)
+// net.minecraft.util.Ease
+const outQuart = (x) => 1 - Math.pow(1 - x, 4)
+const inQuad = (x) => x * x
+const inOutSine = (x) => -(Math.cos(PI * x) - 1) / 2
+const inOutExpo = (x) => x === 0 ? 0 : x === 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2
+
+/**
+ * The pose of each part: { head, body, right_arm, left_arm, right_leg, left_leg }, each
+ * [x, y, z, xRot, yRot, zRot]. `state` (HumanoidRenderState, all optional):
+ *   headYaw, headPitch     the head's yaw less the body's, and its pitch (positive down)
+ *   walkPos, walkSpeed     walkAnimationPos, walkAnimationSpeed
+ *   age                    ageInTicks
+ *   attackTime, attackArm  0..1 through a swing, and 'right' or 'left'; swing 'STAB' for a spear's
+ *   rightPose, leftPose    HumanoidModel.ArmPose by name
+ *   using, useHand, mainArm, useTicks, chargeTicks   an item in use: in the 'main' or 'off' hand, for how
+ *                          long, and how long a crossbow takes to load
+ *   crouching, riding
+ */
+function humanoidPose (state = {}) {
+  const {
+    headYaw = 0, headPitch = 0, walkPos = 0, walkSpeed = 0, age = 0, attackTime = 0, attackArm = 'right', swing = 'WHACK',
+    rightPose = 'EMPTY', leftPose = 'EMPTY', using = false, useHand = 'main', mainArm = 'right', useTicks = 0, chargeTicks = 25,
+    crouching = false, riding = false
+  } = state
+  const pose = {}
+  for (const [name, [x, y, z]] of Object.entries(REST)) pose[name] = { x, y, z, xRot: 0, yRot: 0, zRot: 0 }
+  const { head, body, right_arm: rightArm, left_arm: leftArm, right_leg: rightLeg, left_leg: leftLeg } = pose
+
+  head.xRot = headPitch
+  head.yRot = headYaw
+  const stride = walkPos * 0.6662
+  rightArm.xRot = Math.cos(stride + PI) * walkSpeed
+  leftArm.xRot = Math.cos(stride) * walkSpeed
+  rightLeg.xRot = Math.cos(stride) * 1.4 * walkSpeed
+  leftLeg.xRot = Math.cos(stride + PI) * 1.4 * walkSpeed
+  rightLeg.yRot = 0.005
+  leftLeg.yRot = -0.005
+  rightLeg.zRot = 0.005
+  leftLeg.zRot = -0.005
+  if (riding) {
+    rightArm.xRot -= PI / 5
+    leftArm.xRot -= PI / 5
+    Object.assign(rightLeg, { xRot: -1.4137167, yRot: PI / 10, zRot: 0.07853982 })
+    Object.assign(leftLeg, { xRot: -1.4137167, yRot: -PI / 10, zRot: -0.07853982 })
+  }
+
+  // poseRightArm and poseLeftArm: `side` is 1 for the right arm, -1 for the left
+  const poseArm = (side) => {
+    const arm = side > 0 ? rightArm : leftArm
+    const other = side > 0 ? leftArm : rightArm
+    switch (side > 0 ? rightPose : leftPose) {
+      case 'EMPTY':
+        arm.yRot = 0
+        break
+      case 'ITEM':
+        arm.xRot = arm.xRot * 0.5 - PI / 10
+        arm.yRot = 0
+        break
+      case 'BLOCK':
+        arm.xRot = arm.xRot * 0.5 - 0.9424779 + clamp(head.xRot, -PI * 4 / 9, 0.43633232)
+        arm.yRot = -side * PI / 6 + clamp(head.yRot, -PI / 6, PI / 6)
+        break
+      case 'BOW_AND_ARROW':
+        arm.yRot = -side * 0.1 + head.yRot
+        other.yRot = side * 0.5 + head.yRot
+        arm.xRot = other.xRot = -PI / 2 + head.xRot
+        break
+      case 'THROW_TRIDENT':
+        arm.xRot = arm.xRot * 0.5 - PI
+        arm.yRot = 0
+        break
+      case 'CROSSBOW_CHARGE': {
+        const loaded = clamp(useTicks, 0, chargeTicks) / chargeTicks
+        arm.yRot = -side * 0.8
+        arm.xRot = -0.97079635
+        other.yRot = side * lerp(loaded, 0.4, 0.85)
+        other.xRot = lerp(loaded, arm.xRot, -PI / 2)
+        break
+      }
+      case 'CROSSBOW_HOLD':
+        arm.yRot = -side * 0.3 + head.yRot
+        other.yRot = side * 0.6 + head.yRot
+        arm.xRot = -PI / 2 + head.xRot + 0.1
+        other.xRot = -1.5 + head.xRot
+        break
+      case 'SPYGLASS':
+        arm.xRot = clamp(head.xRot - 1.9198622 - (crouching ? PI / 12 : 0), -2.4, 3.3)
+        arm.yRot = head.yRot - side * PI / 12
+        break
+      case 'TOOT_HORN':
+        arm.xRot = clamp(head.xRot, -1.2, 1.2) - 1.4835298
+        arm.yRot = head.yRot - side * PI / 6
+        break
+      case 'BRUSH':
+        arm.xRot = arm.xRot * 0.5 - PI / 5
+        arm.yRot = 0
+        break
+      case 'SPEAR':
+        // (SpearAnimations.thirdPersonHandUse: a spear held ready; its charge is not drawn)
+        arm.yRot = clamp(-0.1 * side + head.yRot, -PI / 3, PI / 3)
+        arm.xRot = clamp(-PI / 2 + head.xRot + 0.8, -PI * 2 / 3, PI / 6)
+    }
+  }
+  const rightHanded = mainArm === 'right'
+  // The arm that is posed first may pose the other one too: the one using an item, else (as the game has
+  // it) the left unless the off hand's pose needs two hands, the other way round for the left-handed
+  const rightFirst = using ? (useHand === 'main') === rightHanded : rightHanded === TWO_HANDED.has(rightHanded ? leftPose : rightPose)
+  if (rightFirst) {
+    poseArm(1)
+    if (!POSES_OTHER_ARM.has(rightPose)) poseArm(-1)
+  } else {
+    poseArm(-1)
+    if (!POSES_OTHER_ARM.has(leftPose)) poseArm(1)
+  }
+
+  if (attackTime > 0) {
+    // setupAttackAnimation
+    body.yRot = Math.sin(Math.sqrt(attackTime) * PI * 2) * 0.2 * (attackArm === 'left' ? -1 : 1)
+    rightArm.z = Math.sin(body.yRot) * 5
+    rightArm.x = -Math.cos(body.yRot) * 5
+    leftArm.z = -Math.sin(body.yRot) * 5
+    leftArm.x = Math.cos(body.yRot) * 5
+    const arm = attackArm === 'left' ? leftArm : rightArm
+    if (swing === 'STAB') {
+      // (SpearAnimations.thirdPersonAttackHand takes the body's turn off the arms again)
+      const thrust = 90 * inOutSine(progress(attackTime, 0, 0.05)) - 120 * inQuad(progress(attackTime, 0.05, 0.2)) + 30 * inOutExpo(progress(attackTime, 0.4, 1))
+      arm.xRot += thrust * PI / 180
+    } else {
+      rightArm.yRot += body.yRot
+      leftArm.yRot += body.yRot
+      leftArm.xRot += body.yRot
+      if (swing === 'WHACK') {
+        const reach = Math.sin(attackTime * PI)
+        arm.xRot -= Math.sin(outQuart(attackTime) * PI) * 1.2 + reach * -(head.xRot - 0.7) * 0.75
+        arm.yRot += body.yRot * 2
+        arm.zRot += reach * -0.4
+      }
+    }
+  }
+
+  if (crouching) {
+    body.xRot = 0.5
+    rightArm.xRot += 0.4
+    leftArm.xRot += 0.4
+    rightLeg.z += 4
+    leftLeg.z += 4
+    head.y += 4.2
+    body.y += 3.2
+    leftArm.y += 3.2
+    rightArm.y += 3.2
+  }
+
+  if (rightPose !== 'SPYGLASS') sway(rightArm, age, 1)
+  if (leftPose !== 'SPYGLASS') sway(leftArm, age, -1)
+  return pose
+}
+
+// AnimationUtils.bobModelPart: what keeps the arms of someone standing about from standing still
+function sway (arm, age, side) {
+  const [xRot, zRot] = armSway(age)
+  arm.xRot += side * xRot
+  arm.zRot += side * zRot
+}
+
+// The rotation about x and z that a right arm's sway adds at an age in ticks (a left arm's is the negative)
+function armSway (age) {
+  return [Math.sin(age * 0.067) * 0.05, Math.cos(age * 0.09) * 0.05 + 0.05]
+}
+
+// How an item in a hand stands out from where the hand holds it while a spear is thrust
+// (SpearAnimations.thirdPersonAttackItem): { tilt (radians about x, around [0, -0.125, 0.125]), reach (blocks along y) }
+function spearThrust (attackTime, forward = 0) {
+  if (!(attackTime > 0)) return { tilt: 0, reach: 0 }
+  const out = inQuad(progress(attackTime, 0.05, 0.2)) - inOutExpo(progress(attackTime, 0.4, 1))
+  return { tilt: -70 * out * PI / 180, reach: forward * out }
+}
+
+/**
+ * What an arm does with what its hand holds (AvatarRenderer.getArmPose): an ArmPose by name.
+ * `item`: the item's name or null; `using`: whether this hand is using it; `charged`: a loaded crossbow;
+ * `swinging`: whether the player is in the middle of a swing.
+ */
+function armPose (item, { using = false, charged = false, swinging = false } = {}) {
+  if (!item) return 'EMPTY'
+  if (!swinging && item === 'crossbow' && charged) return 'CROSSBOW_HOLD'
+  if (using && USE_POSES[item]) return USE_POSES[item]
+  return /_spear$/.test(item) ? 'SPEAR' : 'ITEM'
+}
+
+// ItemStack.getUseAnimation of the items whose use has an arm pose (the sword blocks in versions before 1.9)
+const USE_POSES = { shield: 'BLOCK', bow: 'BOW_AND_ARROW', trident: 'THROW_TRIDENT', crossbow: 'CROSSBOW_CHARGE', spyglass: 'SPYGLASS', goat_horn: 'TOOT_HORN', brush: 'BRUSH' }
+
+// The arm poses of both arms (AvatarRenderer.getArmPose for the two hands: a two-handed pose of the main
+// hand leaves the other one merely holding what it holds)
+function armPoses ({ main = null, off = null, mainArm = 'right', usingHand, charged = {}, swinging = false } = {}) {
+  const mainPose = armPose(main, { using: usingHand === 'main', charged: charged.main, swinging })
+  let offPose = armPose(off, { using: usingHand === 'off', charged: charged.off, swinging })
+  if (TWO_HANDED.has(mainPose)) offPose = off ? 'ITEM' : 'EMPTY'
+  return mainArm === 'right' ? { rightPose: mainPose, leftPose: offPose } : { rightPose: offPose, leftPose: mainPose }
+}
+
+module.exports = { humanoidPose, armPoses, armSway, spearThrust, REST }
