@@ -3,7 +3,8 @@
 These tests hold the viewer against the real Minecraft 26.1.2 client: both draw the same views of the
 same world, and each of the viewer's pictures is compared with the game's screenshot of that view. The
 game's screenshots (the references) are taken on your machine by the real client and kept under `work/`;
-they contain Mojang's textures and are never committed.
+they contain Mojang's textures and are never committed. (The few in the
+repository's README, `docs/comparison/`, are small copies for illustration.)
 
 ```bash
 cd test/screenshots && npm install

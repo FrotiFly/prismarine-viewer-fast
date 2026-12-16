@@ -11,7 +11,31 @@ Web based viewer for servers and bots
 
 [![Try it on gitpod](https://img.shields.io/badge/try-on%20gitpod-brightgreen.svg)](https://gitpod.io/#https://github.com/PrismarineJS/prismarine-viewer)
 
-[<img src="https://prismarinejs.github.io/prismarine-viewer/test_1.18.1.png" alt="viewer" width="300">](https://prismarinejs.github.io/prismarine-viewer/)
+## The real game, this fork and the original, side by side
+
+| Minecraft 26.1.2 | This fork | Original prismarine-viewer |
+|:---:|:---:|:---:|
+| <img src="docs/comparison/armour-game.jpg" width="280" alt="Players: skins, armour, trims, held items, sneaking, blocking (Minecraft)"> | <img src="docs/comparison/armour-fork.jpg" width="280" alt="Players: skins, armour, trims, held items, sneaking, blocking (this fork)"> | <img src="docs/comparison/armour-original.jpg" width="280" alt="Players: skins, armour, trims, held items, sneaking, blocking (original prismarine-viewer)"> |
+| **Players**: skins, armour, trims, held items, sneaking, blocking | | |
+| <img src="docs/comparison/mobs-game.jpg" width="280" alt="Mobs in armour, mid-swing (Minecraft)"> | <img src="docs/comparison/mobs-fork.jpg" width="280" alt="Mobs in armour, mid-swing (this fork)"> | <img src="docs/comparison/mobs-original.jpg" width="280" alt="Mobs in armour, mid-swing (original prismarine-viewer)"> |
+| **Mobs** in armour, mid-swing | | |
+| <img src="docs/comparison/chests-game.jpg" width="280" alt="Chests opening (and pots behind them) (Minecraft)"> | <img src="docs/comparison/chests-fork.jpg" width="280" alt="Chests opening (and pots behind them) (this fork)"> | <img src="docs/comparison/chests-original.jpg" width="280" alt="Chests opening (and pots behind them) (original prismarine-viewer)"> |
+| **Chests** opening (and pots behind them) | | |
+| <img src="docs/comparison/underwater-game.jpg" width="280" alt="Water, sea plants and fog (Minecraft)"> | <img src="docs/comparison/underwater-fork.jpg" width="280" alt="Water, sea plants and fog (this fork)"> | <img src="docs/comparison/underwater-original.jpg" width="280" alt="Water, sea plants and fog (original prismarine-viewer)"> |
+| **Water**, sea plants and fog | | |
+| <img src="docs/comparison/torchlight-game.jpg" width="280" alt="Light from a torch, smooth shading, a bed and a chest (Minecraft)"> | <img src="docs/comparison/torchlight-fork.jpg" width="280" alt="Light from a torch, smooth shading, a bed and a chest (this fork)"> | <img src="docs/comparison/torchlight-original.jpg" width="280" alt="Light from a torch, smooth shading, a bed and a chest (original prismarine-viewer)"> |
+| **Light** from a torch, smooth shading, a bed and a chest | | |
+| <img src="docs/comparison/dusk-game.jpg" width="280" alt="Dusk in a village (Minecraft)"> | <img src="docs/comparison/dusk-fork.jpg" width="280" alt="Dusk in a village (this fork)"> | <img src="docs/comparison/dusk-original.jpg" width="280" alt="Dusk in a village (original prismarine-viewer)"> |
+| **Dusk** in a village | | |
+| <img src="docs/comparison/rain-game.jpg" width="280" alt="Rain at the edge of a forest (Minecraft)"> | <img src="docs/comparison/rain-fork.jpg" width="280" alt="Rain at the edge of a forest (this fork)"> | <img src="docs/comparison/rain-original.jpg" width="280" alt="Rain at the edge of a forest (original prismarine-viewer)"> |
+| **Rain** at the edge of a forest | | |
+| <img src="docs/comparison/names-game.jpg" width="280" alt="Name tags, default skins, sneaking (Minecraft)"> | <img src="docs/comparison/names-fork.jpg" width="280" alt="Name tags, default skins, sneaking (this fork)"> | <img src="docs/comparison/names-original.jpg" width="280" alt="Name tags, default skins, sneaking (original prismarine-viewer)"> |
+| **Name tags**, default skins, sneaking | | |
+
+The same views of the same world: the first column is the real Minecraft client, the last is upstream's
+master (`8a3ce60`) with the same 26.1 textures. What moves is held at one moment in the first two (upstream
+has no such setting, nor the animations). `test/screenshots` takes such pictures of some 760 views and
+measures the difference.
 
 Supports versions 1.8.8, 1.9.4, 1.10.2, 1.11.2, 1.12.2, 1.13.2, 1.14.4, 1.15.2, 1.16.1, 1.16.4, 1.17.1, 1.18.1, 1.19, 1.20.1, 1.21.1, 1.21.4. Other versions of the same major (e.g. 1.21.8) render with the textures and models of the closest supported one.
 
@@ -210,7 +234,7 @@ npm run jestTest -- -t "1.9.4"     # upstream's tests that drive a page in a bro
 cd test/screenshots && npm install && npm run shots -- test    # the viewer against the real client
 ```
 
-The screenshot tests (`test/screenshots/README.md`) draw some 680 views of a built scene world and of
+The screenshot tests (`test/screenshots/README.md`) draw some 760 views of a built scene world and of
 generated terrain with both the viewer and the real Minecraft 26.1.2 client, and compare them: the
 references are taken by the real client on your machine (`npm run shots -- references`), and the pass
 limits are measured from the game's own variation between two screenshots half a pixel apart.
