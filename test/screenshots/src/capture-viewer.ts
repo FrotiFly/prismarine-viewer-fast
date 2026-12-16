@@ -64,19 +64,21 @@ export interface ViewerCamera {
   frame(view: View, gameTime: number, options?: FrameOptions): Promise<{ png: Buffer; renderMs: number; pending: number }>;
   /** Tell the renderer where the bot is now (loads and unloads columns), as a camera does before a frame. */
   moved(): Promise<void>;
+  /** The renderer's memory now and at its most, in MB (Linux: /proc; 0 elsewhere). */
+  memory(): { now: number; peak: number };
   /** How long the renderer process took to start. */
   startMs: number;
   close(): void;
 }
 
 /** Read a game data file, or undefined when it has not been extracted. */
-function readData(path: string): unknown {
+export function readData(path: string): unknown {
   const file = join(GAME_DATA, "data", "minecraft", path);
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as unknown) : undefined;
 }
 
 /** The game's biome files by name, as a camera hands them to the renderer; undefined when not extracted. */
-function readBiomes(): Record<string, unknown> | undefined {
+export function readBiomes(): Record<string, unknown> | undefined {
   const folder = join(GAME_DATA, "data", "minecraft", "worldgen", "biome");
   if (!existsSync(folder)) {
     console.warn(`no biome files at ${folder} (npm run game-data at the repository root): the viewer will tint by its older table`);
@@ -86,8 +88,13 @@ function readBiomes(): Record<string, unknown> | undefined {
 }
 
 /** Start the renderer process and wait until it is ready. */
-function startRenderer(init: Extract<RendererRequest, { type: "init" }>): Promise<ChildProcess> {
-  const child = fork(join(VIEWER_DIR, "lib", "renderProcess.js"), [], { serialization: "advanced", stdio: ["ignore", "ignore", "inherit", "ipc"] });
+export function startRenderer(init: Extract<RendererRequest, { type: "init" }>): Promise<ChildProcess> {
+  const child = fork(join(VIEWER_DIR, "lib", "renderProcess.js"), [], {
+    serialization: "advanced",
+    stdio: ["ignore", "ignore", "inherit", "ipc"],
+    // (SHOTS_RENDERER_ARGS="--cpu-prof --cpu-prof-dir=<dir>" to profile it)
+    execArgv: process.env.SHOTS_RENDERER_ARGS?.split(" ") ?? [],
+  });
   return new Promise<ChildProcess>((resolve, reject) => {
     const timer = setTimeout(() => {
       child.kill();
@@ -241,6 +248,11 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
     bot,
     frame,
     startMs,
+    memory(): { now: number; peak: number } {
+      const status = existsSync(`/proc/${child.pid}/status`) ? readFileSync(`/proc/${child.pid}/status`, "utf8") : "";
+      const read = (name: string): number => Math.round(Number(new RegExp(`^${name}:\\s+(\\d+) kB`, "m").exec(status)?.[1] ?? 0) / 1024);
+      return { now: read("VmRSS"), peak: read("VmHWM") };
+    },
     async moved(): Promise<void> {
       await worldView.updatePosition(bot.entity.position);
     },
@@ -268,7 +280,8 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
       batcher.close();
       worldView.removeListenersFromBot(bot);
       requests.failAll("the camera was closed");
-      child.kill();
+      // (it exits when there is no one to render for)
+      child.disconnect();
       bot.quit();
     },
   };

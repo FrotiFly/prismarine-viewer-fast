@@ -10,10 +10,12 @@
  *  - block change: from a `setblock` in view to the first picture that shows it, and to the picture no
  *    longer changing (re-meshing and relighting done), for a block that changes no light (stone) and
  *    one that does (glowstone);
- *  - start: forking the renderer process until it is ready.
+ *  - crowds: the frame time of the views full of entities, apart;
+ *  - start: forking the renderer process until it is ready; and its memory after the whole round.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { joinActors, type Joined } from "./actors.js";
 import { arrive, openViewerCamera, VIEWER_PLAYER } from "./capture-viewer.js";
 import type { Manifest, View } from "./manifest.js";
 import { WORK } from "./paths.js";
@@ -35,7 +37,12 @@ export const BENCH_VIEWS = [
   "cubes-coloured/front",
   "yard/noon-south",
   "yard/midnight-south",
+  // crowds: dressed players, armed mobs
+  "wardrobe/still-front",
+  "armed-mobs/still-front",
 ];
+/** The views with a crowd in them, summed up apart. */
+const CROWDS = new Set(["wardrobe", "armed-mobs", "mobs-farm"]);
 const FRAMES = 80;
 /** Block changes timed of each kind, placed and removed (`BENCH_BLOCK_CHANGES` for more, to tell small differences apart). */
 const BLOCK_CHANGES = Number(process.env.BENCH_BLOCK_CHANGES ?? 6);
@@ -70,6 +77,8 @@ export interface BenchResult {
   startMs: number;
   views: ViewTiming[];
   frame: { roundTrip: { median: number; p95: number }; render: { median: number; p95: number } };
+  crowd?: { median: number; p95: number };
+  memory?: { now: number; peak: number };
   newPlace: { median: number; p95: number };
   changes: ChangeTiming[];
 }
@@ -91,15 +100,20 @@ export async function bench(manifest: Manifest, label: string): Promise<BenchRes
     return view;
   });
   const session = await openSession("vt-bench", "scenes");
+  let joined: Joined | null = null;
   try {
     const stage = new Stage(session, manifest, VIEWER_PLAYER);
     await stage.freeze();
     const camera = await openViewerCamera(session.gamePort, manifest, CAMERA_SIZE);
     try {
+      const actors = manifest.actors.filter((actor) => views.some((view) => view.scene === actor.scene));
+      joined = await joinActors(actors, session.gamePort);
+      await stage.placeActors(actors);
       await stage.start();
       const timings: ViewTiming[] = [];
       const roundTrips: number[] = [];
       const renders: number[] = [];
+      const crowds: number[] = [];
       for (const view of views) {
         await stage.show(view);
         const arriving = performance.now();
@@ -117,6 +131,9 @@ export async function bench(manifest: Manifest, label: string): Promise<BenchRes
           own.push(frame.renderMs);
         }
         roundTrips.push(...trips);
+        if (CROWDS.has(view.scene)) {
+          crowds.push(...trips);
+        }
         renders.push(...own);
         timings.push({ id: view.id, newPlaceMs: Math.round(newPlaceMs), roundTrip: spread(trips), render: spread(own) });
         console.log(`${view.id}: frame ${spread(trips).median} ms (p95 ${spread(trips).p95}), new place ${Math.round(newPlaceMs)} ms`);
@@ -169,6 +186,8 @@ export async function bench(manifest: Manifest, label: string): Promise<BenchRes
         startMs: Math.round(camera.startMs),
         views: timings,
         frame: { roundTrip: spread(roundTrips), render: spread(renders) },
+        crowd: spread(crowds),
+        memory: camera.memory(),
         newPlace: spread(timings.map((timing) => timing.newPlaceMs)),
         changes,
       };
@@ -179,6 +198,7 @@ export async function bench(manifest: Manifest, label: string): Promise<BenchRes
       camera.close();
     }
   } finally {
+    joined?.leave();
     await session.close();
   }
 }
@@ -191,6 +211,8 @@ export function renderBench(result: BenchResult, baseline?: BenchResult): string
     `renderer start: ${result.startMs} ms${versus(result.startMs, baseline?.startMs)}`,
     `frame round trip: median ${result.frame.roundTrip.median} ms, p95 ${result.frame.roundTrip.p95} ms${baseline === undefined ? "" : `  (${baseline.label}: ${baseline.frame.roundTrip.median} / ${baseline.frame.roundTrip.p95})`}`,
     `renderer's own time: median ${result.frame.render.median} ms, p95 ${result.frame.render.p95} ms${baseline === undefined ? "" : `  (${baseline.label}: ${baseline.frame.render.median} / ${baseline.frame.render.p95})`}`,
+    `frame round trip in a crowd: median ${result.crowd?.median} ms, p95 ${result.crowd?.p95} ms${baseline?.crowd === undefined ? "" : `  (${baseline.label}: ${baseline.crowd.median} / ${baseline.crowd.p95})`}`,
+    `renderer's memory: ${result.memory?.now} MB, at most ${result.memory?.peak} MB${baseline?.memory === undefined ? "" : `  (${baseline.label}: ${baseline.memory.now} / ${baseline.memory.peak})`}`,
     `first picture at a new place: median ${result.newPlace.median} ms, p95 ${result.newPlace.p95} ms${baseline === undefined ? "" : `  (${baseline.label}: ${baseline.newPlace.median} / ${baseline.newPlace.p95})`}`,
     ...result.changes.map((change) => {
       const then = baseline?.changes.find((other) => other.block === change.block);

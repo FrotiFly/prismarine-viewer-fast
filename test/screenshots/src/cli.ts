@@ -10,6 +10,8 @@
  *   test [--only W] [--label L] [--reuse]   draw the views with the viewer and compare
  *   compare --label L      compare a run's pictures again without drawing
  *   bench --label L [--against B]   time the viewer on the fixed benchmark views (bench.ts)
+ *   bench-mesh              time the mesher alone on columns of both worlds, and hash what it makes
+ *   bench-render --label L  time the renderer process alone on recorded columns, and hash its pictures
  * `--only` takes view ids, scenes or tags (repeatable).
  */
 import { scout } from "./scout.js";
@@ -18,6 +20,8 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { existsSync, readFileSync } from "node:fs";
 import { bench, BENCH_DIR, renderBench, type BenchResult } from "./bench.js";
+import { benchMesh } from "./bench-mesh.js";
+import { benchRender } from "./bench-render.js";
 import { buildWorld, unrepeatableScenes, worldBuild, worldIsCurrent } from "./build-world.js";
 import { calibrate } from "./calibrate.js";
 import { captureReferences, readReferenceMeta, staleReferences } from "./capture-client.js";
@@ -135,6 +139,14 @@ async function main(): Promise<number> {
     console.log(`\nreport: ${join(out, "index.html")}`);
     return run.passed === run.total ? 0 : 1;
   }
+  if (command === "bench-render") {
+    await benchRender(manifest, values.label);
+    return 0;
+  }
+  if (command === "bench-mesh") {
+    await benchMesh(manifest);
+    return 0;
+  }
   if (command === "bench") {
     await requireWorlds(manifest.views.filter((view) => projectOf(view) === "scenes"));
     const result = values.reuse ? (JSON.parse(readFileSync(join(BENCH_DIR, `${values.label}.json`), "utf8")) as BenchResult) : await bench(manifest, values.label);
@@ -143,7 +155,7 @@ async function main(): Promise<number> {
     console.log(renderBench(result, baseline));
     return 0;
   }
-  console.error("usage: cli.ts manifest | world [--rebuild] | natural-world [--rebuild] | models | scout | references [--only W] | calibrate | test [--only W] [--label L] | compare --label L | bench --label L [--against B]");
+  console.error("usage: cli.ts manifest | world [--rebuild] | natural-world [--rebuild] | models | scout | references [--only W] | calibrate | test [--only W] [--label L] | compare --label L | bench --label L [--against B] | bench-mesh | bench-render --label L");
   return 2;
 }
 

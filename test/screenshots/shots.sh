@@ -21,7 +21,7 @@ case "${1:-}" in
     [ -d "$SRC/game-data" ] && ln -s "$SRC/game-data" "$DEST/game-data"
     echo "$DEST"
     ;;
-  test | bench)
+  test | bench | bench-render)
     if [ -z "${DISPLAY:-}" ]; then
       exec xvfb-run -a -s "-ac -screen 0 1280x720x24" "$TSX" src/cli.ts "$@"
     fi
