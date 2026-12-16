@@ -5,7 +5,6 @@ if (!global.self) {
   /* eslint-disable no-eval */
   const r = eval('require') // yeah I know bad spooky eval, booouh
   const { parentPort } = r('worker_threads')
-  global.readPublic = (file) => JSON.parse(r('fs').readFileSync(r('path').resolve(__dirname, '../../public', file), 'utf8'))
   global.self = parentPort
   global.postMessage = (value, transferList) => { parentPort.postMessage(value, transferList) }
   global.performance = r('perf_hooks').performance
@@ -14,6 +13,7 @@ if (!global.self) {
 const { Vec3 } = require('vec3')
 const { World } = require('./world')
 const { getSectionGeometry } = require('./models')
+const { lazyJson } = require('./lazyJson')
 
 let blocksStates = null
 let world = null
@@ -127,7 +127,7 @@ self.onmessage = ({ data }) => {
     hideUnseen = data.value
     if (world) world.hideUnseen = hideUnseen
   } else if (data.type === 'blockStates') {
-    blocksStates = data.json ?? global.readPublic(data.file)
+    blocksStates = data.json ?? lazyJson(data.bytes)
     schedule()
   } else if (data.type === 'dirty') {
     setDirty(data.sections)

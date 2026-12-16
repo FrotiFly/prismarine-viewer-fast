@@ -1,11 +1,9 @@
 const { tintSource, swampGrassAt } = require('./biomes')
 const { chooseVariantsFast, modelOffset } = require('./blockRandom')
 
-const tints = require('minecraft-data')('1.16.2').tints
-
-for (const key of Object.keys(tints)) {
-  tints[key] = prepareTints(tints[key])
-}
+// (the file itself: minecraft-data('1.16.2') would read and index everything else of that version)
+const tints = Object.fromEntries(Object.entries(require('minecraft-data/minecraft-data/data/pc/1.16.2/tints.json'))
+  .map(([key, value]) => [key, prepareTints(value)]))
 
 const { elemFaces, insetUv } = require('./faces')
 const { openSides } = require('./visibility')

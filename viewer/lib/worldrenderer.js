@@ -3,7 +3,7 @@ const { lightmapPixels, DAYLIGHT } = require('./environment')
 const { installShading, attachFogUniforms } = require('./shading')
 const THREE = require('three')
 const Vec3 = require('vec3').Vec3
-const { loadTexture, loadRawTexture, loadPixels, loadJSON } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
+const { loadTexture, loadRawTexture, loadPixels, loadJSON, readShared } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
 const { EventEmitter } = require('events')
 const { dispose3 } = require('./dispose')
 const { BlockEntities } = require('./blockEntities')
@@ -427,9 +427,10 @@ class WorldRenderer {
         this.uniforms.mcAtlasSize.value.set(grid.columns * ALPHA_CELL, grid.rows * ALPHA_CELL)
         for (const worker of this.workers) worker.postMessage({ type: 'textureAlpha', grid })
       }
-      // (in Node each worker reads the file itself, side by side, rather than be sent a copy of it)
-      if (typeof window === 'undefined' && !this.blockStatesData && this.workers.every(worker => worker.threadId !== undefined)) {
-        for (const worker of this.workers) worker.postMessage({ type: 'blockStates', file: `blocksStates/${this.assetsVersion}.json` })
+      // (in Node the workers share the file's text, and each parses what it comes to need of it)
+      if (readShared && !this.blockStatesData) {
+        const bytes = readShared(`blocksStates/${this.assetsVersion}.json`)
+        for (const worker of this.workers) worker.postMessage({ type: 'blockStates', bytes })
         return null
       }
       return loadBlockStates()

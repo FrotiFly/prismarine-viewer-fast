@@ -148,4 +148,20 @@ function loadJSON (json, cb) {
   cb(require(path.resolve(__dirname, '../../public/' + json)))
 }
 
-module.exports = { picturesLoading, loadTexture, loadRawTexture, loadPixels, loadJSON, resolveTexture }
+// A bundled file's bytes, in memory that worker threads can share (Node only)
+function readShared (file) {
+  const handle = fs.openSync(path.resolve(__dirname, '../../public/' + file))
+  try {
+    const bytes = new Uint8Array(new SharedArrayBuffer(fs.fstatSync(handle).size))
+    for (let at = 0; at < bytes.length;) {
+      const read = fs.readSync(handle, bytes, at, bytes.length - at)
+      if (read === 0) throw new Error(`${file} ended early`)
+      at += read
+    }
+    return bytes
+  } finally {
+    fs.closeSync(handle)
+  }
+}
+
+module.exports = { picturesLoading, loadTexture, loadRawTexture, loadPixels, loadJSON, resolveTexture, readShared }
