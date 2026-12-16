@@ -73,7 +73,8 @@ The mod (`client/src`): after every frame it looks for `request.json`; given one
 is where the request says, the chunks around it have arrived and are compiled, as many entities are present
 as the server counted nearby, and nothing has changed for 12 frames and 700 ms; then it saves the main
 render target as a PNG and answers with what the game had (camera, field of view, size, rain level, clouds).
-It also keeps animated textures on their first frame, the rain and the snow at tick 0 of their fall,
+It also holds everything alive, and every lid, at the moment the view's `hold` names (`Hold.java`; at rest
+where it names nothing), keeps animated textures on their first frame, the rain and the snow at tick 0 of their fall,
 dropped items at the start of their spin (each client draws an item's turn at random: `ItemEntity.bobOffs`),
 and the eyes fully adapted under water: each would otherwise make a screenshot depend on when or by which
 client it was taken (the viewer is given the same conditions).
@@ -94,6 +95,17 @@ A capture freezes the ticks before anyone joins (`tick freeze`, with `advance_ti
 `random_tick_speed 0` and `spawn_mobs false` saved in the world). Mobs are summoned without AI. For a
 change of weather the camera is sent to a lobby far from every scene, the ticks run for eight seconds (the
 rain level only moves with ticks) and are frozen again.
+
+**Moments of an animation.** The scenes `wardrobe`, `armed-mobs`, `moving-blocks` and `name-tags`
+(`src/scenes/moving.ts`) are about what entities wear, hold and do and about blocks that move. Nothing moves
+in them: a view's `hold` says how far through a swing, a lid's opening, a bell's ring or the red of being hurt
+everything is. The client's mod writes it over the render states the game's renderers have just filled
+(`EntityRendererMixin`, `BlockEntityRenderDispatcherMixin`), so the picture is the game's own drawing of that
+moment, and the viewer is given the same (`setEnvironment`'s `hold`). How the moments follow each other is in
+unit tests instead (`test/living.test.js`, `test/blockAnimations.test.js`). `hold.names` draws name tags,
+which the other views are without. The players of a scene are joined bots; they are dressed by command, and
+start sneaking or using what they hold once the camera is there to see it (the game's client takes no notice
+of an item in use since before it knew what was in the hand).
 
 ## The comparison
 
@@ -118,7 +130,14 @@ entity renderer and every item: make the thing, let the game's renderer make its
 `submit` it into a collector, and write down what was submitted (each model's tree of parts as `setupAnim`
 left it, cube polygons, pose matrix, texture, tint, render type; loose quads of block and item models and
 custom geometry; how far off the game still draws each entity type). Living entities are submitted again
-with the head turned and at eight phases of a walk, and each part's difference is written with it.
+with the head turned, at eight phases of a walk and twelve of a swing, and at another age, and each part's
+difference is written with it. Players of either arm width are dumped the same way. Whoever can wear armour is
+dressed a piece at a time, for the layers each adds; where a held item, a hat or a head hangs is found by
+drawing a marker there in two poses and seeing which part it kept its place under. With them go what the
+viewer needs to dress them: the pictures of each equipment asset, which item is which, trims, how each item is
+swung, items in use, and the font's table of characters. `test/fixtures/playerPoses.json` is written by the
+same run: 400 states and the pose the game gives a player's model in each, which a unit test holds
+`viewer/lib/humanoid.js` against. It is committed (rotations, no geometry).
 Nothing about any model is written by hand on either side, so a new game version needs the command run
 again and nothing else. `test` hands the file to the renderer when it exists (`VIEWER_MODELS=0` tests
 without it).
@@ -160,8 +179,9 @@ shown, and both renderers wait for that many.
 
 The Nether and the End, mipmaps and the Fancy and Fabulous presets (the comparison is at Fast with
 mipmaps off), Fancy clouds (the `clouds` views of `sky` have Fast clouds through the day and in steps
-through dusk and dawn), particles, lightning, held items, name tags (hidden on both sides), what an
-entity's or a block entity's own data adds (sign text, banner patterns).
+through dusk and dawn), particles, lightning, the enchantment glint, mobs that are angry (no NBT makes one so
+without its AI), the score under a name, what an entity's or a block entity's own data adds (sign text,
+banner patterns).
 
 ## Adding views
 

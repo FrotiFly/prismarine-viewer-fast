@@ -1,5 +1,6 @@
 /** Scenes about the world rather than single blocks: biome tints, light, weather, the sky, entities and whole places. */
 import type { Actor } from "../manifest.js";
+import { MOVING_SCENES, NAMED_PLAYERS, WARDROBE_PLAYERS, type PlayerActor } from "./moving.js";
 import { NOON, type Point, type Scene, type SceneBuilder } from "../scene.js";
 
 const LEAVES = "oak_leaves[persistent=true]";
@@ -415,25 +416,31 @@ const players: Scene = {
 };
 
 /** The players of the `players` scene, relative to its origin (feet positions). */
-export const PLAYER_ACTORS: { name: string; offset: Point; yaw: number; pitch: number }[] = [
+export const PLAYER_ACTORS: PlayerActor[] = [
   { name: "Ada", offset: [-4, 0, 0.5], yaw: 150, pitch: 0 },
   { name: "Bram", offset: [-1, 0, 0.5], yaw: 180, pitch: 10 },
   { name: "Cleo", offset: [2, 0, 0.5], yaw: -150, pitch: -15 },
   { name: "Dov", offset: [5, 0, 0.5], yaw: 90, pitch: 0 },
 ];
 
-/** Place the scene's actors in world coordinates. */
-export function actorsAt(origin: Point): Actor[] {
-  return PLAYER_ACTORS.map((actor) => ({
+/** The players of each scene that has any, by its name. */
+const SCENE_PLAYERS: Record<string, PlayerActor[]> = { players: PLAYER_ACTORS, wardrobe: WARDROBE_PLAYERS, "name-tags": NAMED_PLAYERS };
+
+/** A scene's actors in world coordinates. */
+export function actorsAt(scene: string, origin: Point): Actor[] {
+  return (SCENE_PLAYERS[scene] ?? []).map((actor) => ({
     name: actor.name,
+    scene,
     x: origin[0] + actor.offset[0],
     y: origin[1] + actor.offset[1],
     z: origin[2] + actor.offset[2],
     yaw: actor.yaw,
     pitch: actor.pitch,
+    ...(actor.gear === undefined ? {} : { commands: Object.entries(actor.gear).map(([slot, item]) => `item replace entity ${actor.name} ${slot} with minecraft:${item}`) }),
+    ...(actor.sneak === undefined ? {} : { sneak: actor.sneak }),
+    ...(actor.use === undefined ? {} : { use: actor.use }),
   }));
 }
-export const PLAYERS_SCENE = players.name;
 
 /** Things that are entities but not mobs: dropped items, frames, stands, vehicles. */
 const objects: Scene = {
@@ -723,4 +730,4 @@ const itemBlocks: Scene = {
   },
 };
 
-export const WORLD_SCENES: Scene[] = [...TINT_BIOMES.map(tintScene), yard, snowfall, torchRoom, cave, shade, corners, sky, ...MOB_SCENES, players, objects, village, forest, mine, tank, windows, itemBlocks];
+export const WORLD_SCENES: Scene[] = [...TINT_BIOMES.map(tintScene), yard, snowfall, torchRoom, cave, shade, corners, sky, ...MOB_SCENES, players, objects, village, forest, mine, tank, windows, itemBlocks, ...MOVING_SCENES];

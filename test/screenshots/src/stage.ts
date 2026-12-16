@@ -84,6 +84,9 @@ export class Stage {
     for (const actor of actors) {
       await this.session.command(`gamemode survival ${actor.name}`);
       await this.session.command(`tp ${actor.name} ${coordinate(actor.x)} ${coordinate(actor.y)} ${coordinate(actor.z)} ${actor.yaw} ${actor.pitch}`);
+      for (const command of actor.commands ?? []) {
+        await this.session.command(command);
+      }
     }
   }
 

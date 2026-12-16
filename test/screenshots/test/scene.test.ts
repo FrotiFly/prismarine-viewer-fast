@@ -112,7 +112,18 @@ describe("the manifest", () => {
     expect(manifest.views.some((view) => !view.smooth)).toBe(true);
     expect(new Set(manifest.views.map((view) => view.weather))).toEqual(new Set(["clear", "rain", "thunder"]));
     expect(manifest.views.some((view) => view.width === 1280)).toBe(true);
-    expect(manifest.actors).toHaveLength(4);
+    // (four in the players scene, eight dressed ones, four with names to read)
+    expect(manifest.actors).toHaveLength(16);
+    expect(new Set(manifest.actors.map((actor) => actor.name)).size).toBe(16);
+    expect(manifest.actors.filter((actor) => actor.sneak === true)).toHaveLength(2);
+    expect(manifest.actors.find((actor) => actor.name === "Ena")?.commands).toContain("item replace entity Ena weapon.mainhand with minecraft:diamond_sword");
+  });
+
+  it("holds the same moment for both renderers: every view that names one is in the manifest with it", () => {
+    const held = buildManifest().views.filter((view) => view.hold !== undefined);
+    for (const name of ["attack", "hurt", "death", "age", "walk", "lid", "bell", "pot", "book", "names"] as const) {
+      expect(held.some((view) => view.hold?.[name] !== undefined)).toBe(true);
+    }
   });
 });
 

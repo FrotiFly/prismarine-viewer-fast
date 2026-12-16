@@ -7,7 +7,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { joinActors } from "./actors.js";
+import { joinActors, type Joined } from "./actors.js";
 import { worldBuild } from "./build-world.js";
 import { projectOf, viewFile, type Manifest, type View } from "./manifest.js";
 import { CLIENT_PROJECT, CLIENT_RUN, CLIENT_SHOTS, REFERENCES, WORK } from "./paths.js";
@@ -204,20 +204,23 @@ async function captureReferencesIn(project: "scenes" | "natural", manifest: Mani
   const stage = new Stage(session, manifest, PLAYER, project === "scenes" ? manifest.lobby : NATURAL_LOBBY);
   const actors = project === "scenes" ? manifest.actors : [];
   let client: ChildProcess | null = null;
-  let leave: (() => void) | null = null;
+  let joined: Joined | null = null;
   try {
     await stage.freeze();
     await awaitFreeMemory(clientMemoryGb(), "the game client");
     client = startClient(session.gamePort);
     const ready = await awaitFile<{ glRenderer?: string; glVersion?: string }>("ready.json", CLIENT_START_MS, client);
-    leave = await joinActors(actors, session.gamePort);
+    joined = await joinActors(actors, session.gamePort);
     await stage.placeActors(actors);
     await stage.start();
     const ordered = captureOrder(views);
     for (const [index, asked] of ordered.entries()) {
       const view = await stage.show(asked);
+      if (ordered[index - 1]?.scene !== view.scene) {
+        await joined.act(view.scene, (command) => session.command(command));
+      }
       const out = join(CLIENT_SHOTS, viewFile(view.id));
-      request({ id: view.id, out, width: view.width, height: view.height, x: view.x, y: view.y, z: view.z, yaw: view.yaw, pitch: view.pitch, chunkRadius: 5, smooth: view.smooth, entities: view.entities, clouds: view.clouds ?? "off" });
+      request({ id: view.id, out, width: view.width, height: view.height, x: view.x, y: view.y, z: view.z, yaw: view.yaw, pitch: view.pitch, chunkRadius: 5, smooth: view.smooth, entities: view.entities, clouds: view.clouds ?? "off", ...(view.hold === undefined ? {} : { hold: view.hold }) });
       const done = await awaitFile<Done>("done.json", SHOT_TIMEOUT_MS, client);
       const problem = checkDone(view, done);
       if (problem !== null) {
@@ -245,7 +248,7 @@ async function captureReferencesIn(project: "scenes" | "natural", manifest: Mani
     meta.clientOptions = readOptions();
     meta.graphics = [`renderer: ${ready.glRenderer ?? "?"}`, `version: ${ready.glVersion ?? "?"}`];
   } finally {
-    leave?.();
+    joined?.leave();
     if (client !== null) {
       killClient(client);
     }

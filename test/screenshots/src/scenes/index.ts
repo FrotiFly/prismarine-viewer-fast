@@ -3,7 +3,7 @@ import { loadNaturalViews } from "../natural.js";
 import { CLIENT_OPTIONS, ENTITY_RANGE, type Manifest, type View } from "../manifest.js";
 import { LARGE_SIZE, SceneBuilder, sceneOrigin, type Scene } from "../scene.js";
 import { BLOCK_SCENES } from "./blocks.js";
-import { actorsAt, PLAYERS_SCENE, WORLD_SCENES } from "./world.js";
+import { actorsAt, WORLD_SCENES } from "./world.js";
 
 /** The scenes in grid order. Append new ones: a scene's place in the list is its place in the world. */
 export const SCENES: Scene[] = [...BLOCK_SCENES, ...WORLD_SCENES];
@@ -47,10 +47,11 @@ function jitterCopy(view: View): View {
 /** The manifest of all scenes: their views, a larger copy of each scene's first view, and the calibration copies. */
 export function buildManifest(): Manifest {
   const views: View[] = [];
-  let actors: Manifest["actors"] = [];
+  const actors: Manifest["actors"] = [];
   SCENES.forEach((scene, index) => {
     const builder = buildScene(index);
-    const standing = scene.name === PLAYERS_SCENE ? actorsAt(builder.origin).map((actor): [number, number, number] => [actor.x, actor.y, actor.z]) : [];
+    const players = actorsAt(scene.name, builder.origin);
+    const standing = players.map((actor): [number, number, number] => [actor.x, actor.y, actor.z]);
     for (const view of builder.views) {
       view.entities = [...builder.entities, ...standing].filter((at) => Math.hypot(at[0] - view.x, at[1] - view.y, at[2] - view.z) <= ENTITY_RANGE).length;
     }
@@ -59,9 +60,7 @@ export function buildManifest(): Manifest {
     if (first !== undefined && !builder.views.some((view) => view.tags.includes("large"))) {
       views.push(largeCopy(first));
     }
-    if (scene.name === PLAYERS_SCENE) {
-      actors = actorsAt(builder.origin);
-    }
+    actors.push(...players);
   });
   // Views of generated terrain, found by `scout` (natural.ts); none until it has been run.
   views.push(...loadNaturalViews());

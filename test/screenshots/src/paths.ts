@@ -37,3 +37,5 @@ export const THRESHOLDS = resolve(HERE, "thresholds.json");
 export const GAME_DATA = process.env.GAME_DATA_DIR ?? resolve(VIEWER_DIR, "game-data", MC_VERSION);
 /** What the game's renderers draw for entities, block entities and items (written by `models`, read by the viewer). */
 export const GAME_MODELS = process.env.GAME_MODELS ?? resolve(GAME_DATA, "models.json");
+/** The poses the game gives a player's model in many states (`models` writes it; committed: rotations only): what test/humanoid.test.js holds viewer/lib/humanoid.js against. */
+export const POSE_FIXTURE = resolve(HERE, "../fixtures/playerPoses.json");

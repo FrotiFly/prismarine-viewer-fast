@@ -27,7 +27,7 @@ import org.lwjgl.opengl.GL11;
  * <p>Files: {@code ready.json} once in a world; {@code request.json}
  * {@code { id, out, width, height, x, y, z, yaw, pitch, chunkRadius, smooth, entities }} (x, y, z: the
  * eye; yaw, pitch: the game's degrees; smooth: the smooth lighting option; entities: how many entities
- * the server has near the camera), or {@code { quit: true }}; {@code done.json}
+ * the server has near the camera; hold: the moment animations are held at, {@link Hold}), or {@code { quit: true }}; {@code done.json}
  * {@code { id, ok, error?, camera, fov, width, height, frames, waitedMs }}.
  */
 public final class ShotDriver {
@@ -113,6 +113,7 @@ public final class ShotDriver {
             return;
         }
         request = read;
+        Hold.set(read);
         requestedAt = System.currentTimeMillis();
         unsettledAt = requestedAt;
         settledFrames = 0;

@@ -3,7 +3,7 @@
  * (the first air block above the grass at its centre), and names the views taken of it. The scenes
  * stand far enough apart that none is in sight of another.
  */
-import type { View, Weather } from "./manifest.js";
+import type { Hold, View, Weather } from "./manifest.js";
 
 /** Blocks between scene origins: more than the view distance (6 chunks) plus what a scene spans. */
 export const SCENE_SPACING = 192;
@@ -35,6 +35,8 @@ export interface ViewOptions {
   large?: boolean;
   /** The game's flat cloud layer on (`View.clouds`); off otherwise. */
   clouds?: "fast";
+  /** The moment animations are held at (`View.hold`). */
+  hold?: Hold;
 }
 
 /** A scene: its name, the tags all its views carry, optionally a biome for its ground, and how to build it. */
@@ -167,6 +169,7 @@ export class SceneBuilder {
       entities: 0,
       tags: [...new Set(tags)],
       ...(options.clouds === undefined ? {} : { clouds: options.clouds }),
+      ...(options.hold === undefined ? {} : { hold: options.hold }),
     });
   }
 

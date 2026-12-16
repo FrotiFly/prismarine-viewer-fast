@@ -7,7 +7,7 @@ import type { ChildProcess } from "node:child_process";
 import { statSync } from "node:fs";
 import { awaitFile, clientMemoryGb, CLIENT_START_MS, killClient, request, startClient, writeOptions } from "./capture-client.js";
 import type { Manifest } from "./manifest.js";
-import { GAME_MODELS } from "./paths.js";
+import { GAME_MODELS, POSE_FIXTURE } from "./paths.js";
 import { awaitFreeMemory, openSession } from "./session.js";
 
 /** An entity to dump besides each type's default: `key` is what the viewer looks it up by. */
@@ -15,6 +15,16 @@ export interface ModelSpec {
   key: string;
   type: string;
   nbt: string;
+  /** Made aggressive (a flag no NBT sets): a zombie's arms go up, a skeleton draws its bow. */
+  aggressive?: boolean;
+}
+
+/** An item as it looks in some state: after `use` ticks of using it, or with other components than it comes with. */
+export interface ItemStateSpec {
+  key: string;
+  item: string;
+  components?: string;
+  use?: number;
 }
 
 /** Every member of a registry of variants as `<type>#<member>`; `%s` in the NBT is the member's id. */
@@ -26,9 +36,6 @@ export interface VariantSpec {
 
 const VILLAGER_TYPES = ["desert", "jungle", "plains", "savanna", "snow", "swamp", "taiga"];
 const PROFESSIONS = ["none", "armorer", "butcher", "cartographer", "cleric", "farmer", "fisherman", "fletcher", "leatherworker", "librarian", "mason", "nitwit", "shepherd", "toolsmith", "weaponsmith"];
-
-/** The materials armour is made of, as the items are named (`<material>_helmet`). */
-export const ARMOUR_MATERIALS = ["leather", "chainmail", "iron", "golden", "diamond", "netherite", "copper"];
 
 /** The variants a type's own NBT names (the viewer builds the same keys from entity metadata: gameModels.js). */
 export function modelSpecs(): ModelSpec[] {
@@ -83,15 +90,35 @@ export function modelSpecs(): ModelSpec[] {
     add(`armor_stand${suffix}`, "armor_stand", `{${nbt}}`);
     add(`armor_stand${suffix}#small`, "armor_stand", `{Small:1b${nbt === "" ? "" : `,${nbt}`}}`);
   }
-  // Armour, as an armour stand wears a full set of each material (the viewer takes the layers of a slot
-  // from here and puts them on whoever wears that piece). A turtle shell is a helmet alone.
-  for (const material of ARMOUR_MATERIALS) {
-    const piece = (slot: string, item: string): string => `${slot}:{id:"minecraft:${material}_${item}",count:1}`;
-    add(`armor#${material}`, "armor_stand", `{equipment:{${piece("head", "helmet")},${piece("chest", "chestplate")},${piece("legs", "leggings")},${piece("feet", "boots")}}}`);
+  // Mobs about to strike or shoot: their arms are posed by what they hold and whether they are angry.
+  // (The weapon itself is left out of the entry: the viewer hangs the mob's own item in its hand.)
+  const holding = (item: string): string => `{equipment:{mainhand:{id:"minecraft:${item}",count:1}}}`;
+  for (const type of ["zombie", "husk", "drowned", "zombie_villager", "zombified_piglin", "skeleton", "stray", "bogged", "parched", "wither_skeleton", "vindicator", "illusioner"]) {
+    specs.push({ key: `${type}#aggressive`, type: `minecraft:${type}`, nbt: "{}", aggressive: true });
   }
-  add("armor#turtle", "armor_stand", '{equipment:{head:{id:"minecraft:turtle_helmet",count:1}}}');
+  for (const type of ["zombie", "husk", "drowned", "zombie_villager", "zombified_piglin"]) {
+    specs.push({ key: `${type}#aggressive#baby`, type: `minecraft:${type}`, nbt: "{IsBaby:1b}", aggressive: true });
+  }
+  for (const type of ["skeleton", "stray", "bogged", "parched", "wither_skeleton", "illusioner"]) {
+    specs.push({ key: `${type}#aggressive#bow`, type: `minecraft:${type}`, nbt: holding("bow"), aggressive: true });
+  }
+  specs.push({ key: "drowned#aggressive#trident", type: "minecraft:drowned", nbt: holding("trident"), aggressive: true });
+  for (const type of ["piglin", "piglin_brute"]) {
+    specs.push({ key: `${type}#aggressive#melee`, type: `minecraft:${type}`, nbt: holding("golden_sword"), aggressive: true });
+  }
+  add("piglin#charged", "piglin", '{equipment:{mainhand:{id:"minecraft:crossbow",count:1,components:{"minecraft:charged_projectiles":[{id:"minecraft:arrow",count:1}]}}}}');
+  add("pillager#crossbow", "pillager", holding("crossbow"));
   return specs;
 }
+
+/** How items look in use (by the ticks at which their model changes: `assets/minecraft/items/bow.json` and the like) and loaded. */
+export const ITEM_STATES: ItemStateSpec[] = [
+  ...[0, 13, 18].map((use) => ({ key: `bow@${use}`, item: "bow", use })),
+  ...[0, 15, 25].map((use) => ({ key: `crossbow@${use}`, item: "crossbow", use })),
+  { key: "crossbow#arrow", item: "crossbow", components: '{"minecraft:charged_projectiles":[{id:"minecraft:arrow",count:1}]}' },
+  { key: "crossbow#rocket", item: "crossbow", components: '{"minecraft:charged_projectiles":[{id:"minecraft:firework_rocket",count:1}]}' },
+  ...["shield", "trident", "goat_horn", "spyglass", "brush"].map((item) => ({ key: `${item}@0`, item, use: 1 })),
+];
 
 /** The registries whose every member is a look of a type. */
 export const VARIANT_SPECS: VariantSpec[] = [
@@ -125,7 +152,7 @@ export async function dumpModels(manifest: Manifest): Promise<void> {
     await awaitFreeMemory(clientMemoryGb(), "the game client");
     client = startClient(session.gamePort);
     await awaitFile("ready.json", CLIENT_START_MS, client);
-    request({ id: "models", dumpModels: GAME_MODELS, entities: modelSpecs(), allEntities: true, variants: VARIANT_SPECS, blocks: true, items: true });
+    request({ id: "models", dumpModels: GAME_MODELS, entities: modelSpecs(), allEntities: true, variants: VARIANT_SPECS, players: true, blocks: true, items: true, itemStates: ITEM_STATES, poses: POSE_FIXTURE });
     const done = await awaitFile<Dumped>("done.json", 300_000, client);
     if (!done.ok) {
       throw new Error(`the client could not dump the models: ${done.error ?? "?"}`);

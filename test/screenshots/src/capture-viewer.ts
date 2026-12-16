@@ -12,7 +12,7 @@ import type { Bot } from "mineflayer";
 import type { Vec3 } from "vec3";
 import { connectBot } from "./bot.js";
 import { EventBatcher, forwardingEmitter, FrameRequests, type RendererReply, type RendererRequest } from "./renderer.js";
-import { joinActors } from "./actors.js";
+import { joinActors, type Joined } from "./actors.js";
 import { ENTITY_RANGE, projectOf, viewFile, type Manifest, type View } from "./manifest.js";
 import { GAME_DATA, GAME_MODELS, VIEWER_DIR } from "./paths.js";
 import { openSession, sleep, type Session } from "./session.js";
@@ -216,7 +216,8 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
         // the conditions of the reference screenshots (manifest.clientOptions): a superflat world, the
         // HUD hidden, eyes adapted under water
         flat: view.world !== "natural",
-        nameTags: false,
+        nameTags: view.hold?.names === true,
+        hold: view.hold,
         waterVision: 1,
         smoothLighting: view.smooth,
         ticks: view.time,
@@ -292,13 +293,13 @@ async function captureViewerIn(project: "scenes" | "natural", manifest: Manifest
   // (a session per run label, so that two runs do not take each other's server)
   const session: Session = await openSession(project === "scenes" ? sessionName : `${sessionName}-natural`, project);
   const stats: Record<string, { renderMs: number; frames: number }> = {};
-  let leave: (() => void) | null = null;
+  let joined: Joined | null = null;
   // (the scene's players stand in the scene world only)
   const actors = project === "scenes" ? manifest.actors : [];
   try {
     const stage = new Stage(session, manifest, VIEWER_PLAYER, project === "scenes" ? manifest.lobby : NATURAL_LOBBY);
     await stage.freeze();
-    leave = await joinActors(actors, session.gamePort);
+    joined = await joinActors(actors, session.gamePort);
     const sizes = [...new Set(views.map((view) => `${view.width}x${view.height}`))];
     for (const size of sizes) {
       const [width, height] = size.split("x").map(Number) as [number, number];
@@ -309,6 +310,10 @@ async function captureViewerIn(project: "scenes" | "natural", manifest: Manifest
         const ordered = captureOrder(views.filter((view) => view.width === width && view.height === height));
         for (const [index, asked] of ordered.entries()) {
           const view = await stage.show(asked);
+          if (ordered[index - 1]?.scene !== view.scene) {
+            await camera.moved();
+            await joined.act(view.scene, (command) => session.command(command));
+          }
           const shot = await camera.shoot(view, stage.gameTime);
           writeFileSync(join(outDir, viewFile(view.id)), shot.png);
           stats[view.id] = { renderMs: shot.renderMs, frames: shot.frames };
@@ -322,7 +327,7 @@ async function captureViewerIn(project: "scenes" | "natural", manifest: Manifest
       }
     }
   } finally {
-    leave?.();
+    joined?.leave();
     await session.close();
   }
   return stats;

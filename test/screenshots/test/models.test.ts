@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ARMOUR_MATERIALS, modelSpecs, VARIANT_SPECS } from "../src/models.js";
+import { ITEM_STATES, modelSpecs, VARIANT_SPECS } from "../src/models.js";
 
 describe("what the client is asked to dump besides each entity type's default", () => {
   const specs = modelSpecs();
@@ -27,13 +27,22 @@ describe("what the client is asked to dump besides each entity type's default", 
     expect(VARIANT_SPECS.find((spec) => spec.type === "minecraft:painting")?.nbt).toContain("facing:0b");
   });
 
-  it("dresses an armour stand in a full set of each material", () => {
-    for (const material of ARMOUR_MATERIALS) {
-      const spec = specs.find((entry) => entry.key === `armor#${material}`);
-      expect(spec?.nbt).toContain(`minecraft:${material}_helmet`);
-      expect(spec?.nbt).toContain(`minecraft:${material}_boots`);
+  it("arms the mobs whose arms depend on their weapon or their anger, which no NBT sets", () => {
+    const bow = specs.find((spec) => spec.key === "skeleton#aggressive#bow");
+    expect(bow?.aggressive).toBe(true);
+    expect(bow?.nbt).toContain("minecraft:bow");
+    expect(specs.find((spec) => spec.key === "pillager#crossbow")?.nbt).toContain("minecraft:crossbow");
+    expect(specs.find((spec) => spec.key === "zombie#aggressive#baby")?.nbt).toContain("IsBaby:1b");
+  });
+
+  it("asks for items in use from the first tick on, by the tick their model changes at", () => {
+    for (const { key, item, use } of ITEM_STATES) {
+      expect(key.startsWith(`${item}@`) || key.startsWith(`${item}#`)).toBe(true);
+      expect(key.includes("@")).toBe(use !== undefined);
     }
-    expect(specs.find((entry) => entry.key === "armor#turtle")?.nbt).toContain("turtle_helmet");
+    for (const item of ["bow", "crossbow", "shield"]) {
+      expect(ITEM_STATES.some(({ key }) => key === `${item}@0`)).toBe(true);
+    }
   });
 
   it("asks for every member of a registry with the member's id in the NBT", () => {
