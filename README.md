@@ -56,6 +56,8 @@ screenshots of the real client (`test/screenshots`). Beside upstream's features 
   that move: chests, shulker boxes, bells, pots, the enchanting table's book.
 - **A headless renderer process.** `lib/renderProcess.js` renders beside a bot without holding up its
   event loop, and answers frames as PNG or JPEG ("Rendering beside a bot without slowing it").
+- **Speed.** Terrain meshed some fifteen times as fast, nearest first, and only what can be seen drawn ("Speed",
+  below).
 - **The web viewer gets the same data.** `mineflayer(bot, { ...readGameData(dir) })` serves the models file
   to the page and sends it the timeline, dimension, biome colours, time and weather.
 - **Tests.** Unit tests for each of these (`npm run unitTest`), and the screenshot tests against the real
@@ -355,3 +357,24 @@ results, texture loads). `lib/renderProcess.js` is a headless renderer to fork a
 (its header documents the messages): the bot's side keeps only a `WorldView` made with
 `{ blockEntities: false, relight: false, lightPackets: true }` and an emitter that forwards its events
 over IPC, and asks for frames; the viewer there keeps its own copy of the world (`viewer.useLocalWorld()`).
+
+## Speed
+
+The renderer process on five plain (2.8 GHz) ARM cores, drawing 640x360 with Mesa's software OpenGL, 103 to 121
+columns of Minecraft 26.1.2 around the camera; the best of three runs taken in turn with the code before
+this work (with its `waitForChunks` made to wait for all it was sent, as it does now):
+
+| | before | now |
+|---|---|---|
+| columns sent to the first whole picture, village / terrain | 2.4 s / 5.7-6.4 s | 0.5 s / 1.1-1.2 s |
+| a frame while the camera turns (median), village / terrain | 18 ms / 42-68 ms | 14 ms / 30-44 ms |
+| a lamp placed or removed, until it and its light show | 105-243 ms | 56-109 ms |
+| peak memory | 1800 MB | 1106 MB |
+| the web viewer's `worker.js` | 165 MB | 1.1 MB |
+
+- `WorldRenderer.setHideUnseen(true)` leaves out the sections of terrain that cannot be seen from where the
+  camera is. `lib/renderProcess.js` (`hideUnseen` in its `init` message) and `headless` have it on, as they look
+  through the bot's eyes. The web viewer does not: a camera inside the ground, or within 0.19 blocks of a wall,
+  looks through the rock at what was left out.
+- The web viewer's worker fetches the block data of the version it draws from `public/gameData`, which
+  `npx webpack` writes. Serve that directory along with `worker.js`.

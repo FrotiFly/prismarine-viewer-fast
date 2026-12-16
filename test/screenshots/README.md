@@ -14,6 +14,8 @@ npm run shots -- references                 # take the references with the real 
 npm run shots -- test                       # the viewer against the references; pass/fail per view and tag
 npm run shots -- test --only leaves --only village/street --label try1
 npm run shots -- bench --label after --against before    # the viewer's speed on fixed views
+npm run shots -- bench-mesh                 # the mesher alone, and a hash of all it makes
+npm run shots -- bench-render --label after # the renderer process alone: loading, frames, a block change, memory
 npm run check                               # tsc, eslint, vitest for the harness itself
 ```
 
@@ -36,7 +38,7 @@ means accepting the [Minecraft EULA](https://aka.ms/MinecraftEULA): the test ser
 
 | | |
 |---|---|
-| `shots.sh` | What `npm run shots` runs: `src/cli.ts`, with `test` and `bench` under `xvfb-run` when there is no display, and `snapshot <name>` (a copy of the viewer for a long run to draw with: `VIEWER_DIR=<copy>`). |
+| `shots.sh` | What `npm run shots` runs: `src/cli.ts`, with `test`, `bench` and `bench-render` under `xvfb-run` when there is no display, and `snapshot <name>` (a copy of the viewer for a long run to draw with: `VIEWER_DIR=<copy>`). |
 | `src/scenes/` | The scenes: fixed lists of commands (`setblock`, `fill`, `summon`, `place template`) and the views of each. |
 | `manifest.json` | Every view (scene, eye position, yaw, pitch, field of view, size, time, weather, smooth lighting, clouds, tags), the client's options and the viewer's settings. Written by `manifest`; both capture paths read only this. |
 | `thresholds.json` | The pass limits and the calibration figures they come from. Written by `calibrate` (run by `references`). |
@@ -44,7 +46,8 @@ means accepting the [Minecraft EULA](https://aka.ms/MinecraftEULA): the test ser
 | `src/session.ts`, `src/rcon.ts` | The test servers: the game's own server for the version, downloaded from Mojang's version manifest and run with Java in a directory of its own under `work/servers/`, driven over RCON. |
 | `src/capture-client.ts`, `src/capture-viewer.ts` | The two capture paths. `src/stage.ts` is what they share: it sets the time, the weather and the camera for a view. `src/renderer.ts` feeds the viewer's renderer process. |
 | `src/metrics.ts`, `src/compare.ts`, `src/calibrate.ts` | The comparison, the report and the thresholds. |
-| `src/bench.ts` | The speed benchmark. |
+| `src/bench.ts` | The speed benchmark, with a server and a bot. |
+| `src/bench-mesh.ts`, `src/bench-render.ts` | The mesher alone and the renderer process alone, on columns recorded once (`work/bench/`). Both hash what comes out: a change for speed alone leaves the hashes alone. `VIEWER_DIR=<copy>` times another state of the viewer, `BENCH_ROUNDS` sets how often. |
 | `src/models.ts`, `client/.../ModelDumper.java` | The game's own models: what is asked of the client, and the collector that records what the game's renderers submit. |
 | `src/natural.ts`, `src/natural-world.ts`, `src/scout.ts`, `natural-views.json` | Views of generated terrain: how a place becomes views, the world they are of, the scout that found the places, and what it found (coordinates only). |
 | `work/` (gitignored) | Everything generated: `world/` (the scene world), `natural-world/`, `references/` (the game's screenshots), `runs/`, `bench/`, `servers/`, `client-run/` (the client's game directory). `SHOTS_WORK` puts it elsewhere. |

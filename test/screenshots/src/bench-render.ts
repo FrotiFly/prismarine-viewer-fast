@@ -86,6 +86,10 @@ export async function benchRender(manifest: Manifest, label: string): Promise<vo
       child.send({ type: "events", events: here.map(({ x, z, chunk }) => ({ name: "loadChunk", data: { x, z, chunk } })), at: Date.now() });
       await frame(view.yaw, { waitForChunks: true });
       load.push(performance.now() - sent);
+      // (once round first: what a section costs the first time it is drawn is not the pace of the rest)
+      for (let index = 0; index < FRAMES; index += 2) {
+        await frame(view.yaw + index * 4);
+      }
       for (let index = 0; index < FRAMES; index++) {
         const asked = performance.now();
         await frame(view.yaw + index * 4);
