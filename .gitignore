@@ -6,11 +6,13 @@ public/index.js*
 public/worker.js*
 public/textures/
 public/blocksStates/
+public/gameData/
 public/worldBounds.json
 examples/standalone/public/index.js
 examples/standalone/public/worker.js
 examples/standalone/public/textures/
 examples/standalone/public/blocksStates/
+examples/standalone/public/gameData/
 *.DS_Store
 test/server_*
 public/prepared.json

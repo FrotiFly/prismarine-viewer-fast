@@ -1,6 +1,7 @@
 // eslint-disable-next-line no-unused-vars
 const webpack = require('webpack')
 const path = require('path')
+const fs = require('fs')
 // const BundleAnalyzerPlugin = require('webpack-bundle-analyzer').BundleAnalyzerPlugin
 
 // Minify the index.js by removing unused minecraft data. Since the worker only needs to do meshing,
@@ -67,6 +68,33 @@ const indexConfig = {
   ]
 }
 
+// The worker needs the blocks of the version it is told to draw and no others. The game's data for all of them
+// together is some 160 MB as JSON, so it is not part of the bundle: every file the bundle would have held is put in
+// public/gameData, and the worker asks for one when minecraft-data first reads it. minecraft-data reads its
+// files in the middle of other work and cannot wait, hence the synchronous request (which workers may make).
+const gameData = new Map() // the path in public -> the file
+const dataRoot = path.join(path.dirname(require.resolve('minecraft-data/package.json')), 'minecraft-data/data')
+
+const readGameData = `self.readGameData = function (file) {
+  var request = new XMLHttpRequest()
+  request.open('GET', file, false)
+  request.send()
+  if (request.status >= 400 || !request.responseText) throw new Error('Could not load ' + file + ' (status ' + request.status + ')')
+  return JSON.parse(request.responseText)
+};`
+
+class GameDataFiles {
+  apply (compiler) {
+    const { RawSource } = compiler.webpack.sources
+    compiler.hooks.thisCompilation.tap('GameDataFiles', (compilation) => {
+      compilation.hooks.processAssets.tap({ name: 'GameDataFiles', stage: compiler.webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL }, () => {
+        // (parsed and written again: without the white space)
+        for (const [name, file] of gameData) compilation.emitAsset(name, new RawSource(JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf8')))))
+      })
+    })
+  }
+}
+
 const workerConfig = {
   entry: './viewer/lib/worker.js',
   mode: 'production',
@@ -86,7 +114,9 @@ const workerConfig = {
     }),
     new webpack.ProvidePlugin({
       Buffer: ['buffer', 'Buffer']
-    })
+    }),
+    new webpack.BannerPlugin({ banner: readGameData, raw: true }),
+    new GameDataFiles()
   ],
   externals: [
     function (req, cb) {
@@ -94,6 +124,16 @@ const workerConfig = {
         const fileName = req.request.split('/').pop().replace('.json', '')
         if (!allowedWorkerFiles.includes(fileName)) {
           cb(null, [])
+          return
+        }
+        // (the lists of versions, in common/, are read at the start whatever the version: they stay in the bundle)
+        const file = path.relative(dataRoot, path.resolve(req.context, req.request)).split(path.sep).join('/')
+        // (the viewer draws no Bedrock version)
+        if (file.startsWith('bedrock/') && !file.includes('/common/')) return cb(null, [])
+        if (!file.startsWith('..') && !file.includes('/common/')) {
+          const name = `gameData/${file}`
+          gameData.set(name, path.join(dataRoot, file))
+          cb(null, `self.readGameData(${JSON.stringify(name)})`)
           return
         }
       }

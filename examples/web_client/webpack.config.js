@@ -61,6 +61,7 @@ const config = {
         { from: '../../public/blocksStates/', to: './blocksStates/' },
         { from: '../../public/textures/', to: './textures/' },
         { from: '../../public/worker.js', to: './' },
+        { from: '../../public/gameData/', to: './gameData/' },
       ]
     }),
     new webpack.optimize.ModuleConcatenationPlugin(),
