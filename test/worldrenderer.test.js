@@ -12,8 +12,10 @@ jest.mock('../viewer/lib/utils', () => ({
   }
 }))
 
-// Every dirty message must be answered with sectionFinished, as worker.js
+// Every dirty message must be answered with sectionsFinished, as worker.js
 // does for sections it holds no chunk for.
+const asked = ({ sections }) => Array.from({ length: sections.length / 4 }, (_, i) => sections.slice(i * 4, i * 4 + 4))
+const heights = (worker, x, z) => worker.messages.filter(m => m.type === 'dirty').flatMap(asked).filter(s => s[0] === x && s[2] === z).map(s => s[1])
 class FakeWorker {
   constructor () {
     this.messages = []
@@ -22,7 +24,9 @@ class FakeWorker {
   postMessage (data) {
     this.messages.push(data)
     if (data.type === 'dirty') {
-      setImmediate(() => this.onmessage({ data: { type: 'sectionFinished', key: `${data.x},${data.y},${data.z}` } }))
+      const finished = []
+      for (const [x, y, z, serial] of asked(data)) finished.push(`${x},${y},${z}`, serial)
+      setImmediate(() => this.onmessage({ data: { type: 'sectionsFinished', finished } }))
     }
   }
 }
@@ -36,11 +40,16 @@ const flush = () => new Promise(resolve => setImmediate(resolve))
 function sectionGeometry (sx, sy, sz) {
   return {
     positions: new Float32Array(3),
-    normals: new Float32Array(3),
     colors: new Float32Array(3),
+    lights: new Float32Array(2),
     uvs: new Float32Array(2),
     animations: new Float32Array(3),
-    indices: [0, 0, 0],
+    indices: new Uint16Array(3),
+    opaqueCount: 3,
+    ways: [0, 0, 0, 3, 0, 0, 0],
+    order: [0, 1, 2, 3, 4, 5, 6],
+    box: [0, 0, 0, 1, 1, 1],
+    bounds: [0, 0, 0, 1],
     sx,
     sy,
     sz
@@ -68,7 +77,7 @@ describe('WorldRenderer with a delayed world bounds load', () => {
     mockBounds.pending[0](BOUNDS)
     await wait
 
-    const ys = worker.messages.filter(m => m.type === 'dirty' && m.x === 0 && m.z === 0).map(m => m.y)
+    const ys = heights(worker, 0, 0)
     expect(Math.min(...ys)).toBe(-64)
     expect(Math.max(...ys)).toBe(304)
     expect(ys).toHaveLength(24)
@@ -92,7 +101,51 @@ describe('WorldRenderer with a delayed world bounds load', () => {
     await flush()
     expect(renderer.sectionMeshs['0,0,0']).toBe(mesh)
     expect(renderer.scene.children).toContain(mesh)
-    expect(worker.messages.filter(m => m.type === 'dirty' && m.value === false)).toHaveLength(0)
+  })
+
+  test('a section asked for again is outstanding until that request is answered', async () => {
+    renderer.setVersion('1.16.4')
+    mockBounds.pending[0](BOUNDS)
+    renderer.addColumn(0, 0, {})
+    await renderer.waitForChunksToRender()
+    renderer.setSectionDirty({ x: 0, y: 0, z: 0 })
+    const first = renderer.sectionsOutstanding.get('0,0,0')
+    renderer.setSectionDirty({ x: 0, y: 0, z: 0 })
+    renderer.sectionFinished('0,0,0', first)
+    expect(renderer.sectionsOutstanding.size).toBe(1)
+    renderer.sectionFinished('0,0,0', first + 1)
+    expect(renderer.sectionsOutstanding.size).toBe(0)
+  })
+
+  test('faces that point away from the camera are left out, and what is left goes in as few draws as it can', async () => {
+    renderer.setVersion('1.16.4')
+    mockBounds.pending[0](BOUNDS)
+    renderer.addColumn(0, 0, {})
+    await renderer.waitForChunksToRender()
+    const geometry = { ...sectionGeometry(8, 8, 8), indices: new Uint16Array(24), opaqueCount: 21, ways: [3, 3, 3, 3, 3, 3, 3], box: [-8, -8, -8, 8, 8, 8] }
+    worker.onmessage({ data: { type: 'geometry', key: '0,0,0', serial: 1, geometry } })
+    const drawn = () => renderer.sectionMeshs['0,0,0'].geometry.groups.map(({ start, count, materialIndex }) => [start, count, materialIndex])
+    expect(drawn()).toEqual([[0, 21, 0], [21, 3, 1]])
+    // from inside it, all of them
+    renderer.faceTheCamera({ x: 8, y: 8, z: 8 })
+    expect(drawn()).toEqual([[0, 21, 0], [21, 3, 1]])
+    // from the east, above and south of it: not those that point west, down or north
+    renderer.faceTheCamera({ x: 40, y: 40, z: 40 })
+    expect(drawn()).toEqual([[9, 12, 0], [21, 3, 1]])
+    // from the west, level with it and to the north
+    renderer.faceTheCamera({ x: -40, y: 8, z: -40 })
+    expect(drawn()).toEqual([[0, 12, 0], [15, 3, 0], [21, 3, 1]])
+  })
+
+  test('a section that shows nothing is not in the scene', async () => {
+    renderer.setVersion('1.16.4')
+    mockBounds.pending[0](BOUNDS)
+    renderer.addColumn(0, 0, {})
+    await renderer.waitForChunksToRender()
+    worker.onmessage({ data: { type: 'geometry', key: '0,0,0', serial: 1, geometry: sectionGeometry(0, 0, 0) } })
+    expect(renderer.sectionMeshs['0,0,0']).toBeDefined()
+    worker.onmessage({ data: { type: 'geometry', key: '0,0,0', serial: 2, geometry: null } })
+    expect(renderer.sectionMeshs['0,0,0']).toBeUndefined()
   })
 
   test('a superseded bounds load does not overwrite the current world bounds', async () => {
@@ -106,7 +159,7 @@ describe('WorldRenderer with a delayed world bounds load', () => {
 
     renderer.addColumn(0, 0, {})
     await renderer.waitForChunksToRender()
-    const ys = worker.messages.filter(m => m.type === 'dirty' && m.x === 0 && m.z === 0).map(m => m.y)
+    const ys = heights(worker, 0, 0)
     expect(Math.min(...ys)).toBe(-64)
     expect(Math.max(...ys)).toBe(304)
   })

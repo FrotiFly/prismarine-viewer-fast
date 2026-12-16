@@ -373,7 +373,10 @@ class Viewer {
 
   update () {
     TWEEN.update()
+    this.world.setNearPoint(this.camera.position)
     this.world.update()
+    this.world.updateSight(this.camera.position)
+    this.world.faceTheCamera(this.camera.position)
     this.entities.animate(this.camera)
     this.world.blockEntities.animate((x, y, z) => this.nearestPlayer(x, y, z))
     this.followBiome()

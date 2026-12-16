@@ -48,8 +48,31 @@ function swappedLightX (x) {
 // Blocks that are water as well as themselves without a waterlogged property
 const WATER_PLANTS = new Set(['kelp', 'kelp_plant', 'seagrass', 'tall_seagrass', 'bubble_column'])
 
+// How many sections' block states are kept unpacked (16 KB each)
+const UNPACKED_SECTIONS = 192
+
+// The 4096 values of a packed section (prismarine-chunk's BitArrayNoSpan: as many whole values to each 64-bit
+// word, kept as two halves, low first, as fit in it), through its palette if it has one, into `out`
+function unpackStates (packed, palette, out) {
+  const { data, bitsPerValue: bits, valuesPerLong, valueMask: mask } = packed
+  let at = 0
+  for (let word = 0; at < 4096; word += 2) {
+    const low = data[word]
+    const high = data[word + 1]
+    for (let i = 0, bit = 0; i < valuesPerLong && at < 4096; i++, bit += bits) {
+      let value
+      if (bit >= 32) value = high >>> (bit - 32)
+      else value = bit + bits > 32 ? (low >>> bit) | (high << (32 - bit)) : low >>> bit
+      value &= mask
+      out[at++] = palette ? palette[value] : value
+    }
+  }
+  return out
+}
+
 class World {
   constructor (version) {
+    this.unpacked = new Map() // section -> its block states
     this.Chunk = Chunks(version)
     this.columns = {}
     this.blockCache = {}
@@ -60,6 +83,7 @@ class World {
     this.blocksByStateId = mcData(version).blocksByStateId
     this.lightInfoCache = {}
     this.columnTops = {}
+    this.lightScratch = new Vec3(0, 0, 0)
   }
 
   addColumn (x, z, json) {
@@ -86,6 +110,7 @@ class World {
     if (!column) return false
 
     column.setBlockStateId(posInChunk(pos.floored()), stateId)
+    this.unpacked.delete(column.sections[(Math.floor(pos.y) - (column.minY ?? 0)) >> 4])
     delete this.columnTops[`${Math.floor(pos.x)},${Math.floor(pos.z)}`]
     // The game client relights around a change itself; the server does not send it
     if (relight && column.skyLightSections) this.relightAround(pos)
@@ -294,6 +319,75 @@ class World {
     return info
   }
 
+  // The block states of the section of a column that begins at y, by y * 256 + z * 16 + x; null where the
+  // column has no such section (it is air). For the mesher: kept until a block in it changes.
+  statesOf (column, y) {
+    const section = column.sections[(y - (column.minY ?? 0)) >> 4]
+    if (!section) return null
+    let states = this.unpacked.get(section)
+    if (states) return states
+    if (this.unpacked.size >= UNPACKED_SECTIONS) {
+      // (the oldest makes room, and lends its array)
+      const [oldest, array] = this.unpacked.entries().next().value
+      this.unpacked.delete(oldest)
+      states = array
+    } else states = new Uint32Array(4096)
+    const container = section.data
+    if (container && container.value !== undefined && container.capacity === 4096) states.fill(container.value)
+    else if (container?.data?.valuesPerLong && container.data.capacity === 4096) unpackStates(container.data, container.palette, states)
+    else {
+      // (the chunk formats before 1.18: asked block by block)
+      const pos = new Vec3(0, 0, 0) // (1.8's chunks use its methods)
+      for (let i = 0; i < 4096; i++) {
+        pos.x = i & 15
+        pos.y = y + (i >> 8)
+        pos.z = (i >> 4) & 15
+        states[i] = column.getBlockStateId(pos)
+      }
+    }
+    this.unpacked.set(section, states)
+    return states
+  }
+
+  // Whether a section has any block that shows (`shows(block)`), from its palette where it has one: most
+  // sections of a column are air
+  sectionShows (x, y, z, shows) {
+    const column = this.getColumn(x, z)
+    const container = column?.sections[(y - (column.minY ?? 0)) >> 4]?.data
+    if (!container) return !!column
+    const states = container.value !== undefined ? [container.value] : container.palette
+    if (!Array.isArray(states)) return true
+    return states.some(state => !this.blockCache[state] || shows(this.blockCache[state]))
+  }
+
+  // The block of a state, made from the first place it is met at (x and z within the column)
+  blockOfState (column, stateId, x, y, z) {
+    const known = this.blockCache[stateId]
+    if (known) return known
+    const block = column.getBlock(new Vec3(x, y, z))
+    block.isCube = isCube(block.shapes)
+    // (prismarine-block leaves the light a block gives off out of its blocks; the mesher lights by it)
+    block.emitLight = this.blocksByStateId?.[stateId]?.emitLight ?? 0
+    this.blockCache[stateId] = block
+    return block
+  }
+
+  // The biome of a place in a column (x and z within it)
+  biomeOf (column, x, y, z) {
+    return this.biomeCache[column.getBiome(new Vec3(x, y, z))] ?? this.biomeCache[1]
+  }
+
+  // lightAt for a column already at hand, as block light * 16 + sky light
+  packedLight (column, x, y, z) {
+    const loc = this.lightScratch
+    loc.x = this.lightByteOrderSwapped ? swappedLightX(x) : x
+    loc.y = y
+    loc.z = z
+    let sky = column.getSkyLight(loc)
+    if (sky === 0 && column.skyLightSections && y >= this.skyTop(column)) sky = 15
+    return column.getBlockLight(loc) * 16 + sky
+  }
+
   getBlock (pos) {
     const key = columnKey(Math.floor(pos.x / 16) * 16, Math.floor(pos.z / 16) * 16)
 
@@ -305,15 +399,7 @@ class World {
     const locInChunk = posInChunk(loc)
     const stateId = column.getBlockStateId(locInChunk)
 
-    if (!this.blockCache[stateId]) {
-      const b = column.getBlock(locInChunk)
-      b.isCube = isCube(b.shapes)
-      // (prismarine-block leaves the light a block gives off out of its blocks; the mesher lights by it)
-      b.emitLight = this.blocksByStateId?.[stateId]?.emitLight ?? 0
-      this.blockCache[stateId] = b
-    }
-
-    const block = this.blockCache[stateId]
+    const block = this.blockOfState(column, stateId, locInChunk.x, locInChunk.y, locInChunk.z)
     block.position = loc
     block.biome = this.biomeCache[column.getBiome(locInChunk)]
     if (block.biome === undefined) {
@@ -323,4 +409,4 @@ class World {
   }
 }
 
-module.exports = { World, lightByteOrderSwapped, swappedLightX }
+module.exports = { World, unpackStates, lightByteOrderSwapped, swappedLightX }

@@ -5,6 +5,7 @@ if (!global.self) {
   /* eslint-disable no-eval */
   const r = eval('require') // yeah I know bad spooky eval, booouh
   const { parentPort } = r('worker_threads')
+  global.readPublic = (file) => JSON.parse(r('fs').readFileSync(r('path').resolve(__dirname, '../../public', file), 'utf8'))
   global.self = parentPort
   global.postMessage = (value, transferList) => { parentPort.postMessage(value, transferList) }
   global.performance = r('perf_hooks').performance
@@ -19,26 +20,86 @@ let world = null
 let smoothLighting = true
 let biomeColors = null
 let textureAlpha = null
+let hideUnseen = false
 
-function sectionKey (x, y, z) {
-  return `${x},${y},${z}`
+// Sections to mesh again: key -> [x, y, z, serial]. The serial is the last request's, sent back with the
+// result, so that the renderer knows whether what it got is what it last asked for.
+const dirtySections = new Map()
+// What the sections nearest to are meshed first (the camera), once the renderer has said
+let near = null
+// When a column last came: while they are still coming, a section at the rim of what is loaded waits for the
+// columns beside it, which would have it meshed again
+let lastColumn = -Infinity
+const RIM_WAIT_MS = 40
+// How long to go on before letting messages in (a block change should not wait for a whole view)
+const SLICE_MS = 12
+
+function setDirty (sections) {
+  const finished = []
+  for (let i = 0; i < sections.length; i += 4) {
+    const [x, y, z, serial] = [sections[i], sections[i + 1], sections[i + 2], sections[i + 3]]
+    const key = `${x},${y},${z}`
+    const chunk = world.getColumn(x, z)
+    if (chunk && chunk.sections[(y - (chunk.minY ?? 0)) / 16]) dirtySections.set(key, [x, y, z, serial])
+    else {
+      dirtySections.delete(key)
+      finished.push(key, serial)
+    }
+  }
+  if (finished.length > 0) postMessage({ type: 'sectionsFinished', finished })
+  schedule()
 }
 
-const dirtySections = {}
+// Whether the eight columns around a section's are there
+function isSurrounded (x, z) {
+  for (let dx = -16; dx <= 16; dx += 16) {
+    for (let dz = -16; dz <= 16; dz += 16) if (!world.getColumn(x + dx, z + dz)) return false
+  }
+  return true
+}
 
-function setSectionDirty (pos, value = true) {
-  const x = Math.floor(pos.x / 16) * 16
-  const y = Math.floor(pos.y / 16) * 16
-  const z = Math.floor(pos.z / 16) * 16
-  const chunk = world.getColumn(x, z)
-  const key = sectionKey(x, y, z)
-  if (!value) {
-    delete dirtySections[key]
-    postMessage({ type: 'sectionFinished', key })
-  } else if (chunk && chunk.sections[(y - (chunk.minY ?? 0)) / 16]) {
-    dirtySections[key] = value
-  } else {
-    postMessage({ type: 'sectionFinished', key })
+const soon = typeof setImmediate === 'function' ? setImmediate : (fn) => setTimeout(fn, 0)
+let scheduled = false
+function schedule () {
+  if (scheduled || world === null || blocksStates === null || dirtySections.size === 0) return
+  scheduled = true
+  soon(run)
+}
+
+function run () {
+  scheduled = false
+  if (world === null || blocksStates === null || dirtySections.size === 0) return
+  const started = performance.now()
+  const settled = started - lastColumn >= RIM_WAIT_MS
+  let ready = []
+  const surrounded = new Map()
+  for (const entry of dirtySections) {
+    if (!settled) {
+      const [x, , z] = entry[1]
+      const column = `${x},${z}`
+      if (!surrounded.has(column)) surrounded.set(column, isSurrounded(x, z))
+      if (!surrounded.get(column)) continue
+    }
+    ready.push(entry)
+  }
+  if (near && ready.length > 1) {
+    const distance = ([, [x, y, z]]) => (x - near.x) ** 2 + (y - near.y) ** 2 + (z - near.z) ** 2
+    ready = ready.map(entry => [distance(entry), entry]).sort((a, b) => a[0] - b[0]).map(([, entry]) => entry)
+  }
+  for (const [key, [x, y, z, serial]] of ready) {
+    dirtySections.delete(key)
+    const geometry = getSectionGeometry(x, y, z, world, blocksStates, near)
+    if (geometry.indices.length === 0) postMessage({ type: 'geometry', key, serial, open: geometry.open, geometry: null })
+    else {
+      postMessage({ type: 'geometry', key, serial, open: geometry.open, geometry }, [geometry.positions.buffer, geometry.colors.buffer, geometry.lights.buffer, geometry.uvs.buffer, geometry.animations.buffer, geometry.indices.buffer])
+    }
+    if (performance.now() - started > SLICE_MS) break
+  }
+  if (ready.length > 0) schedule()
+  else if (dirtySections.size > 0) {
+    // only the rim is left: until the columns have stopped coming
+    scheduled = true
+    setTimeout(run, RIM_WAIT_MS - (started - lastColumn) + 1)
   }
 }
 
@@ -48,6 +109,7 @@ self.onmessage = ({ data }) => {
     world.smoothLighting = smoothLighting
     world.biomeColors = biomeColors
     world.textureAlpha = textureAlpha
+    world.hideUnseen = hideUnseen
   } else if (data.type === 'textureAlpha') {
     // which cells of the atlas hold partly transparent pixels (their faces are blended, not cut out)
     textureAlpha = data.grid
@@ -60,15 +122,23 @@ self.onmessage = ({ data }) => {
     // the game's Smooth Lighting option: off gives every face one light and no ambient occlusion
     smoothLighting = data.value
     if (world) world.smoothLighting = smoothLighting
+  } else if (data.type === 'hideUnseen') {
+    // whether the renderer wants to know what can be seen through a section
+    hideUnseen = data.value
+    if (world) world.hideUnseen = hideUnseen
   } else if (data.type === 'blockStates') {
-    blocksStates = data.json
+    blocksStates = data.json ?? global.readPublic(data.file)
+    schedule()
   } else if (data.type === 'dirty') {
-    const loc = new Vec3(data.x, data.y, data.z)
-    setSectionDirty(loc, data.value)
+    setDirty(data.sections)
+  } else if (data.type === 'near') {
+    near = data
   } else if (data.type === 'chunk') {
     world.addColumn(data.x, data.z, data.chunk)
+    lastColumn = performance.now()
   } else if (data.type === 'unloadChunk') {
     world.removeColumn(data.x, data.z)
+    for (const [key, [x, , z]] of dirtySections) if (x === data.x && z === data.z) dirtySections.delete(key)
   } else if (data.type === 'blockUpdate') {
     const loc = new Vec3(data.pos.x, data.pos.y, data.pos.z).floored()
     world.setBlockStateId(loc, data.stateId)
@@ -84,31 +154,6 @@ self.onmessage = ({ data }) => {
   } else if (data.type === 'reset') {
     world = null
     blocksStates = null
+    dirtySections.clear()
   }
 }
-
-setInterval(() => {
-  if (world === null || blocksStates === null) return
-  const sections = Object.keys(dirtySections)
-
-  if (sections.length === 0) return
-  // console.log(sections.length + ' dirty sections')
-
-  // const start = performance.now()
-  for (const key of sections) {
-    let [x, y, z] = key.split(',')
-    x = parseInt(x, 10)
-    y = parseInt(y, 10)
-    z = parseInt(z, 10)
-    const chunk = world.getColumn(x, z)
-    if (chunk && chunk.sections[(y - (chunk.minY ?? 0)) / 16]) {
-      delete dirtySections[key]
-      const geometry = getSectionGeometry(x, y, z, world, blocksStates)
-      const transferable = [geometry.positions.buffer, geometry.normals.buffer, geometry.colors.buffer, geometry.lights.buffer, geometry.uvs.buffer, geometry.animations.buffer]
-      postMessage({ type: 'geometry', key, geometry }, transferable)
-    }
-    postMessage({ type: 'sectionFinished', key })
-  }
-  // const time = performance.now() - start
-  // console.log(`Processed ${sections.length} sections in ${time} ms (${time / sections.length} ms/section)`)
-}, 50)

@@ -74,6 +74,17 @@ function commonPrefix (a, b) {
   return i
 }
 
+// How many pictures are being read from disk or fetched
+let loading = 0
+function picturesLoading () {
+  return loading
+}
+
+function loadPicture (src) {
+  loading++
+  return loadImage(src).finally(() => { loading-- })
+}
+
 const textureCache = {}
 // todo not ideal, export different functions for browser and node
 function loadTexture (texture, cb) {
@@ -86,7 +97,7 @@ function loadTexture (texture, cb) {
   } else {
     // bundled textures are files under public/; player skins are http(s) URLs
     const src = /^https?:\/\//.test(texture) ? texture : resolveTexture(path.resolve(__dirname, '../../public/' + texture))
-    loadImage(src).then(image => {
+    loadPicture(src).then(image => {
       textureCache[texture] = new THREE.CanvasTexture(image)
       cb(textureCache[texture])
     }).catch(() => {})
@@ -121,7 +132,7 @@ function loadPixels (texture, cb) {
   if (pixelCache[texture]) {
     cb(pixelCache[texture])
   } else {
-    loadImage(path.resolve(__dirname, '../../public/' + texture)).then(image => {
+    loadPicture(path.resolve(__dirname, '../../public/' + texture)).then(image => {
       const canvas = createCanvas(image.width, image.height)
       canvas.getContext('2d').drawImage(image, 0, 0)
       pixelCache[texture] = canvas.getContext('2d').getImageData(0, 0, image.width, image.height)
@@ -137,4 +148,4 @@ function loadJSON (json, cb) {
   cb(require(path.resolve(__dirname, '../../public/' + json)))
 }
 
-module.exports = { loadTexture, loadRawTexture, loadPixels, loadJSON, resolveTexture }
+module.exports = { picturesLoading, loadTexture, loadRawTexture, loadPixels, loadJSON, resolveTexture }

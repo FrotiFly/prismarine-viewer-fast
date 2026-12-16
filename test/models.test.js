@@ -54,9 +54,49 @@ describe('getModelVariants air-name matching', () => {
   })
 })
 
+// each has chunks of its own kind: 1.8's take nothing but a Vec3 for a place, and one of 1.18 has a palette
+describe('a block of a real chunk, by version', () => {
+  const { World } = require('../viewer/lib/world')
+  test.each(['1.8.8', '1.12.2', '1.16.4', '1.18.1', '1.21.4'])('%s', (version) => {
+    const column = new (require('prismarine-chunk')(version))({ minY: 0, worldHeight: 256 })
+    const stone = require('minecraft-data')(version).blocksByName.stone
+    column.setBlockStateId(new Vec3(3, 20, 5), stone.minStateId ?? stone.id << 4)
+    const world = new World(version)
+    world.addColumn(0, 0, column.toJson())
+    const states = { stone: { variants: { normal: { model: { ...cubeModel(), ao: true } } } } }
+    const { positions } = getSectionGeometry(0, 16, 0, world, states)
+    expect(positions.length).toBe(6 * 4 * 3)
+    expect(Math.min(...positions.filter((_, i) => i % 3 === 1))).toBe(20 - 16 - 8)
+  })
+})
+
+describe('the cell of the atlas a vertex carries with its count of frames', () => {
+  // an atlas of 4 by 4 cells
+  const textureAlpha = { columns: 4, rows: 4, cells: new Uint8Array(16) }
+  const statesWith = (texture) => {
+    const model = cubeModel()
+    model.textures = { particle: texture }
+    for (const face of Object.values(model.elements[0].faces)) face.texture = texture
+    return { stone: { variants: { normal: { model } } }, water: { variants: { normal: { model } } } }
+  }
+  const framesOf = (name, texture) => {
+    const { animations } = getSectionGeometry(0, 0, 0, { ...worldWith(name), textureAlpha }, statesWith(texture))
+    return [...new Set(animations.filter((_, i) => i % 3 === 0))]
+  }
+
+  test('a texture in one cell: its number, counted row by row from 1, above the frames', () => {
+    const texture = { u: 0.5, v: 0.25, su: 0.25, sv: 0.25, frames: 3 } // the third of the second row
+    expect(framesOf('stone', texture)).toEqual([1024 * 7 + 3])
+    expect(framesOf('water', texture)).toEqual([1024 * 7 + 3])
+  })
+
+  test('a texture over several cells: the frames alone', () => {
+    expect(framesOf('stone', { u: 0, v: 0, su: 0.5, sv: 0.5 })).toEqual([1])
+  })
+})
+
 describe('what the mesher takes from the game for plants and fluids', () => {
   const { rescaleRotation, insetUv, fluidFlow, ownFluidHeight } = require('../viewer/lib/models')
-  const { Vec3 } = require('vec3')
 
   test('a rescaled rotation stretches the element to the block\'s sides again (CuboidRotation.computeTransform)', () => {
     const c = Math.SQRT1_2
@@ -83,17 +123,19 @@ describe('what the mesher takes from the game for plants and fluids', () => {
     const water = (level) => ({ name: 'water', metadata: level, boundingBox: 'empty' })
     const stone = { name: 'stone', boundingBox: 'block' }
     const air = { name: 'air', boundingBox: 'empty' }
-    const worldOf = (blocks) => ({ getBlock: (pos) => blocks[`${pos.x},${pos.y},${pos.z}`] ?? stone })
+    const { SectionView, index } = require('../viewer/lib/sectionView')
+    const worldOf = (blocks) => new SectionView().load({ getBlock: (pos) => blocks[`${pos.x},${pos.y},${pos.z}`] ?? stone }, 0, 0, 0, () => 0)
+    const origin = index(0, 0, 0)
     // a source with a lower level to its east and stone elsewhere: it runs east
     const east = worldOf({ '0,0,0': water(0), '1,0,0': water(2) })
-    const flow = fluidFlow(east, new Vec3(0, 0, 0), { kind: 'water', level: 0 })
+    const flow = fluidFlow(east, origin, { kind: 'water', level: 0 })
     expect(flow[0]).toBeGreaterThan(0)
     expect(flow[1]).toBe(0)
     // a pool: nothing lower anywhere
     const still = worldOf({ '0,0,0': water(0), '1,0,0': water(0), '-1,0,0': water(0), '0,0,1': water(0), '0,0,-1': water(0) })
-    expect(fluidFlow(still, new Vec3(0, 0, 0), { kind: 'water', level: 0 })).toEqual([0, 0])
+    expect(fluidFlow(still, origin, { kind: 'water', level: 0 })).toEqual([0, 0])
     // over an edge: air to the north with the same fluid below it
     const edge = worldOf({ '0,0,0': water(7), '0,0,-1': air, '0,-1,-1': water(8) })
-    expect(fluidFlow(edge, new Vec3(0, 0, 0), { kind: 'water', level: 7 })[1]).toBeLessThan(0)
+    expect(fluidFlow(edge, origin, { kind: 'water', level: 7 })[1]).toBeLessThan(0)
   })
 })

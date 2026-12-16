@@ -7,6 +7,7 @@ const { loadTexture, loadRawTexture, loadPixels, loadJSON } = globalThis.isElect
 const { EventEmitter } = require('events')
 const { dispose3 } = require('./dispose')
 const { BlockEntities } = require('./blockEntities')
+const { sectionsInSight, plugs, ALL_OPEN } = require('./visibility')
 
 // How terrain reads its texture, from the game's terrain.fsh (Minecraft 26.1.2, with mipmaps off and
 // texture filtering "none"). sampleNearest there: the atlas is sampled with linear filtering at a
@@ -26,8 +27,8 @@ const TERRAIN_SAMPLING = `
   mcTexelOffset = clamp((mcTexelOffset - 0.5) * mcPixelSize / mcTexelScreenSize + 0.5, 0.0, 1.0);
   // The game pads every sprite in its atlas (Stitcher: a pixel or more around each), so filtering never
   // reaches the neighbouring sprite. This atlas has no padding: the sample is held within the 16-pixel
-  // cell the fragment is in instead.
-  vec2 mcCell = floor(mcTexelCoords / 16.0) * 16.0;
+  // cell of the face instead, or of the fragment for a face over several.
+  vec2 mcCell = (vMcCell.x > -0.5 ? floor(vMcCell + 0.5) : floor(mcTexelCoords / 16.0)) * 16.0;
   vec2 mcSample = clamp(mcTexelCenter + mcTexelOffset, mcCell + 0.5, mcCell + 15.5);
   vec4 texelColor = texture2D(map, mcSample * mcPixelSize);
   diffuseColor *= texelColor;
@@ -40,19 +41,37 @@ const TERRAIN_SAMPLING = `
 #endif
 `
 
+// The frame of an animated texture, and the cell of the atlas a face is in: models.js framesInTile packs the
+// cell's number with the count of frames.
+const TERRAIN_FRAME = `
+#ifdef USE_UV
+  float mcTile = floor(animation.x / 1024.0);
+  float mcFrame = mod(floor(time / animation.y), animation.x - mcTile * 1024.0) * animation.z;
+  vUv.y += mcFrame;
+  vMcCell = vec2(-1.0);
+  if (mcTile > 0.5) {
+    vec2 mcCells = mcAtlasSize / 16.0;
+    float mcRow = floor((mcTile - 0.5) / mcCells.x);
+    vMcCell = vec2(mcTile - 1.0 - mcRow * mcCells.x, mcRow + floor(mcFrame * mcCells.y + 0.5));
+  }
+#endif
+`
+
 // Textures in the atlas are 16 pixels square or multiples of that
 const ALPHA_CELL = 16
 
-// Which 16x16 cells of the atlas hold partly transparent pixels: { columns, rows, cells } with a 1 for
-// such a cell. `image` is { width, height, data } (RGBA).
+// Which 16x16 cells of the atlas hold partly transparent pixels (1), and which wholly transparent ones (2):
+// { columns, rows, cells }. `image` is { width, height, data } (RGBA).
 function textureAlphaGrid (image) {
-  const columns = Math.ceil(image.width / ALPHA_CELL)
-  const rows = Math.ceil(image.height / ALPHA_CELL)
+  const { width, height, data } = image
+  const columns = Math.ceil(width / ALPHA_CELL)
+  const rows = Math.ceil(height / ALPHA_CELL)
   const cells = new Uint8Array(columns * rows)
-  for (let y = 0; y < image.height; y++) {
-    for (let x = 0; x < image.width; x++) {
-      const alpha = image.data[(y * image.width + x) * 4 + 3]
-      if (alpha > 0 && alpha < 255) cells[Math.floor(y / ALPHA_CELL) * columns + Math.floor(x / ALPHA_CELL)] = 1
+  for (let y = 0, at = 3; y < height; y++) {
+    const row = Math.floor(y / ALPHA_CELL) * columns
+    for (let x = 0; x < width; x++, at += 4) {
+      const alpha = data[at]
+      if (alpha !== 255) cells[row + (x >> 4)] |= alpha === 0 ? 2 : 1
     }
   }
   return { columns, rows, cells }
@@ -60,6 +79,33 @@ function textureAlphaGrid (image) {
 
 function mod (x, n) {
   return ((x % n) + n) % n
+}
+
+// (a buffer attribute's arrays are the GPU's once uploaded: BufferAttribute.onUpload)
+function letGo () {
+  this.array = null
+}
+
+const ALL_WAYS = 127
+
+// Draw the faces of a section that point the ways in a set (bits, by models.js WAYS), and its blended ones.
+// Lists that follow each other go in one draw call (`order`: which way each list is of).
+function showWays (geometry, shown) {
+  const { ways, order, opaqueCount, count } = geometry.userData
+  if (geometry.userData.shown === shown) return
+  geometry.userData.shown = shown
+  geometry.clearGroups()
+  let start = 0
+  let at = 0
+  ways.forEach((length, i) => {
+    if (!(shown & (1 << order[i])) && length > 0) {
+      if (at > start) geometry.addGroup(start, at - start, 0)
+      start = at + length
+    }
+    at += length
+  })
+  if (at > start) geometry.addGroup(start, at - start, 0)
+  if (count > opaqueCount) geometry.addGroup(opaqueCount, count - opaqueCount, 1)
 }
 
 class WorldRenderer {
@@ -76,7 +122,23 @@ class WorldRenderer {
     this.scene = scene
     this.blockEntities = new BlockEntities(scene, undefined)
     this.loadedChunks = {}
-    this.sectionsOutstanding = new Set()
+    // Sections asked of the workers and not back yet: key -> the serial number of the last request
+    this.sectionsOutstanding = new Map()
+    this.dirtySerial = 0
+    // Requests of this turn, by worker, sent together (flushDirty)
+    this.dirtyQueues = null
+    // false: a section's arrays are let go once the GPU has them (a page must keep them, to draw again after
+    // its WebGL context was lost)
+    this.keepGeometry = true
+    this.nearSection = ''
+    // Through which sides of each section one can see to which (visibility.js), and whether what is in sight
+    // has to be worked out again
+    // (only with setHideUnseen)
+    this.hideUnseen = false
+    this.plugs = null
+    this.openSections = new Map()
+    this.sightChanged = true
+    this.sightFrom = null
     // Infinity: new geometry goes into the scene as it arrives. A number: at most that many vertices
     // per update(), nearest to nearPoint first (see applyHeldGeometry)
     this.verticesPerUpdate = Infinity
@@ -123,11 +185,11 @@ class WorldRenderer {
       Object.assign(shader.uniforms, this.uniforms)
       attachFogUniforms(shader)
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', 'attribute vec3 animation;\nattribute vec2 light;\nvarying vec2 vMcLight;\nvarying float vMcTranslucent;\nuniform float time;\n#include <common>')
+        .replace('#include <common>', 'attribute vec3 animation;\nattribute vec2 light;\nvarying vec2 vMcLight;\nvarying float vMcTranslucent;\nvarying vec2 vMcCell;\nuniform vec2 mcAtlasSize;\nuniform float time;\n#include <common>')
         // (a vertex of a blended texture carries its block light plus 2, see models.js)
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMcTranslucent = step(1.5, light.x);\nvMcLight = vec2(light.x - 2.0 * vMcTranslucent, light.y);\n#ifdef USE_UV\nvUv.y += mod(floor(time / animation.y), animation.x) * animation.z;\n#endif')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMcTranslucent = step(1.5, light.x);\nvMcLight = vec2(light.x - 2.0 * vMcTranslucent, light.y);\n' + TERRAIN_FRAME)
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', 'varying vec2 vMcLight;\nvarying float vMcTranslucent;\nuniform sampler2D mcLightmap;\nuniform vec2 mcAtlasSize;\n#include <common>')
+        .replace('#include <common>', 'varying vec2 vMcLight;\nvarying float vMcTranslucent;\nvarying vec2 vMcCell;\nuniform sampler2D mcLightmap;\nuniform vec2 mcAtlasSize;\n#include <common>')
         .replace('#include <map_fragment>', TERRAIN_SAMPLING)
         // the material's own alpha test must not cut what the layer rule above has kept
         .replace('#include <alphatest_fragment>', '')
@@ -143,20 +205,112 @@ class WorldRenderer {
 
       const worker = new Worker(src)
       worker.onmessage = ({ data }) => {
-        if (data.type === 'geometry' && this.verticesPerUpdate !== Infinity) {
+        if (data.type === 'geometry') this.setOpenSides(data.key, data.open)
+        if (data.type === 'geometry' && this.verticesPerUpdate !== Infinity && data.geometry) {
           // held back and put in the scene a bounded amount per update(), newest per section, so that
           // a burst of re-meshed sections cannot make one frame slow (each is a buffer upload)
           this.heldGeometry.set(data.key, data)
         } else if (data.type === 'geometry') {
+          this.heldGeometry.delete(data.key)
           this.setSectionGeometry(data)
-        } else if (data.type === 'sectionFinished') {
-          this.sectionsOutstanding.delete(data.key)
-          this.renderUpdateEmitter.emit('update')
         }
+        if (data.type === 'geometry') this.sectionFinished(data.key, data.serial)
+        else if (data.type === 'sectionsFinished') {
+          for (let i = 0; i < data.finished.length; i += 2) this.sectionFinished(data.finished[i], data.finished[i + 1])
+        }
+        if (this.sectionsOutstanding.size === 0) this.renderUpdateEmitter.emit('update')
       }
       if (worker.on) worker.on('message', (data) => { worker.onmessage({ data }) })
       this.workers.push(worker)
     }
+  }
+
+  setOpenSides (key, open) {
+    const before = this.openSections.get(key)
+    if (open ? before && open.every((sides, i) => sides === before[i]) : !before) return
+    if (open) this.openSections.set(key, open)
+    else this.openSections.delete(key)
+    this.sightChanged = true
+  }
+
+  // Leave out the sections that cannot be seen from where the camera is: caves under the ground, say, as the
+  // game does. For a camera where a player's eyes may be: from inside the ground, or nearer to a wall than the
+  // camera's near plane (0.19 blocks at its corners), one looks through the rock, at what is left out. Set it
+  // before columns are added.
+  setHideUnseen (hide) {
+    this.hideUnseen = hide
+    for (const worker of this.workers) worker.postMessage({ type: 'hideUnseen', value: hide })
+  }
+
+  updateSight (point) {
+    if (!this.hideUnseen) return
+    const at = [point.x, point.y, point.z].map(v => Math.floor(v / 16))
+    if (!this.sightChanged && this.sightFrom && at.every((v, i) => v === this.sightFrom[i])) return
+    this.sightFrom = at
+    this.sightChanged = false
+    const columns = Object.keys(this.loadedChunks).map(key => key.split(',').map(v => Number(v) / 16))
+    // a box of all that is loaded, with a layer of open space around it, in which the camera may be
+    const low = [Infinity, Math.floor(this.minY / 16) - 1, Infinity]
+    const high = [-Infinity, Math.floor((this.minY + this.worldHeight) / 16), -Infinity]
+    for (const [x, z] of columns) {
+      low[0] = Math.min(low[0], x - 1)
+      low[2] = Math.min(low[2], z - 1)
+      high[0] = Math.max(high[0], x + 1)
+      high[2] = Math.max(high[2], z + 1)
+    }
+    const size = low.map((v, i) => high[i] - v + 1)
+    const meshes = Object.entries(this.sectionMeshs)
+    // (from outside the box anything might be seen; and a box of columns far apart is not worth the walk)
+    if (columns.length === 0 || at.some((v, i) => v < low[i] || v > high[i]) || size[0] * size[1] * size[2] > 200000) {
+      for (const [, mesh] of meshes) mesh.visible = true
+      this.setPlugs([], low)
+      return
+    }
+    const index = (key) => {
+      const [x, y, z] = key.split(',')
+      return ((y / 16 - low[1]) * size[2] + z / 16 - low[2]) * size[0] + x / 16 - low[0]
+    }
+    const open = new Uint8Array(size[0] * size[1] * size[2] * 6).fill(ALL_OPEN)
+    for (const [key, sides] of this.openSections) open.set(sides, index(key) * 6)
+    const visible = sectionsInSight(open, ...size, at[0] - low[0], at[1] - low[1], at[2] - low[2])
+    for (const [key, mesh] of meshes) mesh.visible = visible[index(key)] === 1
+    this.setPlugs(plugs(visible, ...size), low)
+  }
+
+  // The plugs behind what is in sight (visibility.js), from the corner of a box of sections: as dark as the
+  // inside of the rock they stand in, and fogged as it would be
+  setPlugs (positions, corner) {
+    if (!this.plugs) {
+      this.plugs = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }))
+      this.plugs.name = 'plugs'
+      this.plugs.frustumCulled = false
+      // (after the terrain, which covers all but a pixel here and there of them)
+      this.plugs.renderOrder = 1
+      this.scene.add(this.plugs)
+    }
+    this.plugs.geometry.dispose()
+    this.plugs.geometry = new THREE.BufferGeometry()
+    this.plugs.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    this.plugs.position.set(...corner.map(v => v * 16))
+    this.plugs.visible = positions.length > 0
+  }
+
+  // Leave out the faces of each section that point away from the camera: those that point west in a section
+  // wholly to the west of it, and so on. The GPU would throw them away itself, but only after working out
+  // where each of their corners is, which for terrain is most of the work of a frame.
+  faceTheCamera ({ x, y, z }) {
+    for (const key in this.sectionMeshs) {
+      const mesh = this.sectionMeshs[key]
+      if (!mesh.visible) continue
+      const [x0, y0, z0, x1, y1, z1] = mesh.geometry.userData.box
+      const shown = (x < x1 ? 1 : 0) | (y < y1 ? 2 : 0) | (z < z1 ? 4 : 0) | 8 | (x > x0 ? 16 : 0) | (y > y0 ? 32 : 0) | (z > z0 ? 64 : 0)
+      showWays(mesh.geometry, shown)
+    }
+  }
+
+  // A section is back from its worker; not if it has been asked for again since
+  sectionFinished (key, serial) {
+    if (!(this.sectionsOutstanding.get(key) > serial)) this.sectionsOutstanding.delete(key)
   }
 
   // The game's Smooth Lighting option (default on). Off: every face has one light and no ambient
@@ -195,6 +349,11 @@ class WorldRenderer {
       this.scene.remove(mesh)
     }
     this.sectionMeshs = {}
+    this.heldGeometry.clear()
+    this.sectionsOutstanding.clear()
+    this.openSections.clear()
+    this.sightChanged = true
+    this.dirtyQueues = null
     this.blockEntities.clear()
     for (const worker of this.workers) {
       worker.postMessage({ type: 'reset' })
@@ -258,7 +417,9 @@ class WorldRenderer {
     const loadTextureAlpha = () => {
       return new Promise(resolve => {
         if (this.texturesDataUrl) return resolve(null)
-        loadPixels(`textures/${this.assetsVersion}.png`, (image) => resolve(textureAlphaGrid(image)))
+        // (where the atlas is read as bytes for its texture, they are at hand)
+        const read = loadRawTexture ? (path, cb) => loadRawTexture(path, texture => texture.isDataTexture ? cb(texture.image) : loadPixels(path, cb)) : loadPixels
+        read(`textures/${this.assetsVersion}.png`, (image) => resolve(textureAlphaGrid(image)))
       })
     }
     loadTextureAlpha().then((grid) => {
@@ -266,8 +427,14 @@ class WorldRenderer {
         this.uniforms.mcAtlasSize.value.set(grid.columns * ALPHA_CELL, grid.rows * ALPHA_CELL)
         for (const worker of this.workers) worker.postMessage({ type: 'textureAlpha', grid })
       }
+      // (in Node each worker reads the file itself, side by side, rather than be sent a copy of it)
+      if (typeof window === 'undefined' && !this.blockStatesData && this.workers.every(worker => worker.threadId !== undefined)) {
+        for (const worker of this.workers) worker.postMessage({ type: 'blockStates', file: `blocksStates/${this.assetsVersion}.json` })
+        return null
+      }
       return loadBlockStates()
     }).then((blockStates) => {
+      if (!blockStates) return
       for (const worker of this.workers) {
         worker.postMessage({ type: 'blockStates', json: blockStates })
       }
@@ -281,7 +448,15 @@ class WorldRenderer {
     if (this.heldGeometry.size > 0) this.applyHeldGeometry(this.verticesPerUpdate)
   }
 
-  // Put a section's new geometry in the scene, replacing what was there
+  // Where the camera is: what is nearest is meshed first
+  setNearPoint (point) {
+    const section = `${point.x >> 4},${point.y >> 4},${point.z >> 4}`
+    if (section === this.nearSection) return
+    this.nearSection = section
+    for (const worker of this.workers) worker.postMessage({ type: 'near', x: point.x - 8, y: point.y - 8, z: point.z - 8 })
+  }
+
+  // Put a section's new geometry in the scene, replacing what was there (none: nothing of it shows)
   setSectionGeometry (data) {
     let mesh = this.sectionMeshs[data.key]
     if (mesh) {
@@ -291,23 +466,34 @@ class WorldRenderer {
     }
 
     const chunkCoords = data.key.split(',')
-    if (!this.loadedChunks[chunkCoords[0] + ',' + chunkCoords[2]]) return
+    if (!data.geometry || !this.loadedChunks[chunkCoords[0] + ',' + chunkCoords[2]]) return
 
     const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(data.geometry.positions, 3))
-    geometry.setAttribute('normal', new THREE.BufferAttribute(data.geometry.normals, 3))
-    geometry.setAttribute('color', new THREE.BufferAttribute(data.geometry.colors, 3))
-    geometry.setAttribute('light', new THREE.BufferAttribute(data.geometry.lights, 2))
-    geometry.setAttribute('uv', new THREE.BufferAttribute(data.geometry.uvs, 2))
-    geometry.setAttribute('animation', new THREE.BufferAttribute(data.geometry.animations, 3))
-    geometry.setIndex(data.geometry.indices)
-    const opaqueCount = data.geometry.opaqueCount ?? data.geometry.indices.length
-    if (opaqueCount > 0) geometry.addGroup(0, opaqueCount, 0)
-    if (data.geometry.indices.length > opaqueCount) geometry.addGroup(opaqueCount, data.geometry.indices.length - opaqueCount, 1)
+    const attribute = (array, size) => {
+      const made = new THREE.BufferAttribute(array, size)
+      if (!this.keepGeometry) made.onUpload(letGo)
+      return made
+    }
+    geometry.setAttribute('position', attribute(data.geometry.positions, 3))
+    geometry.setAttribute('color', attribute(data.geometry.colors, 3))
+    geometry.setAttribute('light', attribute(data.geometry.lights, 2))
+    geometry.setAttribute('uv', attribute(data.geometry.uvs, 2))
+    geometry.setAttribute('animation', attribute(data.geometry.animations, 3))
+    geometry.setIndex(attribute(data.geometry.indices, 1))
+    const [x, y, z, radius] = data.geometry.bounds
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, y, z), radius)
+    const { ways, order, box, indices, opaqueCount, sx, sy, sz } = data.geometry
+    // (which faces of it are drawn is the camera's to say: faceTheCamera)
+    geometry.userData = { ways, order, box: [sx + box[0], sy + box[1], sz + box[2], sx + box[3], sy + box[4], sz + box[5]], opaqueCount, count: indices.length, shown: -1 }
+    showWays(geometry, ALL_WAYS)
 
     mesh = new THREE.Mesh(geometry, [this.material, this.blendMaterial])
     mesh.position.set(data.geometry.sx, data.geometry.sy, data.geometry.sz)
+    // (it never moves)
+    mesh.matrixAutoUpdate = false
+    mesh.updateMatrix()
     this.sectionMeshs[data.key] = mesh
+    this.sightChanged = true
     this.scene.add(mesh)
   }
 
@@ -337,13 +523,12 @@ class WorldRenderer {
     // The worker cannot mesh anything until blockStates lands, so waiting on the
     // bounds fetch here costs no rendering latency.
     this.whenBoundsReady(() => {
-      for (let y = this.minY; y < this.minY + this.worldHeight; y += 16) {
-        const loc = new Vec3(x, y, z)
-        this.setSectionDirty(loc)
-        this.setSectionDirty(loc.offset(-16, 0, 0))
-        this.setSectionDirty(loc.offset(16, 0, 0))
-        this.setSectionDirty(loc.offset(0, 0, -16))
-        this.setSectionDirty(loc.offset(0, 0, 16))
+      // (the columns around it show faces towards it, and take its light at their corners)
+      for (const dx of [0, -16, 16]) {
+        for (const dz of [0, -16, 16]) {
+          if (!this.loadedChunks[`${x + dx},${z + dz}`]) continue
+          for (let y = this.minY; y < this.minY + this.worldHeight; y += 16) this.setSectionDirty({ x: x + dx, y, z: z + dz })
+        }
       }
     })
   }
@@ -376,8 +561,11 @@ class WorldRenderer {
     }
     this.whenBoundsReady(() => {
       for (let y = this.minY; y < this.minY + this.worldHeight; y += 16) {
-        this.setSectionDirty(new Vec3(x, y, z), false)
         const key = `${x},${y},${z}`
+        this.sectionsOutstanding.delete(key)
+        this.heldGeometry.delete(key)
+        this.openSections.delete(key)
+        this.sightChanged = true
         const mesh = this.sectionMeshs[key]
         if (mesh) {
           this.scene.remove(mesh)
@@ -385,6 +573,7 @@ class WorldRenderer {
         }
         delete this.sectionMeshs[key]
       }
+      if (this.sectionsOutstanding.size === 0) this.renderUpdateEmitter.emit('update')
     })
   }
 
@@ -453,13 +642,30 @@ class WorldRenderer {
     return dirty.size
   }
 
-  setSectionDirty (pos, value = true) {
+  // Have a section (its corner) meshed again
+  setSectionDirty (pos) {
     // Dispatch sections to workers based on position
     // This guarantees uniformity accross workers and that a given section
     // is always dispatched to the same worker
-    const hash = mod(Math.floor(pos.x / 16) + Math.floor(pos.y / 16) + Math.floor(pos.z / 16), this.workers.length)
-    this.workers[hash].postMessage({ type: 'dirty', x: pos.x, y: pos.y, z: pos.z, value })
-    this.sectionsOutstanding.add(`${Math.floor(pos.x / 16) * 16},${Math.floor(pos.y / 16) * 16},${Math.floor(pos.z / 16) * 16}`)
+    const x = Math.floor(pos.x / 16)
+    const y = Math.floor(pos.y / 16)
+    const z = Math.floor(pos.z / 16)
+    const serial = ++this.dirtySerial
+    this.sectionsOutstanding.set(`${x * 16},${y * 16},${z * 16}`, serial)
+    if (!this.dirtyQueues) {
+      // (what one turn asks for goes in one message to each worker)
+      this.dirtyQueues = this.workers.map(() => [])
+      Promise.resolve().then(() => this.flushDirty())
+    }
+    this.dirtyQueues[mod(x + y + z, this.workers.length)].push(x * 16, y * 16, z * 16, serial)
+  }
+
+  flushDirty () {
+    const queues = this.dirtyQueues
+    this.dirtyQueues = null
+    queues?.forEach((sections, index) => {
+      if (sections.length > 0) this.workers[index].postMessage({ type: 'dirty', sections })
+    })
   }
 
   // Listen for chunk rendering updates emitted if a worker finished a render and resolve if the number
