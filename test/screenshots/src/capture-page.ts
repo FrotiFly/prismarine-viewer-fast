@@ -23,7 +23,7 @@ const load = createRequire(join(VIEWER_DIR, "index.js"));
 const SETTLE_TIMEOUT_MS = 45_000;
 const MAX_SETTLE_FRAMES = 20;
 /** Chunks around the camera that must be there (arrive() waits for as many on the bot's side). */
-const CHUNKS = 5;
+const CHUNKS = 6;
 
 /**
  * OpenGL by Mesa's software renderer, which the other two paths draw with. (Not Chromium's own, SwiftShader: it drew

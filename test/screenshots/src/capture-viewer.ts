@@ -146,7 +146,7 @@ export async function arrive(bot: Bot, view: View): Promise<void> {
   const feet = bot.entity.position.clone().set(view.x, view.y - EYE_HEIGHT, view.z);
   const until = Date.now() + ARRIVE_TIMEOUT_MS;
   while (Date.now() < until) {
-    if (bot.entity.position.distanceTo(feet) < 0.01 && hasChunks(bot, view.x, view.z, 5) && entitiesNear(bot, feet) >= entities) {
+    if (bot.entity.position.distanceTo(feet) < 0.01 && hasChunks(bot, view.x, view.z, 6) && entitiesNear(bot, feet) >= entities) {
       return;
     }
     await sleep(25);
@@ -238,7 +238,8 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
         ticks: view.time,
         rain: (bot as Bot & { rainState?: number }).rainState ?? (bot.isRaining ? 1 : 0),
         thunder: bot.thunderState,
-        gameTime,
+        // (the world's age as the server has told it, which is what the game's client goes by)
+        gameTime: Number((bot.time as unknown as { bigAge?: bigint }).bigAge ?? gameTime),
         ...(moon === undefined ? {} : { moonPhase: environment.moonPhaseAt(moon, gameTime) }),
         clouds: view.clouds !== undefined || manifest.viewer.clouds,
         animationTicks: manifest.viewer.animationTicks,
