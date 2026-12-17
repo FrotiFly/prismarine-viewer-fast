@@ -154,6 +154,12 @@ describe('WorldRenderer with a delayed world bounds load', () => {
     expect(heights(worker, 0, 0).length).toBe(asked + 16)
   })
 
+  test('water is drawn after entities however far its section, and before the weather', () => {
+    const item = (name, material, z, renderOrder = 0) => ({ name, material, z, renderOrder, groupOrder: 0, id: 0 })
+    const items = [item('rain', {}, 1, 1020), item('water', renderer.blendMaterial, 50), item('armour', {}, 5, 7), item('near', {}, 5), item('far', {}, 90)]
+    expect(items.sort(renderer.drawOrder()).map(({ name }) => name)).toEqual(['far', 'near', 'armour', 'water', 'rain'])
+  })
+
   test('a section that shows nothing is not in the scene', async () => {
     renderer.setVersion('1.16.4')
     mockBounds.pending[0](BOUNDS)

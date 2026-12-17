@@ -7,7 +7,6 @@ const { getVersion } = require('./version')
 const { Vec3 } = require('vec3')
 const { computeEnvironment, computeFog, lightmapColor, DAYLIGHT } = require('./environment')
 const { installShading, fogUniforms } = require('./shading')
-const { Rain } = require('./rain')
 const { Sky } = require('./sky')
 const { Precipitation } = require('./precipitation')
 
@@ -33,10 +32,13 @@ class Viewer {
     this.camera = new THREE.PerspectiveCamera(75, size.x / size.y, 0.1, 1000)
 
     this.world = new WorldRenderer(this.scene, workers)
+    renderer.setTransparentSort?.(this.world.drawOrder())
+    // Who knows the light and the weather at a place: the bot's world or a copy here where there is one (listen,
+    // useLocalWorld), else the mesher's workers, a moment later
+    this.lightSource = this.world.asked
     this.entities = new Entities(this.scene)
     this.primitives = new Primitives(this.scene, this.camera)
 
-    this.rain = new Rain(this.scene)
     this.sky = new Sky(this.scene)
     this.precipitation = new Precipitation(this.scene)
     this.skyState = {}
@@ -56,7 +58,6 @@ class Viewer {
   // (data/minecraft/timeline/day.json and data/minecraft/dimension_type/<dimension>.json); `ticks` is the
   // time of day, `rain` and `thunder` the 0..1 levels the server reports. `fogDistance` is the render
   // distance in blocks: the fog is the game's for that render distance (without it there is none).
-  // `precipitation` is how much rain to draw (default: the rain level; pass 0 when the camera is under cover).
   // `moonPhase` is a phase name (see moonPhaseAt) and `gameTime` the world's age in ticks (cloud drift).
   // `clouds: false` leaves the cloud layer out (the game's Clouds: Off); `animationTicks` holds animated
   // textures at that tick instead of running them on the clock (0: their first frame).
@@ -68,7 +69,7 @@ class Viewer {
   // `hold`: with `animationTicks`, the moment everything that moves is held at: { age, attack, hurt, walk, ... }
   // (Entities.hold) and { lid, bell, pot, book } (BlockEntities.hold).
   // `biome`: the biome the camera is in, for a viewer without a world of its own to ask (the browser page).
-  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, precipitation = rain, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, hold, biome } = {}) {
+  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, hold, biome } = {}) {
     this.environmentInputs = timeline ? { timeline, dimension, ticks, rain, thunder } : null
     this.cameraBiome = biome ?? this.biomeAtCamera()
     const env = timeline ? computeEnvironment({ ...this.environmentInputs, biome: this.biomeColors?.[this.cameraBiome] }) : { ...DAYLIGHT, rain, thunder }
@@ -79,11 +80,7 @@ class Viewer {
     this.world.setEnvironment(env)
     this.world.setSmoothLighting(smoothLighting)
     this.entities.nameTags = nameTags
-    // With a world to ask where the terrain is, rain and snow are drawn as the game draws them;
-    // without one, as plain streaks around the camera
-    const columns = this.lightSource && typeof this.lightSource.precipitationAt === 'function'
-    this.precipitation.setLevel(columns ? rain : 0)
-    this.rain.setLevel(columns ? 0 : precipitation)
+    this.precipitation.setLevel(rain)
     this.skyState = timeline ? { moonPhase, gameTime, clouds } : null
     this.world.animationTicks = animationTicks
     // (with the animated textures held at a moment, dropped items are held at the start of their spin)
@@ -383,20 +380,19 @@ class Viewer {
     this.world.blockEntities.animate((x, y, z) => this.nearestPlayer(x, y, z))
     this.followBiome()
     this.updateFog()
-    if (this.lightSource) {
-      this.entities.setLight((pos, emission) => this.entityLightAt(pos, emission))
-      this.world.blockEntities.setLight((pos) => this.entityLightAt(pos))
-    }
-    this.rain.update(this.camera)
+    this.entities.setLight((pos, emission) => this.entityLightAt(pos, emission))
+    this.world.blockEntities.setLight((pos) => this.entityLightAt(pos))
     if (this.precipitation.level > 0) {
+      const weather = typeof this.lightSource.precipitationAt === 'function' ? this.lightSource : this.world.asked
       this.precipitation.update(
         this.camera,
-        (x, z) => this.lightSource.precipitationAt(x, z),
+        (x, z) => weather.precipitationAt(x, z),
         this.weatherTicks ?? this.skyState?.gameTime ?? 0,
         (x, y, z) => this.lightSource.lightAt({ x, y, z }),
         (block, sky) => lightmapColor(block / 15, sky / 15, this.environment)
       )
     }
+    this.world.asked.update()
     if (this.skyState) {
       // ClientLevelData.getHorizonHeight: 63, or the bottom of a superflat world
       const horizon = this.fogSettings && this.fogSettings.flat ? this.world.minY : 63

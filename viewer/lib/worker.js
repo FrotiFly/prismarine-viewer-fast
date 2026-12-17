@@ -14,6 +14,7 @@ const { Vec3 } = require('vec3')
 const { World } = require('./world')
 const { getSectionGeometry } = require('./models')
 const { lazyJson } = require('./lazyJson')
+const { answer } = require('./askedWorld')
 
 let blocksStates = null
 let world = null
@@ -131,6 +132,9 @@ self.onmessage = ({ data }) => {
     schedule()
   } else if (data.type === 'dirty') {
     setDirty(data.sections)
+  } else if (data.type === 'question') {
+    // from a viewer with no world of its own (askedWorld.js)
+    if (world) postMessage({ type: 'answer', ...answer(world, data.question) })
   } else if (data.type === 'near') {
     near = data
   } else if (data.type === 'chunk') {

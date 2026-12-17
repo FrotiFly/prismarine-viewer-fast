@@ -7,6 +7,7 @@ const { loadTexture, loadRawTexture, loadPixels, loadJSON, loadBytes, readShared
 const { EventEmitter } = require('events')
 const { dispose3 } = require('./dispose')
 const { BlockEntities } = require('./blockEntities')
+const { AskedWorld } = require('./askedWorld')
 const { sectionsInSight, plugs, ALL_OPEN } = require('./visibility')
 
 // How terrain reads its texture, from the game's terrain.fsh (Minecraft 26.1.2, with mipmaps off and
@@ -110,6 +111,12 @@ function showWays (geometry, shown) {
   if (count > opaqueCount) geometry.addGroup(opaqueCount, count - opaqueCount, 1)
 }
 
+// LevelRenderer.addMainPass: the terrain's blended faces (water, stained glass, ice) are drawn when everything
+// else in the world has been, blended or not: they write depth, and whatever comes after them is gone where it
+// is behind them (the legs of someone standing in water). Clouds, weather and name tags come later still, by
+// their renderOrder.
+const BLENDED_TERRAIN = 1000
+
 class WorldRenderer {
   constructor (scene, numWorkers = 2) {
     this.sectionMeshs = {}
@@ -141,6 +148,8 @@ class WorldRenderer {
     this.openSections = new Map()
     this.sightChanged = true
     this.sightFrom = null
+    // the world as far as the workers tell of it, for a viewer that has none to ask
+    this.asked = new AskedWorld(question => this.workers[0].postMessage({ type: 'question', question }))
     // Infinity: new geometry goes into the scene as it arrives. A number: at most that many vertices
     // per update(), nearest to nearPoint first (see applyHeldGeometry)
     this.verticesPerUpdate = Infinity
@@ -209,6 +218,7 @@ class WorldRenderer {
       // (the limit, Node's alone: meshing leaves little behind it, and a larger nursery only holds garbage)
       const worker = new Worker(src, { resourceLimits: { maxYoungGenerationSizeMb: 16 } })
       worker.onmessage = ({ data }) => {
+        if (data.type === 'answer') return this.asked.hear(data)
         if (data.type === 'geometry') this.setOpenSides(data.key, data.open)
         if (data.type === 'geometry' && this.verticesPerUpdate !== Infinity && data.geometry) {
           // held back and put in the scene a bounded amount per update(), newest per section, so that
@@ -227,6 +237,13 @@ class WorldRenderer {
       if (worker.on) worker.on('message', (data) => { worker.onmessage({ data }) })
       this.workers.push(worker)
     }
+  }
+
+  // For WebGLRenderer.setTransparentSort: three's own order (by renderOrder, the farthest first) but for the
+  // blended terrain
+  drawOrder () {
+    const orderOf = (item) => item.material === this.blendMaterial ? BLENDED_TERRAIN : item.renderOrder
+    return (a, b) => a.groupOrder - b.groupOrder || orderOf(a) - orderOf(b) || b.z - a.z || a.id - b.id
   }
 
   setOpenSides (key, open) {
@@ -369,6 +386,7 @@ class WorldRenderer {
     this.sectionMeshs = {}
     this.heldGeometry.clear()
     this.sectionsOutstanding.clear()
+    this.asked.forget()
     this.openSections.clear()
     this.sightChanged = true
     this.dirtyQueues = null

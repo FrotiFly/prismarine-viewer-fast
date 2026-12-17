@@ -13,7 +13,7 @@ const FAR = 64 // EntityRenderer.extractRenderState: nearer than 4096 square blo
 const FAR_SNEAKING = 32
 const FAR_SCORE = 10
 // After everything else see-through: the faint panel and text, then the plain text over them
-const ORDER = 1000
+const ORDER = 1100
 
 // Quads of one texture (or none) and one way of drawing: { corners: [[x, y, z, u, v] x 4], color, alpha }
 function quadsMesh (quads, texture, seeThrough, order) {

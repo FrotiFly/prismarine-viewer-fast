@@ -243,7 +243,7 @@ limits are measured from the game's own variation between two screenshots half a
 
 ## Day/night, weather and light
 
-`viewer.setEnvironment({ timeline, dimension, ticks, rain, thunder, fogDistance, precipitation, moonPhase, gameTime })`
+`viewer.setEnvironment({ timeline, dimension, ticks, rain, thunder, fogDistance, moonPhase, gameTime })`
 sets the sky, the light and the weather for a moment. `timeline` and `dimension` are the game's own data
 files (`data/minecraft/timeline/day.json` and `data/minecraft/dimension_type/<name>.json`, Minecraft 1.21.11
 and later); they are not shipped here. `moonPhase` is a phase name (`moonPhaseAt(moonTimeline, worldAge)` from

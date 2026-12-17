@@ -256,6 +256,8 @@ class Sky {
     this.clouds = new THREE.Mesh(new THREE.BufferGeometry(), this.cloudMaterial)
     this.clouds.visible = false
     this.clouds.frustumCulled = false
+    // (after the world's blended faces: drawOrder in worldrenderer.js)
+    this.clouds.renderOrder = 1010
     scene.add(this.clouds)
     this.moonPhase = null
     this.version = null

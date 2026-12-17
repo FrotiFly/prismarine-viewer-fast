@@ -16,7 +16,7 @@ function makeLayer () {
   mesh.frustumCulled = false
   mesh.visible = false
   // after the world's own blended faces
-  mesh.renderOrder = 10
+  mesh.renderOrder = 1020
   return mesh
 }
 

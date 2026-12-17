@@ -152,7 +152,6 @@ describe('the camera biome setEnvironment is told', () => {
       entities: {},
       world: { setEnvironment () {}, setSmoothLighting () {}, minY: -64 },
       precipitation: { setLevel () {} },
-      rain: { setLevel () {} },
       updateFog () {},
       biomeAtCamera: Viewer.prototype.biomeAtCamera
     }

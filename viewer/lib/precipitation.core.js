@@ -20,7 +20,7 @@ function rainColumn (x, z, ticks) {
   const random = javaRandom(BigInt(columnSeed(x, z)))
   const tickOffset = ((Math.imul(Math.imul(x, x), 3121) + Math.imul(x, 45238971) + Math.imul(Math.imul(z, z), 418711) + Math.imul(z, 13761)) | 0) & 0xff
   const speed = 3 + Math.fround(random.nextFloat())
-  const offset = -((ticks & 131071) + tickOffset) / 32 * speed
+  const offset = -((ticks & 131071) + tickOffset + ticks % 1) / 32 * speed
   // (Java's remainder keeps the sign of the dividend, as JavaScript's does)
   return { u: 0, v: offset % 32 }
 }
@@ -31,7 +31,7 @@ function snowColumn (x, z, ticks) {
   const random = javaRandom(BigInt(columnSeed(x, z)))
   const u = random.nextDouble() + ticks * 0.01 * Math.fround(random.nextGaussian())
   const v = random.nextDouble() + ticks * Math.fround(random.nextGaussian()) * 0.001
-  return { u, v: -(ticks & 511) / 512 + v }
+  return { u, v: -((ticks & 511) + ticks % 1) / 512 + v }
 }
 
 // The light snow is drawn in: brighter than the light where it falls (three parts that, one part full)
