@@ -125,8 +125,8 @@ structural similarity of the luma at half resolution. A view passes when all are
 `thresholds.json`.
 
 The worst patch is for what is small: someone's legs missing under water are one pixel in fifty of a close-up, and
-a whole patch. `known-differences.json` lists the views that were already beyond a limit when it was made: they pass
-(and are counted as known) while they are no worse. When one has been put right, `accept` a new run to take it off
+a whole patch. `known-differences.json` lists the views that were already beyond a limit when it was made. They do not
+pass: a run counts them apart, as work to do, and fails only for a view that is not listed or has got worse. When one has been put right, `accept` a new run to take it off
 the list. Do not `accept` a difference without having looked at it in the run's `index.html`.
 
 **Both faces of the viewer.** The renderer process and the web page share the drawing but not what feeds it: the

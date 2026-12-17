@@ -144,7 +144,7 @@ async function main(): Promise<number> {
     writeRun(run, out);
     console.log(renderText(run));
     console.log(`\nreport: ${join(out, "index.html")}`);
-    return run.passed === run.total ? 0 : 1;
+    return run.failed === 0 ? 0 : 1;
   }
   if (command === "bench-render") {
     await benchRender(manifest, values.label);

@@ -17,8 +17,9 @@ export interface ViewResult {
   scene: string;
   tags: string[];
   metrics: Metrics | null;
+  /** Whether it matches the game, within the limits. */
   pass: boolean;
-  /** Set where it passes only for being no worse than it is known to be. */
+  /** Set where it does not, but is no worse than it is known to be: not a pass, nor a reason for the run to fail. */
   known?: boolean;
   /** Why there is no comparison (a missing picture). */
   problem?: string;
@@ -40,6 +41,10 @@ export interface RunResults {
   thresholds: Thresholds;
   views: ViewResult[];
   passed: number;
+  /** Views that differ from the game as they are known to. */
+  known: number;
+  /** Views that differ more than that, or cannot be compared: what makes a run fail. */
+  failed: number;
   total: number;
   tags: GroupSummary[];
   scenes: GroupSummary[];
@@ -126,14 +131,16 @@ export function compareRun(label: string, views: View[], viewerDir: string, thre
     if (writeDiffs) {
       writePng(join(diffs, file), heatmap(map, reference.width, reference.height));
     }
-    const pass = passes(metrics, thresholds, known[view.id]);
-    return { ...base, metrics, pass, ...(pass && !passes(metrics, thresholds) ? { known: true } : {}) };
+    const pass = passes(metrics, thresholds);
+    return { ...base, metrics, pass, ...(!pass && passes(metrics, thresholds, known[view.id]) ? { known: true } : {}) };
   });
   return {
     label,
     thresholds,
     views: results,
     passed: results.filter((result) => result.pass).length,
+    known: results.filter((result) => result.known === true).length,
+    failed: results.filter((result) => !result.pass && result.known !== true).length,
     total: results.length,
     tags: summarise(results, (result) => result.tags),
     scenes: summarise(results, (result) => [result.scene]),
@@ -145,14 +152,10 @@ const fixed = (value: number, digits: number): string => value.toFixed(digits);
 /** The run as text: totals, the tags and the worst views. */
 export function renderText(run: RunResults, worst = 25): string {
   const lines: string[] = [];
-  lines.push(`${run.label}: ${run.passed}/${run.total} views pass (mean dE <= ${run.thresholds.meanDeltaE}, bad fraction <= ${run.thresholds.badFraction}, worst patch <= ${run.thresholds.worstPatch}, SSIM >= ${run.thresholds.ssim})`);
-  const known = run.views.filter((view) => view.known === true);
-  if (known.length > 0) {
-    lines.push(`${known.length} of them differ from the game as they are known to (known-differences.json)`);
-  }
+  lines.push(`${run.label}: of ${run.total} views ${run.passed} match the game, ${run.known} differ as they are known to, ${run.failed} fail (limits: mean dE <= ${run.thresholds.meanDeltaE}, bad fraction <= ${run.thresholds.badFraction}, worst patch <= ${run.thresholds.worstPatch}, SSIM >= ${run.thresholds.ssim})`);
   const line = (view: ViewResult): string =>
     `  ${view.id.padEnd(44)} dE ${fixed(view.metrics?.meanDeltaE ?? 0, 2).padStart(6)}  bad ${fixed((view.metrics?.badFraction ?? 0) * 100, 1).padStart(5)}%  worst patch ${fixed((view.metrics?.worstPatch ?? 0) * 100, 0).padStart(3)}%  SSIM ${fixed(view.metrics?.ssim ?? 0, 3)}`;
-  const failed = run.views.filter((view) => view.metrics !== null && !view.pass);
+  const failed = run.views.filter((view) => view.metrics !== null && !view.pass && view.known !== true);
   if (failed.length > 0) {
     lines.push("", `${failed.length} views fail:`, ...failed.map(line));
   }
@@ -179,18 +182,19 @@ export function renderHtml(run: RunResults, viewerDir: string): string {
     `<tr><td>${group.name}</td><td>${group.views}</td><td>${group.passed}</td><td>${fixed(group.meanDeltaE, 2)}</td><td>${fixed(group.badFraction * 100, 1)}</td><td>${fixed(group.ssim, 3)}</td></tr>`;
   const table = (title: string, groups: GroupSummary[]): string =>
     `<h2>${title}</h2><table><tr><th>${title}</th><th>views</th><th>pass</th><th>mean dE</th><th>bad %</th><th>SSIM</th></tr>${groups.map(row).join("")}</table>`;
-  const ranked = [...run.views].sort((a, b) => Number(a.pass) - Number(b.pass) || (b.metrics?.worstPatch ?? Infinity) - (a.metrics?.worstPatch ?? Infinity));
+  const rank = (view: ViewResult): number => (view.pass ? 2 : view.known === true ? 1 : 0);
+  const ranked = [...run.views].sort((a, b) => rank(a) - rank(b) || (b.metrics?.worstPatch ?? Infinity) - (a.metrics?.worstPatch ?? Infinity));
   const cards = ranked
     .map((view) => {
       const file = viewFile(view.id);
       const metrics = view.metrics === null ? view.problem ?? "" : `dE ${fixed(view.metrics.meanDeltaE, 2)} (p95 ${fixed(view.metrics.p95DeltaE, 1)}), bad ${fixed(view.metrics.badFraction * 100, 1)}%, worst patch ${fixed(view.metrics.worstPatch * 100, 0)}%, SSIM ${fixed(view.metrics.ssim, 3)}`;
-      return `<div class="view ${view.pass ? "pass" : "fail"}"><h3>${view.known === true ? "KNOWN" : view.pass ? "PASS" : "FAIL"} ${view.id}</h3><p>${metrics} &middot; ${view.tags.join(", ")}</p><div class="shots"><figure><img loading="lazy" src="${reference}/${file}"><figcaption>game</figcaption></figure><figure><img loading="lazy" src="${file}"><figcaption>viewer</figcaption></figure><figure><img loading="lazy" src="diff/${file}"><figcaption>difference</figcaption></figure></div></div>`;
+      return `<div class="view ${view.pass ? "pass" : view.known === true ? "known" : "fail"}"><h3>${view.known === true ? "KNOWN" : view.pass ? "PASS" : "FAIL"} ${view.id}</h3><p>${metrics} &middot; ${view.tags.join(", ")}</p><div class="shots"><figure><img loading="lazy" src="${reference}/${file}"><figcaption>game</figcaption></figure><figure><img loading="lazy" src="${file}"><figcaption>viewer</figcaption></figure><figure><img loading="lazy" src="diff/${file}"><figcaption>difference</figcaption></figure></div></div>`;
     })
     .join("\n");
   return `<!doctype html><meta charset="utf-8"><title>Viewer screenshot tests: ${run.label}</title>
 <style>body{font:14px system-ui,sans-serif;margin:16px;background:#111;color:#ddd}table{border-collapse:collapse;margin-bottom:16px}td,th{border:1px solid #444;padding:2px 8px;text-align:right}td:first-child,th:first-child{text-align:left}
-.shots{display:flex;gap:6px;flex-wrap:wrap}figure{margin:0}img{width:420px;image-rendering:pixelated;display:block}figcaption{color:#999;font-size:12px}.view{border-left:4px solid #a33;padding-left:8px;margin:14px 0}.view.pass{border-color:#3a3}h3{margin:4px 0}p{margin:2px 0 6px}</style>
-<h1>${run.label}: ${run.passed}/${run.total} views pass</h1>
+.shots{display:flex;gap:6px;flex-wrap:wrap}figure{margin:0}img{width:420px;image-rendering:pixelated;display:block}figcaption{color:#999;font-size:12px}.view{border-left:4px solid #a33;padding-left:8px;margin:14px 0}.view.pass{border-color:#3a3}.view.known{border-color:#b80}h3{margin:4px 0}p{margin:2px 0 6px}</style>
+<h1>${run.label}: of ${run.total} views ${run.passed} match the game, ${run.known} differ as known, ${run.failed} fail</h1>
 <p>Thresholds: mean dE &le; ${run.thresholds.meanDeltaE}, bad fraction &le; ${run.thresholds.badFraction}, worst patch &le; ${run.thresholds.worstPatch}, SSIM &ge; ${run.thresholds.ssim}.</p>
 ${table("tag", run.tags)}${table("scene", run.scenes)}
 <h2>Views, worst first</h2>
