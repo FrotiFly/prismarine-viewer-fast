@@ -138,6 +138,22 @@ describe('WorldRenderer with a delayed world bounds load', () => {
     expect(drawn()).toEqual([[0, 12, 0], [15, 3, 0], [21, 3, 1]])
   })
 
+  test('after a lost WebGL context all columns are meshed again, and what the GPU held is dropped', async () => {
+    renderer.setVersion('1.16.4')
+    mockBounds.pending[0](BOUNDS)
+    renderer.addColumn(0, 0, {})
+    await renderer.waitForChunksToRender()
+    worker.onmessage({ data: { type: 'geometry', key: '0,0,0', geometry: sectionGeometry(0, 0, 0) } })
+    const mesh = renderer.sectionMeshs['0,0,0']
+    const asked = heights(worker, 0, 0).length
+
+    renderer.meshAgain()
+    expect(renderer.scene.children).not.toContain(mesh)
+    expect(renderer.sectionMeshs).toEqual({})
+    await flush()
+    expect(heights(worker, 0, 0).length).toBe(asked + 16)
+  })
+
   test('a section that shows nothing is not in the scene', async () => {
     renderer.setVersion('1.16.4')
     mockBounds.pending[0](BOUNDS)

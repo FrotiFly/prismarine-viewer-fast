@@ -41,4 +41,16 @@ function loadJSON (url, callback) {
   xhr.send()
 }
 
-module.exports = { loadTexture, loadPixels, loadJSON }
+// A file's bytes, as they are
+function loadBytes (url, callback) {
+  const xhr = new XMLHttpRequest()
+  xhr.open('GET', url, true)
+  xhr.responseType = 'arraybuffer'
+  xhr.onload = function () {
+    if (xhr.status !== 200) throw new Error(url + ' not found')
+    callback(new Uint8Array(xhr.response))
+  }
+  xhr.send()
+}
+
+module.exports = { loadTexture, loadPixels, loadJSON, loadBytes }

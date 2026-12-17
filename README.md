@@ -372,12 +372,17 @@ this work (with its `waitForChunks` made to wait for all it was sent, as it does
 | peak memory | 1800 MB | 670 MB |
 | the web viewer's `worker.js` | 165 MB | 1.1 MB |
 
+The web viewer's page with 121 columns takes some 530 MB in Chrome beyond what an empty one does.
+
 - `WorldRenderer.setHideUnseen(true)` leaves out the sections of terrain that cannot be seen from where the
   camera is. `lib/renderProcess.js` (`hideUnseen` in its `init` message) and `headless` have it on, as they look
-  through the bot's eyes. The web viewer does not: a camera inside the ground, or within 0.19 blocks of a wall,
+  through the bot's eyes, and the web viewer with `firstPerson`. Seen from outside it does not: a camera inside the ground, or within 0.19 blocks of a wall,
   looks through the rock at what was left out.
 - Start the renderer process with `forkRenderer()`: it sets what keeps its memory small (and can only be set as
-  a process starts). `workers` in the `init` message is how many threads mesh the terrain, 2 unless given; each
-  has a copy of the world. Four were no faster for a view of 121 columns.
+  a process starts).
+- `new Viewer(renderer, { workers })`, and `workers` in the renderer process's `init` message, is how many threads
+  mesh the terrain, 2 unless given; each has a copy of the world. Four were no faster for a view of 121 columns.
+- `viewer.world.keepGeometry = false` leaves the terrain to the GPU alone. A page that sets it, as the web viewer
+  does, has to call `viewer.world.meshAgain()` when its canvas says `webglcontextrestored`.
 - The web viewer's worker fetches the block data of the version it draws from `public/gameData`, which
   `npx webpack` writes. Serve that directory along with `worker.js`.

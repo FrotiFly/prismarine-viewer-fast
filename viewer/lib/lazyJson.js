@@ -4,10 +4,13 @@
 const QUOTE = 34
 const BACKSLASH = 92
 
+// (copied out first: a decoder takes no memory that threads share)
+const decoder = new TextDecoder()
+const textOf = (bytes, start, end) => decoder.decode(new Uint8Array(bytes.subarray(start, end)))
+
 // Where the value of each entry of the object is in the text: [key, start, end...]. `bytes`: UTF-8.
 function entriesOf (bytes) {
   const found = []
-  const text = (start, end) => Buffer.from(bytes.buffer, bytes.byteOffset + start, end - start).toString()
   let depth = 0
   let key = null // the text of the key whose value is being gone over
   let start = 0
@@ -16,7 +19,7 @@ function entriesOf (bytes) {
     if (byte === QUOTE) {
       const from = at++
       while (bytes[at] !== QUOTE) at += bytes[at] === BACKSLASH ? 2 : 1
-      if (depth === 1 && key === null) key = JSON.parse(text(from, at + 1))
+      if (depth === 1 && key === null) key = JSON.parse(textOf(bytes, from, at + 1))
     } else if (byte === 123 || byte === 91) depth++ // { [
     else if (byte === 125 || byte === 93) { // } ]
       if (--depth === 0 && key !== null) found.push(key, start, at)
@@ -41,7 +44,7 @@ function lazyJson (bytes) {
       enumerable: true,
       configurable: true,
       get () {
-        const value = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset + start, end - start).toString())
+        const value = JSON.parse(textOf(bytes, start, end))
         Object.defineProperty(object, key, { value, enumerable: true, configurable: true, writable: true })
         return value
       }

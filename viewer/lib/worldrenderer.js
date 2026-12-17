@@ -3,7 +3,7 @@ const { lightmapPixels, DAYLIGHT } = require('./environment')
 const { installShading, attachFogUniforms } = require('./shading')
 const THREE = require('three')
 const Vec3 = require('vec3').Vec3
-const { loadTexture, loadRawTexture, loadPixels, loadJSON, readShared } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
+const { loadTexture, loadRawTexture, loadPixels, loadJSON, loadBytes, readShared } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
 const { EventEmitter } = require('events')
 const { dispose3 } = require('./dispose')
 const { BlockEntities } = require('./blockEntities')
@@ -111,7 +111,7 @@ function showWays (geometry, shown) {
 }
 
 class WorldRenderer {
-  constructor (scene, numWorkers = 4) {
+  constructor (scene, numWorkers = 2) {
     this.sectionMeshs = {}
     this.active = false
     this.version = undefined
@@ -129,8 +129,8 @@ class WorldRenderer {
     this.dirtySerial = 0
     // Requests of this turn, by worker, sent together (flushDirty)
     this.dirtyQueues = null
-    // false: a section's arrays are let go once the GPU has them (a page must keep them, to draw again after
-    // its WebGL context was lost)
+    // false: a section's arrays are let go once the GPU has them. A page whose WebGL context was lost and has
+    // come back must then have it all meshed again (meshAgain)
     this.keepGeometry = true
     this.nearSection = ''
     // Through which sides of each section one can see to which (visibility.js), and whether what is in sight
@@ -323,6 +323,20 @@ class WorldRenderer {
     if (this.smoothLighting === smooth) return
     this.smoothLighting = smooth
     for (const worker of this.workers) worker.postMessage({ type: 'smoothLighting', value: smooth })
+    this.meshAllColumns()
+  }
+
+  // For a WebGL context that was lost and is there again: what the GPU held is gone, and with keepGeometry off
+  // it is nowhere else
+  meshAgain () {
+    // (nothing to dispose of: it went with the context)
+    for (const mesh of Object.values(this.sectionMeshs)) this.scene.remove(mesh)
+    this.sectionMeshs = {}
+    this.sightChanged = true
+    this.meshAllColumns()
+  }
+
+  meshAllColumns () {
     this.whenBoundsReady(() => {
       for (const key of Object.keys(this.loadedChunks)) {
         const [x, z] = key.split(',').map(Number)
@@ -435,6 +449,15 @@ class WorldRenderer {
       if (readShared && !this.blockStatesData) {
         const bytes = readShared(`blocksStates/${this.assetsVersion}.json`)
         for (const worker of this.workers) worker.postMessage({ type: 'blockStates', bytes })
+        return null
+      }
+      // (a page cannot share memory with them, as a rule: a copy of the text for each, the last one ours)
+      if (loadBytes && !this.blockStatesData) {
+        const version = this.assetsVersion
+        loadBytes(`blocksStates/${version}.json`, (bytes) => {
+          if (version !== this.assetsVersion) return
+          this.workers.forEach((worker, i) => worker.postMessage({ type: 'blockStates', bytes }, i === this.workers.length - 1 ? [bytes.buffer] : []))
+        })
         return null
       }
       return loadBlockStates()

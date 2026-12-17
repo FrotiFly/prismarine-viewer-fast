@@ -12,7 +12,8 @@ const { Sky } = require('./sky')
 const { Precipitation } = require('./precipitation')
 
 class Viewer {
-  // workers: how many threads mesh the terrain (default 4). Each holds a copy of the world.
+  // workers: how many threads mesh the terrain (2 unless given). Each holds a copy of the world;
+  // four loaded a view of 121 columns no sooner, in Node or in a browser.
   constructor (renderer, { workers } = {}) {
     // the game's fog and its lighting of entities, for every material (see shading.js)
     installShading(THREE)
