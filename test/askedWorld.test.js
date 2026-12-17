@@ -5,6 +5,7 @@ describe('a world that is asked of a worker', () => {
   const world = {
     light: { block: 3, sky: 0 },
     lightAt () { return this.light },
+    waterLevel: (x, y) => y < 63 ? 1 : y === 63 ? 8 / 9 : 0,
     precipitationAt: (x, z) => x < 0 ? null : { top: x + z, kind: 'rain' }
   }
   let questions, asked
@@ -22,6 +23,22 @@ describe('a world that is asked of a worker', () => {
     reply()
     expect(asked.lightAt({ x: 1.2, y: -0.1, z: 2.9 })).toEqual({ block: 3, sky: 0 })
     expect(asked.precipitationAt(4, 5)).toEqual({ top: 9, kind: 'rain' })
+  })
+
+  test('tells whether a place is in water, and until it knows, whether the last one was', () => {
+    const at = (y) => asked.inWater({ x: 0, y, z: 0 })
+    const ask = (y) => {
+      at(y)
+      asked.update(0)
+      reply()
+      return at(y)
+    }
+    expect(at(60.5)).toBe(false)
+    expect(ask(60.5)).toBe(true)
+    expect(at(63.5)).toBe(true) // (not asked yet)
+    expect(ask(63.95)).toBe(false)
+    expect(at(63.5)).toBe(true)
+    expect(ask(64.5)).toBe(false)
   })
 
   test('asks again now and then, and only for what is still looked at', () => {

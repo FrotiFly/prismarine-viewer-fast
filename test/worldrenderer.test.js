@@ -154,10 +154,32 @@ describe('WorldRenderer with a delayed world bounds load', () => {
     expect(heights(worker, 0, 0).length).toBe(asked + 16)
   })
 
+  test('a section that comes in after its column is gone does not upset what is in sight', async () => {
+    renderer.setVersion('1.16.4')
+    mockBounds.pending[0](BOUNDS)
+    renderer.setHideUnseen(true)
+    renderer.addColumn(0, 0, {})
+    renderer.addColumn(160, 160, {})
+    await renderer.waitForChunksToRender()
+    renderer.removeColumn(160, 160)
+    const open = new Uint8Array(6).fill(63)
+    for (const key of ['160,240,160', '0,0,0']) worker.onmessage({ data: { type: 'geometry', key, open, geometry: null } })
+    expect(() => renderer.updateSight(new THREE.Vector3(8, 70, 8))).not.toThrow()
+    expect([...renderer.openSections.keys()]).toEqual(['0,0,0'])
+  })
+
   test('water is drawn after entities however far its section, and before the weather', () => {
-    const item = (name, material, z, renderOrder = 0) => ({ name, material, z, renderOrder, groupOrder: 0, id: 0 })
+    const item = (name, material, z, renderOrder = 0) => ({ name, material, z, renderOrder, groupOrder: 0, id: 0, object: new THREE.Object3D() })
     const items = [item('rain', {}, 1, 1020), item('water', renderer.blendMaterial, 50), item('armour', {}, 5, 7), item('near', {}, 5), item('far', {}, 90)]
     expect(items.sort(renderer.drawOrder()).map(({ name }) => name)).toEqual(['far', 'near', 'armour', 'water', 'rain'])
+  })
+
+  test('of two sections as deep into the picture, the one farther from the camera is drawn first', () => {
+    renderer.faceTheCamera(new THREE.Vector3(22, 0, 1))
+    const item = (name, x, id) => ({ name, id, z: 7, renderOrder: 0, groupOrder: 0, material: renderer.blendMaterial, object: { position: new THREE.Vector3(x, 0, 8) } })
+    const pool = item('pool', 8, 2)
+    const glass = item('glass', 24, 1)
+    expect([glass, pool].sort(renderer.drawOrder()).map(({ name }) => name)).toEqual(['pool', 'glass'])
   })
 
   test('a section that shows nothing is not in the scene', async () => {

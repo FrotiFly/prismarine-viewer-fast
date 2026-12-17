@@ -146,6 +146,7 @@ class WorldRenderer {
     this.hideUnseen = false
     this.plugs = null
     this.openSections = new Map()
+    this.eye = new THREE.Vector3() // where the camera is (faceTheCamera)
     this.sightChanged = true
     this.sightFrom = null
     // the world as far as the workers tell of it, for a viewer that has none to ask
@@ -243,10 +244,17 @@ class WorldRenderer {
   // blended terrain
   drawOrder () {
     const orderOf = (item) => item.material === this.blendMaterial ? BLENDED_TERRAIN : item.renderOrder
-    return (a, b) => a.groupOrder - b.groupOrder || orderOf(a) - orderOf(b) || b.z - a.z || a.id - b.id
+    // (the sections of terrain by how far they are, not by how deep into the picture: two side by side are as deep
+    // as each other, and of those the one behind the other's glass has to come first)
+    const away = (item) => item.object.position.distanceToSquared(this.eye)
+    return (a, b) => a.groupOrder - b.groupOrder || orderOf(a) - orderOf(b) ||
+      (a.material === this.blendMaterial && b.material === this.blendMaterial ? away(b) - away(a) : b.z - a.z) || a.id - b.id
   }
 
   setOpenSides (key, open) {
+    // (a section meshed as its column was unloaded: it would lie outside the box updateSight goes through)
+    const [x, , z] = key.split(',')
+    if (!this.loadedChunks[`${x},${z}`]) open = null
     const before = this.openSections.get(key)
     if (open ? before && open.every((sides, i) => sides === before[i]) : !before) return
     if (open) this.openSections.set(key, open)
@@ -320,6 +328,7 @@ class WorldRenderer {
   // wholly to the west of it, and so on. The GPU would throw them away itself, but only after working out
   // where each of their corners is, which for terrain is most of the work of a frame.
   faceTheCamera ({ x, y, z }) {
+    this.eye.set(x, y, z)
     for (const key in this.sectionMeshs) {
       const mesh = this.sectionMeshs[key]
       if (!mesh.visible) continue

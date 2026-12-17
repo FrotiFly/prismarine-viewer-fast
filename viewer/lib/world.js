@@ -137,21 +137,26 @@ class World {
   // Whether a point is in water: in a water block below its surface, or in a waterlogged block (the
   // game's Camera.getFluidInCamera, which decides the fog; the surface of still water is 8/9 up)
   inWater (x, y, z) {
+    return y - Math.floor(y) < this.waterLevel(x, y, z)
+  }
+
+  // How far up the block at a place water stands in it: 0 for none, 1 to the top
+  waterLevel (x, y, z) {
     const bx = Math.floor(x)
     const by = Math.floor(y)
     const bz = Math.floor(z)
     const column = this.columnAt(bx, bz)
-    if (!column) return false
+    if (!column) return 0
     const at = (yy) => this.blocksByStateId[column.getBlockStateId(new Vec3(bx & 15, yy, bz & 15))]
     const block = at(by)
-    if (!block) return false
+    if (!block) return 0
     if (block.name !== 'water') {
       const here = this.getBlock(new Vec3(bx, by, bz))
       const properties = here && here.getProperties ? here.getProperties() : {}
-      return properties.waterlogged === true || properties.waterlogged === 'true' || WATER_PLANTS.has(block.name)
+      return properties.waterlogged === true || properties.waterlogged === 'true' || WATER_PLANTS.has(block.name) ? 1 : 0
     }
     const above = at(by + 1)
-    return (above && above.name === 'water') || (y - by) < 8 / 9
+    return above && above.name === 'water' ? 1 : 8 / 9
   }
 
   // The loaded column holding a block position (overridden to read another world's columns)

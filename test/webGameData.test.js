@@ -58,6 +58,13 @@ describe('botEnvironment', () => {
     expect(environment).not.toHaveProperty('biome')
   })
 
+  test('names the biome by its number where mineflayer does not', () => {
+    const id = Object.values(require('minecraft-data')('26.1.2').biomes).find(({ name }) => name === 'warm_ocean').id
+    const bot = { ...fakeBot(), version: '26.1.2', blockAt: () => ({ biome: { id, name: '' } }) }
+    expect(botEnvironment(bot).biome).toBe('warm_ocean')
+    expect(botEnvironment({ ...bot, registry: { biomes: { [id]: { name: 'of_the_server' } } } }).biome).toBe('of_the_server')
+  })
+
   test('a bot before its first time packet is at noon-ish daylight with no rain', () => {
     expect(botEnvironment({ game: {}, entity: { position: { floored: () => ({}) } } })).toEqual({ ticks: 6000, rain: 0, thunder: 0, gameTime: 0, flat: false })
   })

@@ -133,7 +133,9 @@ class Viewer {
     const position = this.camera.position
     const forward = this.camera.getWorldDirection(new THREE.Vector3())
     const light = this.lightSource ? this.lightSource.lightAt(position) : null
-    const openSky = Math.min(1, Math.max(0, ((light ? light.sky : 15) - 8) / 7))
+    // (not known yet: as it was a moment ago)
+    if (light) this.skyAtCamera = light.sky
+    const openSky = Math.min(1, Math.max(0, ((this.skyAtCamera ?? 15) - 8) / 7))
     const fog = computeFog(env, {
       ...this.fogSettings,
       forward: [forward.x, forward.y, forward.z],
