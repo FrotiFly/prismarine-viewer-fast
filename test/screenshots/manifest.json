@@ -245,6 +245,52 @@
       "z": 1987.5,
       "yaw": 180,
       "pitch": 0
+    },
+    {
+      "name": "Wade",
+      "scene": "wading",
+      "x": 2370.5,
+      "y": -61,
+      "z": 1987.5,
+      "yaw": 180,
+      "pitch": 0
+    },
+    {
+      "name": "Marina",
+      "scene": "wading",
+      "x": 2373.5,
+      "y": -61,
+      "z": 1987.5,
+      "yaw": 180,
+      "pitch": 0,
+      "commands": [
+        "item replace entity Marina armor.chest with minecraft:iron_chestplate",
+        "item replace entity Marina armor.legs with minecraft:diamond_leggings",
+        "item replace entity Marina armor.feet with minecraft:golden_boots",
+        "item replace entity Marina weapon.mainhand with minecraft:iron_sword"
+      ]
+    },
+    {
+      "name": "Brook",
+      "scene": "wading",
+      "x": 2364.5,
+      "y": -62,
+      "z": 1996.5,
+      "yaw": 0,
+      "pitch": 0
+    },
+    {
+      "name": "Umber",
+      "scene": "dim-room",
+      "x": 2560.5,
+      "y": -60,
+      "z": 1986.5,
+      "yaw": 180,
+      "pitch": 0,
+      "commands": [
+        "item replace entity Umber armor.head with minecraft:iron_helmet",
+        "item replace entity Umber weapon.mainhand with minecraft:diamond_sword"
+      ]
     }
   ],
   "views": [
@@ -922,6 +968,30 @@
     {"id":"name-tags/night","scene":"name-tags","x":2176.5,"y":-58.2,"z":1978,"yaw":0,"pitch":1.76,"fov":75,"width":640,"height":360,"time":18000,"weather":"clear","smooth":true,"entities":6,"tags":["entities","names","late"],"hold":{"names":true}},
     {"id":"name-tags/hidden","scene":"name-tags","x":2176.5,"y":-58.2,"z":1978,"yaw":0,"pitch":1.76,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":6,"tags":["entities","names","late"]},
     {"id":"name-tags/front-large","scene":"name-tags","x":2176.5,"y":-58.2,"z":1978,"yaw":0,"pitch":1.76,"fov":75,"width":1280,"height":720,"time":6000,"weather":"clear","smooth":true,"entities":6,"tags":["entities","names","late","large"],"hold":{"names":true}},
+    {"id":"wading/players-front","scene":"wading","x":2372,"y":-58.5,"z":1984.6,"yaw":0,"pitch":33.23,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/wade","scene":"wading","x":2370.5,"y":-58.9,"z":1985.6,"yaw":0,"pitch":36.38,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/marina","scene":"wading","x":2373.5,"y":-58.9,"z":1985.6,"yaw":0,"pitch":36.38,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/wade-legs","scene":"wading","x":2370.5,"y":-59.25,"z":1986.6,"yaw":0,"pitch":59.04,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/marina-legs","scene":"wading","x":2373.5,"y":-59.25,"z":1986.6,"yaw":0,"pitch":59.04,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/brook-below","scene":"wading","x":2364.5,"y":-59.5,"z":1997.6,"yaw":-180,"pitch":55.49,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/mobs-front","scene":"wading","x":2378,"y":-58.5,"z":1984.8,"yaw":0,"pitch":30.7,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/chest-and-stand","scene":"wading","x":2365.4,"y":-58.6,"z":1985,"yaw":0,"pitch":38.66,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/back","scene":"wading","x":2375,"y":-58.5,"z":1999.4,"yaw":-180,"pitch":33.23,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/deep","scene":"wading","x":2364.5,"y":-58.6,"z":1999,"yaw":-180,"pitch":42.61,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/side","scene":"wading","x":2383.2,"y":-58.4,"z":1987.6,"yaw":88.29,"pitch":18.17,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/whole","scene":"wading","x":2372,"y":-53,"z":1979,"yaw":0,"pitch":33.69,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/players-night","scene":"wading","x":2372,"y":-58.5,"z":1984.6,"yaw":0,"pitch":33.23,"fov":75,"width":640,"height":360,"time":18000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late","midnight"]},
+    {"id":"wading/behind-glass","scene":"wading","x":2390,"y":-58.5,"z":1985.2,"yaw":0,"pitch":5.39,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late"]},
+    {"id":"wading/players-front-large","scene":"wading","x":2372,"y":-58.5,"z":1984.6,"yaw":0,"pitch":33.23,"fov":75,"width":1280,"height":720,"time":6000,"weather":"clear","smooth":true,"entities":11,"tags":["entities","fluids","translucent","late","large"]},
+    {"id":"dim-room/room","scene":"dim-room","x":2560.5,"y":-58.38,"z":1981.8,"yaw":0,"pitch":9.9,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":6,"tags":["lighting","dark","entities","block-entities","late"]},
+    {"id":"dim-room/boxes","scene":"dim-room","x":2556,"y":-58.6,"z":1983.6,"yaw":0,"pitch":19.03,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":6,"tags":["lighting","dark","entities","block-entities","late"]},
+    {"id":"dim-room/room-rain","scene":"dim-room","x":2560.5,"y":-58.38,"z":1981.8,"yaw":0,"pitch":9.9,"fov":75,"width":640,"height":360,"time":6000,"weather":"rain","smooth":true,"entities":6,"tags":["lighting","dark","entities","block-entities","late","rain"]},
+    {"id":"dim-room/boxes-rain","scene":"dim-room","x":2556,"y":-58.6,"z":1983.6,"yaw":0,"pitch":19.03,"fov":75,"width":640,"height":360,"time":6000,"weather":"rain","smooth":true,"entities":6,"tags":["lighting","dark","entities","block-entities","late","rain"]},
+    {"id":"dim-room/mobs","scene":"dim-room","x":2563.6,"y":-58.5,"z":1983.6,"yaw":0,"pitch":13.57,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":6,"tags":["lighting","dark","entities","block-entities","late"]},
+    {"id":"dim-room/items","scene":"dim-room","x":2560.2,"y":-59.1,"z":1983.4,"yaw":0,"pitch":26.57,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":6,"tags":["lighting","dark","entities","block-entities","late"]},
+    {"id":"dim-room/awning-rain","scene":"dim-room","x":2578,"y":-58.38,"z":1981,"yaw":0,"pitch":0.13,"fov":75,"width":640,"height":360,"time":6000,"weather":"rain","smooth":true,"entities":6,"tags":["lighting","dark","entities","block-entities","late","rain"]},
+    {"id":"dim-room/awning-night","scene":"dim-room","x":2578,"y":-58.38,"z":1982.5,"yaw":0,"pitch":8.81,"fov":75,"width":640,"height":360,"time":18000,"weather":"clear","smooth":true,"entities":6,"tags":["lighting","dark","entities","block-entities","late","midnight"]},
+    {"id":"dim-room/room-large","scene":"dim-room","x":2560.5,"y":-58.38,"z":1981.8,"yaw":0,"pitch":9.9,"fov":75,"width":1280,"height":720,"time":6000,"weather":"clear","smooth":true,"entities":6,"tags":["lighting","dark","entities","block-entities","late","large"]},
     {"id":"natural/p01-surface","scene":"natural","x":-231.5,"y":93.62,"z":-231.5,"yaw":-180,"pitch":5,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":0,"tags":["natural","surface"],"world":"natural"},
     {"id":"natural/p01-surface-back","scene":"natural","x":-231.5,"y":93.62,"z":-231.5,"yaw":0,"pitch":14,"fov":75,"width":640,"height":360,"time":6000,"weather":"clear","smooth":true,"entities":0,"tags":["natural","surface"],"world":"natural"},
     {"id":"natural/p01-surface-dusk","scene":"natural","x":-231.5,"y":93.62,"z":-231.5,"yaw":-180,"pitch":5,"fov":75,"width":640,"height":360,"time":12800,"weather":"clear","smooth":true,"entities":0,"tags":["natural","surface","time"],"world":"natural"},

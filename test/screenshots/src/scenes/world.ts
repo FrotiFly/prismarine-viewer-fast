@@ -1,4 +1,5 @@
 /** Scenes about the world rather than single blocks: biome tints, light, weather, the sky, entities and whole places. */
+import { AMONG_SCENES, DIM_PLAYERS, WADING_PLAYERS } from "./among.js";
 import type { Actor } from "../manifest.js";
 import { MOVING_SCENES, NAMED_PLAYERS, WARDROBE_PLAYERS, type PlayerActor } from "./moving.js";
 import { NOON, type Point, type Scene, type SceneBuilder } from "../scene.js";
@@ -424,7 +425,7 @@ export const PLAYER_ACTORS: PlayerActor[] = [
 ];
 
 /** The players of each scene that has any, by its name. */
-const SCENE_PLAYERS: Record<string, PlayerActor[]> = { players: PLAYER_ACTORS, wardrobe: WARDROBE_PLAYERS, "name-tags": NAMED_PLAYERS };
+const SCENE_PLAYERS: Record<string, PlayerActor[]> = { players: PLAYER_ACTORS, wardrobe: WARDROBE_PLAYERS, "name-tags": NAMED_PLAYERS, wading: WADING_PLAYERS, "dim-room": DIM_PLAYERS };
 
 /** A scene's actors in world coordinates. */
 export function actorsAt(scene: string, origin: Point): Actor[] {
@@ -730,4 +731,4 @@ const itemBlocks: Scene = {
   },
 };
 
-export const WORLD_SCENES: Scene[] = [...TINT_BIOMES.map(tintScene), yard, snowfall, torchRoom, cave, shade, corners, sky, ...MOB_SCENES, players, objects, village, forest, mine, tank, windows, itemBlocks, ...MOVING_SCENES];
+export const WORLD_SCENES: Scene[] = [...TINT_BIOMES.map(tintScene), yard, snowfall, torchRoom, cave, shade, corners, sky, ...MOB_SCENES, players, objects, village, forest, mine, tank, windows, itemBlocks, ...MOVING_SCENES, ...AMONG_SCENES];

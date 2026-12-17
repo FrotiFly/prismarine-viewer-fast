@@ -13,6 +13,8 @@ npm run shots -- models                     # have the real client write down th
 npm run shots -- references                 # take the references with the real client, recompute the thresholds
 npm run shots -- test                       # the viewer against the references; pass/fail per view and tag
 npm run shots -- test --only leaves --only village/street --label try1
+npm run shots -- test --page                # the same with the web viewer: its page, in a browser
+npm run shots -- accept --label try1        # write down what a run's views differ by as known
 npm run shots -- bench --label after --against before    # the viewer's speed on fixed views
 npm run shots -- bench-mesh                 # the mesher alone, and a hash of all it makes
 npm run shots -- bench-render --label after # the renderer process alone: loading, frames, a block change, memory
@@ -22,7 +24,7 @@ npm run check                               # tsc, eslint, vitest for the harnes
 `references`, `test`, `models` and `bench` build what they need first: the scene world when the scenes
 changed since it was built (`world`, a few minutes), the natural world when it was never generated
 (`natural-world`, about half an hour). `test` needs no game client: it draws every view of
-`manifest.json` with the viewer (about 12 minutes) and writes `work/runs/<label>/` (`index.html`: the
+`manifest.json` with the viewer (about 12 minutes; `--page` takes 20) and writes `work/runs/<label>/` (`index.html`: the
 views ranked by error, each with the game's picture, the viewer's and a difference map; `results.json`;
 `summary.txt`). It exits 1 when a view fails. `SHOTS_NATURAL_WORLD=<dir>` uses a survival world on the
 same seed and version prepared some other way instead of generating one. `--only` takes scenes, tags, view ids or `weather=rain`
@@ -45,6 +47,8 @@ means accepting the [Minecraft EULA](https://aka.ms/MinecraftEULA): the test ser
 | `client/` | The dev client: a Fabric Loom project whose `runClient` is the real game with a small mod that saves screenshots on request and writes down the game's models. |
 | `src/session.ts`, `src/rcon.ts` | The test servers: the game's own server for the version, downloaded from Mojang's version manifest and run with Java in a directory of its own under `work/servers/`, driven over RCON. |
 | `src/capture-client.ts`, `src/capture-viewer.ts` | The two capture paths. `src/stage.ts` is what they share: it sets the time, the weather and the camera for a view. `src/renderer.ts` feeds the viewer's renderer process. |
+| `src/capture-page.ts` | `test --page`: the web viewer itself, served by `lib/mineflayer.js` for a bot on the server and opened in Chromium (`SHOTS_BROWSER`, or Playwright's or the system's). |
+| `known-differences.json` | The views in which the viewer is known to differ from the game, the renderer's and the page's, and by how much. Written by `accept`. |
 | `src/metrics.ts`, `src/compare.ts`, `src/calibrate.ts` | The comparison, the report and the thresholds. |
 | `src/bench.ts` | The speed benchmark, with a server and a bot. |
 | `src/bench-mesh.ts`, `src/bench-render.ts` | The mesher alone and the renderer process alone, on columns recorded once (`work/bench/`). Both hash what comes out: a change for speed alone leaves the hashes alone. `VIEWER_DIR=<copy>` times another state of the viewer, `BENCH_ROUNDS` sets how often. |
@@ -115,9 +119,20 @@ of an item in use since before it knew what was in the hand).
 
 Per view (`src/metrics.ts`): the mean CIELAB colour difference where each pixel is compared with the
 best-matching pixel within one pixel of the same place (an offset of an edge by a pixel costs nothing, a
-wrong colour costs in full); the fraction of pixels differing plainly (more than 12 delta E); and the
-structural similarity of the luma at half resolution. A view passes when all three are within
+wrong colour costs in full); the fraction of pixels differing plainly (more than 12 delta E); the same
+fraction in the worst patch, a square of a twelfth of the picture's height; and the
+structural similarity of the luma at half resolution. A view passes when all are within
 `thresholds.json`.
+
+The worst patch is for what is small: someone's legs missing under water are one pixel in fifty of a close-up, and
+a whole patch. `known-differences.json` lists the views that were already beyond a limit when it was made: they pass
+(and are counted as known) while they are no worse. When one has been put right, `accept` a new run to take it off
+the list. Do not `accept` a difference without having looked at it in the run's `index.html`.
+
+**Both faces of the viewer.** The renderer process and the web page share the drawing but not what feeds it: the
+page has no copy of the world, and once lit every entity fully and let it rain in caves while every view of the
+renderer passed. A change to what is drawn wants `test` and `test --page`. The page is given the moment of the
+animations to hold (`window.viewer`); the light, the weather, the time and the world come to it from the server.
 
 The thresholds are measured, not chosen: every ninth view has a calibration copy with the camera turned
 by half a pixel, and the game's screenshot of the copy is compared with the game's screenshot of the

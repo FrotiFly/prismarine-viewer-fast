@@ -55,6 +55,10 @@ export interface ViewerShot {
   frames: number;
 }
 
+/** What draws a view: the renderer process here, or the web viewer's page (capture-page.ts). */
+export type Camera = Pick<ViewerCamera, "shoot" | "moved" | "close">;
+export type OpenCamera = (port: number, manifest: Manifest, size: { width: number; height: number }) => Promise<Camera>;
+
 /** A viewer attached to a bot, drawing views on request. */
 export interface ViewerCamera {
   bot: Bot;
@@ -292,21 +296,21 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
 }
 
 /** Draw some views with the viewer into a directory. Views of each picture size are drawn by a renderer of that size. */
-export async function captureViewer(manifest: Manifest, views: View[], outDir: string, sessionName = "vt-view"): Promise<Record<string, { renderMs: number; frames: number }>> {
+export async function captureViewer(manifest: Manifest, views: View[], outDir: string, sessionName = "vt-view", open: OpenCamera = openViewerCamera): Promise<Record<string, { renderMs: number; frames: number }>> {
   mkdirSync(outDir, { recursive: true });
   const stats: Record<string, { renderMs: number; frames: number }> = {};
   // Each world's views from a server of that world.
   for (const project of ["scenes", "natural"] as const) {
     const there = views.filter((view) => projectOf(view) === project);
     if (there.length > 0) {
-      Object.assign(stats, await captureViewerIn(project, manifest, there, outDir, sessionName));
+      Object.assign(stats, await captureViewerIn(project, manifest, there, outDir, sessionName, open));
     }
   }
   return stats;
 }
 
 /** Draw views of one world with the viewer. */
-async function captureViewerIn(project: "scenes" | "natural", manifest: Manifest, views: View[], outDir: string, sessionName: string): Promise<Record<string, { renderMs: number; frames: number }>> {
+async function captureViewerIn(project: "scenes" | "natural", manifest: Manifest, views: View[], outDir: string, sessionName: string, open: OpenCamera): Promise<Record<string, { renderMs: number; frames: number }>> {
   // (a session per run label, so that two runs do not take each other's server)
   const session: Session = await openSession(project === "scenes" ? sessionName : `${sessionName}-natural`, project);
   const stats: Record<string, { renderMs: number; frames: number }> = {};
@@ -320,7 +324,7 @@ async function captureViewerIn(project: "scenes" | "natural", manifest: Manifest
     const sizes = [...new Set(views.map((view) => `${view.width}x${view.height}`))];
     for (const size of sizes) {
       const [width, height] = size.split("x").map(Number) as [number, number];
-      const camera = await openViewerCamera(session.gamePort, manifest, { width, height });
+      const camera = await open(session.gamePort, manifest, { width, height });
       try {
         await stage.placeActors(actors);
         await stage.start();

@@ -7,8 +7,9 @@
  *   scout                  find the natural views again (natural-views.json)
  *   references [--only W]  take the reference screenshots with the real client, then calibrate
  *   calibrate              recompute thresholds.json from the references
- *   test [--only W] [--label L] [--reuse]   draw the views with the viewer and compare
+ *   test [--page] [--only W] [--label L] [--reuse]   draw the views with the viewer (--page: with the web viewer's page) and compare
  *   compare --label L      compare a run's pictures again without drawing
+ *   accept [--page] --label L   write down what a run's views differ from the game by as known
  *   bench --label L [--against B]   time the viewer on the fixed benchmark views (bench.ts)
  *   bench-mesh              time the mesher alone on columns of both worlds, and hash what it makes
  *   bench-render --label L  time the renderer process alone on recorded columns, and hash its pictures
@@ -25,8 +26,9 @@ import { benchRender } from "./bench-render.js";
 import { buildWorld, unrepeatableScenes, worldBuild, worldIsCurrent } from "./build-world.js";
 import { calibrate } from "./calibrate.js";
 import { captureReferences, readReferenceMeta, staleReferences } from "./capture-client.js";
+import { openPageCamera } from "./capture-page.js";
 import { captureViewer } from "./capture-viewer.js";
-import { compareRun, loadThresholds, renderText, writeRun } from "./compare.js";
+import { acceptRun, compareRun, loadKnown, loadThresholds, renderText, writeRun } from "./compare.js";
 import { loadManifest, projectOf, saveManifest, selectViews, type Manifest, type View } from "./manifest.js";
 import { buildNaturalWorld, naturalWorldReady } from "./natural-world.js";
 import { RUNS } from "./paths.js";
@@ -34,7 +36,7 @@ import { buildManifest } from "./scenes/index.js";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { only: { type: "string", multiple: true, default: [] }, label: { type: "string", default: "latest" }, rebuild: { type: "boolean", default: false }, reuse: { type: "boolean", default: false }, against: { type: "string" } },
+  options: { only: { type: "string", multiple: true, default: [] }, label: { type: "string", default: "latest" }, rebuild: { type: "boolean", default: false }, reuse: { type: "boolean", default: false }, page: { type: "boolean", default: false }, against: { type: "string" } },
 });
 const command = positionals[0] ?? "";
 
@@ -122,7 +124,7 @@ async function main(): Promise<number> {
     console.log(written ? `thresholds from ${pairs.length} calibration pairs: ${JSON.stringify(thresholds)}` : `thresholds.json left as it is: ${missing} calibration pairs have no references yet`);
     return 0;
   }
-  if (command === "test" || command === "compare") {
+  if (command === "test" || command === "compare" || command === "accept") {
     const views = selectViews(manifest.views, values.only).filter((view) => view.jitterOf === undefined);
     const out = join(RUNS, values.label);
     if (command === "test" && !values.reuse) {
@@ -131,9 +133,14 @@ async function main(): Promise<number> {
       if (stale.length > 0) {
         console.warn(`warning: the references of ${stale.length} views of ${sceneNames(stale)} are of an earlier build of the world (their scene comes out different from each build): run references to retake them`);
       }
-      await captureViewer(manifest, views, out, `vt-view-${values.label}`);
+      await captureViewer(manifest, views, out, `vt-view-${values.label}`, values.page ? openPageCamera : undefined);
     }
-    const run = compareRun(values.label, views, out, loadThresholds());
+    const face = values.page ? "page" : "renderer";
+    const run = compareRun(values.label, views, out, loadThresholds(), true, command === "accept" ? {} : loadKnown()[face]);
+    if (command === "accept") {
+      console.log(`known-differences.json: ${acceptRun(run, face)} views of the ${face}`);
+      return 0;
+    }
     writeRun(run, out);
     console.log(renderText(run));
     console.log(`\nreport: ${join(out, "index.html")}`);
@@ -155,7 +162,7 @@ async function main(): Promise<number> {
     console.log(renderBench(result, baseline));
     return 0;
   }
-  console.error("usage: cli.ts manifest | world [--rebuild] | natural-world [--rebuild] | models | scout | references [--only W] | calibrate | test [--only W] [--label L] | compare --label L | bench --label L [--against B] | bench-mesh | bench-render --label L");
+  console.error("usage: cli.ts manifest | world [--rebuild] | natural-world [--rebuild] | models | scout | references [--only W] | calibrate | test [--page] [--only W] [--label L] | compare [--page] --label L | accept [--page] --label L | bench --label L [--against B] | bench-mesh | bench-render --label L");
   return 2;
 }
 

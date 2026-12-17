@@ -9,6 +9,8 @@
  *    block of the wrong colour costs its full difference.
  *  - `badFraction`: the share of pixels whose difference so measured exceeds `BAD_DELTA_E`: how much
  *    of the picture is plainly wrong, however dark or bright the rest.
+ *  - `worstPatch`: the same share within the worst small square of the picture (a twelfth of its height): one
+ *    thing missing or wrong, which the measures of the whole picture hardly notice.
  *  - `ssim`: structural similarity of the luma at half resolution (8x8 windows): whether the shapes
  *    and textures are there, largely independent of overall brightness.
  */
@@ -25,6 +27,7 @@ export interface Metrics {
   meanDeltaE: number;
   p95DeltaE: number;
   badFraction: number;
+  worstPatch: number;
   ssim: number;
 }
 
@@ -170,6 +173,31 @@ export function ssim(a: Picture, b: Picture): number {
   return windows === 0 ? 1 : total / windows;
 }
 
+/** The patches of `worstPatch`: this many to the picture's height, each half over the next. */
+const PATCHES = 12;
+
+/** The largest share of plainly wrong pixels in any patch of a difference map. */
+export function worstPatch(map: Float32Array, width: number, height: number): number {
+  // (sums over everything above and left of a place: a patch is four of them)
+  const row = width + 1;
+  const sums = new Uint32Array(row * (height + 1));
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const bad = (map[y * width + x] ?? 0) > BAD_DELTA_E ? 1 : 0;
+      sums[(y + 1) * row + x + 1] = bad + (sums[y * row + x + 1] ?? 0) + (sums[(y + 1) * row + x] ?? 0) - (sums[y * row + x] ?? 0);
+    }
+  }
+  const size = Math.max(2, Math.round(height / PATCHES));
+  let worst = 0;
+  for (let y = 0; y + size <= height; y += size >> 1) {
+    for (let x = 0; x + size <= width; x += size >> 1) {
+      const bad = (sums[(y + size) * row + x + size] ?? 0) - (sums[y * row + x + size] ?? 0) - (sums[(y + size) * row + x] ?? 0) + (sums[y * row + x] ?? 0);
+      worst = Math.max(worst, bad);
+    }
+  }
+  return worst / (size * size);
+}
+
 /** Compare two pictures of one size. */
 export function compare(a: Picture, b: Picture): { metrics: Metrics; map: Float32Array } {
   const map = differenceMap(a, b);
@@ -187,6 +215,7 @@ export function compare(a: Picture, b: Picture): { metrics: Metrics; map: Float3
       meanDeltaE: sum / map.length,
       p95DeltaE: sorted[Math.floor(sorted.length * 0.95)] ?? 0,
       badFraction: bad / map.length,
+      worstPatch: worstPatch(map, a.width, a.height),
       ssim: ssim(a, b),
     },
     map,
@@ -210,10 +239,18 @@ export function heatmap(map: Float32Array, width: number, height: number): Pictu
 export interface Thresholds {
   meanDeltaE: number;
   badFraction: number;
+  worstPatch: number;
   ssim: number;
 }
 
-/** Whether a comparison passes: every measure within its limit. */
-export function passes(metrics: Metrics, thresholds: Thresholds): boolean {
-  return metrics.meanDeltaE <= thresholds.meanDeltaE && metrics.badFraction <= thresholds.badFraction && metrics.ssim >= thresholds.ssim;
+/** How wrong a view is known to be (known-differences.json). */
+export type Known = Thresholds;
+
+/** How much worse than it is known to be a view may come out. */
+const KNOWN_MARGIN: Known = { meanDeltaE: 0.15, badFraction: 0.005, worstPatch: 0.1, ssim: 0.01 };
+
+/** Whether a comparison passes: every measure within its limit, or, where the view is known to be off, no worse than it was. */
+export function passes(metrics: Metrics, thresholds: Thresholds, known?: Known): boolean {
+  const atMost = (measure: "meanDeltaE" | "badFraction" | "worstPatch"): boolean => metrics[measure] <= Math.max(thresholds[measure], known === undefined ? 0 : known[measure] + KNOWN_MARGIN[measure]);
+  return atMost("meanDeltaE") && atMost("badFraction") && atMost("worstPatch") && metrics.ssim >= Math.min(thresholds.ssim, known === undefined ? 1 : known.ssim - KNOWN_MARGIN.ssim);
 }

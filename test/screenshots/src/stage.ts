@@ -42,6 +42,8 @@ export const STILL_WORLD_RULES: [string, string][] = [
   ["advance_weather", "false"],
   ["random_tick_speed", "0"],
   ["spawn_mobs", "false"],
+  // (players live on while the ticks are frozen, and who stands in water would drown between two views)
+  ["drowning_damage", "false"],
 ];
 
 /** Order views so that the weather changes as seldom as possible, keeping the manifest's order otherwise. */

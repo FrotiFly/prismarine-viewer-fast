@@ -32,6 +32,8 @@ export const NATURAL_SEED = "20261127";
 /** Everyone joins as a spectator, so the two cameras see each other's world and nothing of each other. */
 const PROPERTIES: Record<string, string> = {
   "online-mode": "false",
+  // (the scenes' players all join, and the cameras: more than the 20 there are places for by default)
+  "max-players": "100",
   "spawn-protection": "0",
   difficulty: "normal",
   gamemode: "spectator",

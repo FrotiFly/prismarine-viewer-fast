@@ -8,8 +8,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { readPng, writePng } from "./images.js";
 import { viewFile, type View } from "./manifest.js";
-import { compare, heatmap, passes, type Metrics, type Thresholds } from "./metrics.js";
-import { REFERENCES, THRESHOLDS } from "./paths.js";
+import { compare, heatmap, passes, type Known, type Metrics, type Thresholds } from "./metrics.js";
+import { KNOWN_DIFFERENCES, REFERENCES, THRESHOLDS } from "./paths.js";
 
 /** One view's outcome. */
 export interface ViewResult {
@@ -18,6 +18,8 @@ export interface ViewResult {
   tags: string[];
   metrics: Metrics | null;
   pass: boolean;
+  /** Set where it passes only for being no worse than it is known to be. */
+  known?: boolean;
   /** Why there is no comparison (a missing picture). */
   problem?: string;
 }
@@ -51,6 +53,35 @@ export function loadThresholds(): Thresholds {
   return (JSON.parse(readFileSync(THRESHOLDS, "utf8")) as { thresholds: Thresholds }).thresholds;
 }
 
+/** Which of the viewer's two faces a run is of: each has differences from the game of its own. */
+export type Face = "renderer" | "page";
+type KnownDifferences = Record<Face, Record<string, Known>>;
+
+/** The differences from the game that are known, by view. */
+export function loadKnown(): KnownDifferences {
+  const known = existsSync(KNOWN_DIFFERENCES) ? (JSON.parse(readFileSync(KNOWN_DIFFERENCES, "utf8")) as Partial<KnownDifferences>) : {};
+  return { renderer: known.renderer ?? {}, page: known.page ?? {} };
+}
+
+/** Write down what a run's views differ by as known. Views the run did not have stay as they were. */
+export function acceptRun(run: RunResults, face: Face): number {
+  const known = loadKnown();
+  const list = { ...known[face] };
+  for (const { id, metrics } of run.views) {
+    if (metrics === null) {
+      continue;
+    }
+    Reflect.deleteProperty(list, id);
+    if (!passes(metrics, run.thresholds)) {
+      const round = (value: number): number => Math.round(value * 10000) / 10000;
+      list[id] = { meanDeltaE: round(metrics.meanDeltaE), badFraction: round(metrics.badFraction), worstPatch: round(metrics.worstPatch), ssim: round(metrics.ssim) };
+    }
+  }
+  known[face] = Object.fromEntries(Object.entries(list).sort(([a], [b]) => a.localeCompare(b)));
+  writeFileSync(KNOWN_DIFFERENCES, `${JSON.stringify({ about: "Views in which the viewer is known to differ from the game, and by how much (README.md, The comparison). They may be no worse. Written by `cli.ts accept`.", ...known }, null, 1)}\n`);
+  return Object.keys(known[face]).length;
+}
+
 /** Summarise results by a key (each view may count under several). */
 export function summarise(results: ViewResult[], keys: (result: ViewResult) => string[]): GroupSummary[] {
   const groups = new Map<string, ViewResult[]>();
@@ -76,7 +107,7 @@ export function summarise(results: ViewResult[], keys: (result: ViewResult) => s
 }
 
 /** Compare a directory of the viewer's pictures with the references. */
-export function compareRun(label: string, views: View[], viewerDir: string, thresholds: Thresholds, writeDiffs = true): RunResults {
+export function compareRun(label: string, views: View[], viewerDir: string, thresholds: Thresholds, writeDiffs = true, known: Record<string, Known> = {}): RunResults {
   const diffs = join(viewerDir, "diff");
   if (writeDiffs) {
     mkdirSync(diffs, { recursive: true });
@@ -95,7 +126,8 @@ export function compareRun(label: string, views: View[], viewerDir: string, thre
     if (writeDiffs) {
       writePng(join(diffs, file), heatmap(map, reference.width, reference.height));
     }
-    return { ...base, metrics, pass: passes(metrics, thresholds) };
+    const pass = passes(metrics, thresholds, known[view.id]);
+    return { ...base, metrics, pass, ...(pass && !passes(metrics, thresholds) ? { known: true } : {}) };
   });
   return {
     label,
@@ -113,7 +145,17 @@ const fixed = (value: number, digits: number): string => value.toFixed(digits);
 /** The run as text: totals, the tags and the worst views. */
 export function renderText(run: RunResults, worst = 25): string {
   const lines: string[] = [];
-  lines.push(`${run.label}: ${run.passed}/${run.total} views pass (mean dE <= ${run.thresholds.meanDeltaE}, bad fraction <= ${run.thresholds.badFraction}, SSIM >= ${run.thresholds.ssim})`);
+  lines.push(`${run.label}: ${run.passed}/${run.total} views pass (mean dE <= ${run.thresholds.meanDeltaE}, bad fraction <= ${run.thresholds.badFraction}, worst patch <= ${run.thresholds.worstPatch}, SSIM >= ${run.thresholds.ssim})`);
+  const known = run.views.filter((view) => view.known === true);
+  if (known.length > 0) {
+    lines.push(`${known.length} of them differ from the game as they are known to (known-differences.json)`);
+  }
+  const line = (view: ViewResult): string =>
+    `  ${view.id.padEnd(44)} dE ${fixed(view.metrics?.meanDeltaE ?? 0, 2).padStart(6)}  bad ${fixed((view.metrics?.badFraction ?? 0) * 100, 1).padStart(5)}%  worst patch ${fixed((view.metrics?.worstPatch ?? 0) * 100, 0).padStart(3)}%  SSIM ${fixed(view.metrics?.ssim ?? 0, 3)}`;
+  const failed = run.views.filter((view) => view.metrics !== null && !view.pass);
+  if (failed.length > 0) {
+    lines.push("", `${failed.length} views fail:`, ...failed.map(line));
+  }
   lines.push("", "tag                      views  pass  mean dE  bad %   SSIM");
   for (const tag of run.tags) {
     lines.push(`${tag.name.padEnd(24)} ${String(tag.views).padStart(5)} ${String(tag.passed).padStart(5)} ${fixed(tag.meanDeltaE, 2).padStart(8)} ${fixed(tag.badFraction * 100, 1).padStart(6)} ${fixed(tag.ssim, 3).padStart(6)}`);
@@ -121,7 +163,7 @@ export function renderText(run: RunResults, worst = 25): string {
   lines.push("", `worst ${worst} views by mean dE:`);
   const ranked = run.views.filter((view) => view.metrics !== null).sort((a, b) => (b.metrics?.meanDeltaE ?? 0) - (a.metrics?.meanDeltaE ?? 0));
   for (const view of ranked.slice(0, worst)) {
-    lines.push(`  ${view.id.padEnd(44)} dE ${fixed(view.metrics?.meanDeltaE ?? 0, 2).padStart(6)}  bad ${fixed((view.metrics?.badFraction ?? 0) * 100, 1).padStart(5)}%  SSIM ${fixed(view.metrics?.ssim ?? 0, 3)}`);
+    lines.push(line(view));
   }
   const missing = run.views.filter((view) => view.metrics === null);
   if (missing.length > 0) {
@@ -137,19 +179,19 @@ export function renderHtml(run: RunResults, viewerDir: string): string {
     `<tr><td>${group.name}</td><td>${group.views}</td><td>${group.passed}</td><td>${fixed(group.meanDeltaE, 2)}</td><td>${fixed(group.badFraction * 100, 1)}</td><td>${fixed(group.ssim, 3)}</td></tr>`;
   const table = (title: string, groups: GroupSummary[]): string =>
     `<h2>${title}</h2><table><tr><th>${title}</th><th>views</th><th>pass</th><th>mean dE</th><th>bad %</th><th>SSIM</th></tr>${groups.map(row).join("")}</table>`;
-  const ranked = [...run.views].sort((a, b) => (b.metrics?.meanDeltaE ?? Infinity) - (a.metrics?.meanDeltaE ?? Infinity));
+  const ranked = [...run.views].sort((a, b) => Number(a.pass) - Number(b.pass) || (b.metrics?.worstPatch ?? Infinity) - (a.metrics?.worstPatch ?? Infinity));
   const cards = ranked
     .map((view) => {
       const file = viewFile(view.id);
-      const metrics = view.metrics === null ? view.problem ?? "" : `dE ${fixed(view.metrics.meanDeltaE, 2)} (p95 ${fixed(view.metrics.p95DeltaE, 1)}), bad ${fixed(view.metrics.badFraction * 100, 1)}%, SSIM ${fixed(view.metrics.ssim, 3)}`;
-      return `<div class="view ${view.pass ? "pass" : "fail"}"><h3>${view.pass ? "PASS" : "FAIL"} ${view.id}</h3><p>${metrics} &middot; ${view.tags.join(", ")}</p><div class="shots"><figure><img loading="lazy" src="${reference}/${file}"><figcaption>game</figcaption></figure><figure><img loading="lazy" src="${file}"><figcaption>viewer</figcaption></figure><figure><img loading="lazy" src="diff/${file}"><figcaption>difference</figcaption></figure></div></div>`;
+      const metrics = view.metrics === null ? view.problem ?? "" : `dE ${fixed(view.metrics.meanDeltaE, 2)} (p95 ${fixed(view.metrics.p95DeltaE, 1)}), bad ${fixed(view.metrics.badFraction * 100, 1)}%, worst patch ${fixed(view.metrics.worstPatch * 100, 0)}%, SSIM ${fixed(view.metrics.ssim, 3)}`;
+      return `<div class="view ${view.pass ? "pass" : "fail"}"><h3>${view.known === true ? "KNOWN" : view.pass ? "PASS" : "FAIL"} ${view.id}</h3><p>${metrics} &middot; ${view.tags.join(", ")}</p><div class="shots"><figure><img loading="lazy" src="${reference}/${file}"><figcaption>game</figcaption></figure><figure><img loading="lazy" src="${file}"><figcaption>viewer</figcaption></figure><figure><img loading="lazy" src="diff/${file}"><figcaption>difference</figcaption></figure></div></div>`;
     })
     .join("\n");
   return `<!doctype html><meta charset="utf-8"><title>Viewer screenshot tests: ${run.label}</title>
 <style>body{font:14px system-ui,sans-serif;margin:16px;background:#111;color:#ddd}table{border-collapse:collapse;margin-bottom:16px}td,th{border:1px solid #444;padding:2px 8px;text-align:right}td:first-child,th:first-child{text-align:left}
 .shots{display:flex;gap:6px;flex-wrap:wrap}figure{margin:0}img{width:420px;image-rendering:pixelated;display:block}figcaption{color:#999;font-size:12px}.view{border-left:4px solid #a33;padding-left:8px;margin:14px 0}.view.pass{border-color:#3a3}h3{margin:4px 0}p{margin:2px 0 6px}</style>
 <h1>${run.label}: ${run.passed}/${run.total} views pass</h1>
-<p>Thresholds: mean dE &le; ${run.thresholds.meanDeltaE}, bad fraction &le; ${run.thresholds.badFraction}, SSIM &ge; ${run.thresholds.ssim}.</p>
+<p>Thresholds: mean dE &le; ${run.thresholds.meanDeltaE}, bad fraction &le; ${run.thresholds.badFraction}, worst patch &le; ${run.thresholds.worstPatch}, SSIM &ge; ${run.thresholds.ssim}.</p>
 ${table("tag", run.tags)}${table("scene", run.scenes)}
 <h2>Views, worst first</h2>
 ${cards}

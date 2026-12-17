@@ -23,6 +23,7 @@ export function thresholdsFrom(pairs: Metrics[], margin: number = MARGIN): Thres
   return {
     meanDeltaE: round(worst((metrics) => metrics.meanDeltaE) * margin, 2),
     badFraction: round(worst((metrics) => metrics.badFraction) * margin, 4),
+    worstPatch: round(worst((metrics) => metrics.worstPatch) * margin, 3),
     ssim: round(1 - worst((metrics) => 1 - metrics.ssim) * margin, 3),
   };
 }
@@ -57,6 +58,7 @@ export function calibrate(manifest: Manifest): { thresholds: Thresholds; pairs: 
     pairs: pairs.length,
     meanDeltaE: { median: median(sorted((m) => m.meanDeltaE)), max: Math.max(...sorted((m) => m.meanDeltaE)) },
     badFraction: { median: median(sorted((m) => m.badFraction)), max: Math.max(...sorted((m) => m.badFraction)) },
+    worstPatch: { median: median(sorted((m) => m.worstPatch)), max: Math.max(...sorted((m) => m.worstPatch)) },
     ssim: { median: median(sorted((m) => m.ssim)), min: Math.min(...sorted((m) => m.ssim)) },
   };
   if (missing > 0) {

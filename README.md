@@ -61,7 +61,7 @@ screenshots of the real client (`test/screenshots`). Beside upstream's features 
 - **The web viewer gets the same data.** `mineflayer(bot, { ...readGameData(dir) })` serves the models file
   to the page and sends it the timeline, dimension, biome colours, time and weather.
 - **Tests.** Unit tests for each of these (`npm run unitTest`), and the screenshot tests against the real
-  client.
+  client, of the headless renderer and of the web viewer's page.
 
 ## Install
 
@@ -236,7 +236,7 @@ npm run jestTest -- -t "1.9.4"     # upstream's tests that drive a page in a bro
 cd test/screenshots && npm install && npm run shots -- test    # the viewer against the real client
 ```
 
-The screenshot tests (`test/screenshots/README.md`) draw some 760 views of a built scene world and of
+The screenshot tests (`test/screenshots/README.md`) draw some 790 views of a built scene world and of
 generated terrain with both the viewer and the real Minecraft 26.1.2 client, and compare them: the
 references are taken by the real client on your machine (`npm run shots -- references`), and the pass
 limits are measured from the game's own variation between two screenshots half a pixel apart.

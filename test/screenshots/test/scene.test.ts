@@ -112,9 +112,9 @@ describe("the manifest", () => {
     expect(manifest.views.some((view) => !view.smooth)).toBe(true);
     expect(new Set(manifest.views.map((view) => view.weather))).toEqual(new Set(["clear", "rain", "thunder"]));
     expect(manifest.views.some((view) => view.width === 1280)).toBe(true);
-    // (four in the players scene, eight dressed ones, four with names to read)
-    expect(manifest.actors).toHaveLength(16);
-    expect(new Set(manifest.actors.map((actor) => actor.name)).size).toBe(16);
+    // (three in the water and one in the dim room, four in the players scene, eight dressed ones, four with names to read)
+    expect(manifest.actors).toHaveLength(20);
+    expect(new Set(manifest.actors.map((actor) => actor.name)).size).toBe(20);
     expect(manifest.actors.filter((actor) => actor.sneak === true)).toHaveLength(2);
     expect(manifest.actors.find((actor) => actor.name === "Ena")?.commands).toContain("item replace entity Ena weapon.mainhand with minecraft:diamond_sword");
   });
@@ -190,16 +190,16 @@ describe("checkDone", () => {
 describe("thresholdsFrom", () => {
   it("takes the worst pair times the margin", () => {
     const pairs = [
-      { meanDeltaE: 1, p95DeltaE: 0, badFraction: 0.01, ssim: 0.96 },
-      { meanDeltaE: 2, p95DeltaE: 0, badFraction: 0.004, ssim: 0.9 },
+      { meanDeltaE: 1, p95DeltaE: 0, badFraction: 0.01, worstPatch: 0.1, ssim: 0.96 },
+      { meanDeltaE: 2, p95DeltaE: 0, badFraction: 0.004, worstPatch: 0.02, ssim: 0.9 },
     ];
-    expect(thresholdsFrom(pairs, 1.5)).toEqual({ meanDeltaE: 3, badFraction: 0.015, ssim: 0.85 });
+    expect(thresholdsFrom(pairs, 1.5)).toEqual({ meanDeltaE: 3, badFraction: 0.015, worstPatch: 0.15, ssim: 0.85 });
   });
 });
 
 describe("summarise", () => {
   it("groups by key, counts passes and ranks the worst group first", () => {
-    const result = (id: string, tags: string[], meanDeltaE: number, pass: boolean): ViewResult => ({ id, scene: "s", tags, pass, metrics: { meanDeltaE, p95DeltaE: 0, badFraction: 0, ssim: 1 } });
+    const result = (id: string, tags: string[], meanDeltaE: number, pass: boolean): ViewResult => ({ id, scene: "s", tags, pass, metrics: { meanDeltaE, p95DeltaE: 0, badFraction: 0, worstPatch: 0, ssim: 1 } });
     const groups = summarise([result("1", ["a", "b"], 2, true), result("2", ["a"], 4, false), { id: "3", scene: "s", tags: ["b"], pass: false, metrics: null }], (entry) => entry.tags);
     expect(groups.map((group) => group.name)).toEqual(["a", "b"]);
     expect(groups[0]).toMatchObject({ views: 2, passed: 1, meanDeltaE: 3 });
