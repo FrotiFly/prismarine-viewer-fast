@@ -12,7 +12,8 @@ const { Sky } = require('./sky')
 const { Precipitation } = require('./precipitation')
 
 class Viewer {
-  constructor (renderer) {
+  // workers: how many threads mesh the terrain (default 4). Each holds a copy of the world.
+  constructor (renderer, { workers } = {}) {
     // the game's fog and its lighting of entities, for every material (see shading.js)
     installShading(THREE)
     this.scene = new THREE.Scene()
@@ -30,7 +31,7 @@ class Viewer {
     const size = renderer.getSize(new THREE.Vector2())
     this.camera = new THREE.PerspectiveCamera(75, size.x / size.y, 0.1, 1000)
 
-    this.world = new WorldRenderer(this.scene)
+    this.world = new WorldRenderer(this.scene, workers)
     this.entities = new Entities(this.scene)
     this.primitives = new Primitives(this.scene, this.camera)
 

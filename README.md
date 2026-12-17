@@ -353,7 +353,7 @@ viewer detects and corrects that.
 ## Rendering beside a bot without slowing it
 
 Rendering in the bot's own process holds up its event loop (scanning columns, relighting, meshing
-results, texture loads). `lib/renderProcess.js` is a headless renderer to fork as a process of its own
+results, texture loads). `lib/renderProcess.js` is a headless renderer to start as a process of its own, with `forkRenderer()`
 (its header documents the messages): the bot's side keeps only a `WorldView` made with
 `{ blockEntities: false, relight: false, lightPackets: true }` and an emitter that forwards its events
 over IPC, and asks for frames; the viewer there keeps its own copy of the world (`viewer.useLocalWorld()`).
@@ -369,12 +369,15 @@ this work (with its `waitForChunks` made to wait for all it was sent, as it does
 | columns sent to the first whole picture, village / terrain | 2.4 s / 5.7-6.4 s | 0.5 s / 1.1-1.2 s |
 | a frame while the camera turns (median), village / terrain | 18 ms / 42-68 ms | 14 ms / 30-44 ms |
 | a lamp placed or removed, until it and its light show | 105-243 ms | 56-109 ms |
-| peak memory | 1800 MB | 1106 MB |
+| peak memory | 1800 MB | 670 MB |
 | the web viewer's `worker.js` | 165 MB | 1.1 MB |
 
 - `WorldRenderer.setHideUnseen(true)` leaves out the sections of terrain that cannot be seen from where the
   camera is. `lib/renderProcess.js` (`hideUnseen` in its `init` message) and `headless` have it on, as they look
   through the bot's eyes. The web viewer does not: a camera inside the ground, or within 0.19 blocks of a wall,
   looks through the rock at what was left out.
+- Start the renderer process with `forkRenderer()`: it sets what keeps its memory small (and can only be set as
+  a process starts). `workers` in the `init` message is how many threads mesh the terrain, 2 unless given; each
+  has a copy of the world. Four were no faster for a view of 121 columns.
 - The web viewer's worker fetches the block data of the version it draws from `public/gameData`, which
   `npx webpack` writes. Serve that directory along with `worker.js`.

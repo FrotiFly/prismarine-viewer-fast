@@ -45,8 +45,8 @@ const TERRAIN_SAMPLING = `
 // cell's number with the count of frames.
 const TERRAIN_FRAME = `
 #ifdef USE_UV
-  float mcTile = floor(animation.x / 1024.0);
-  float mcFrame = mod(floor(time / animation.y), animation.x - mcTile * 1024.0) * animation.z;
+  float mcTile = floor(tile / 1024.0);
+  float mcFrame = mod(floor(time / animation.x), tile - mcTile * 1024.0) * animation.y;
   vUv.y += mcFrame;
   vMcCell = vec2(-1.0);
   if (mcTile > 0.5) {
@@ -81,8 +81,10 @@ function mod (x, n) {
   return ((x % n) + n) % n
 }
 
-// (a buffer attribute's arrays are the GPU's once uploaded: BufferAttribute.onUpload)
+// A buffer attribute's arrays are the GPU's once uploaded (BufferAttribute.onUpload). Their memory is given back
+// here and now, where it can be: the collector comes for such arrays late, some hundred megabytes of them on.
 function letGo () {
+  if (this.array.buffer.transfer) this.array.buffer.transfer(0)
   this.array = null
 }
 
@@ -160,7 +162,7 @@ class WorldRenderer {
     this.material = new THREE.MeshBasicMaterial({ vertexColors: true })
     this.blendMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true })
     // Animated textures are packed as vertical runs of frames; each vertex
-    // carries (frames, frametime, framestep) and the shader steps down the run
+    // carries its frames (in `tile`) and (frametime, framestep) and the shader steps down the run
     // in ticks. The step is per-vertex rather than a uniform because tiles keep
     // their native resolution, so frame height varies across the atlas.
     // Each vertex also carries its (block light, sky light), each 0..1; the game's lightmap turns that
@@ -177,6 +179,7 @@ class WorldRenderer {
       mcLightmap: { value: this.lightmap },
       mcAtlasSize: { value: new THREE.Vector2(1024, 1024) }
     }
+    this.material.defaultAttributeValues = this.blendMaterial.defaultAttributeValues = { animation: [1, 0] }
     // (dFdx and dFdy in the fragment shader)
     this.material.extensions = { derivatives: true }
     this.blendMaterial.extensions = { derivatives: true }
@@ -185,7 +188,7 @@ class WorldRenderer {
       Object.assign(shader.uniforms, this.uniforms)
       attachFogUniforms(shader)
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', 'attribute vec3 animation;\nattribute vec2 light;\nvarying vec2 vMcLight;\nvarying float vMcTranslucent;\nvarying vec2 vMcCell;\nuniform vec2 mcAtlasSize;\nuniform float time;\n#include <common>')
+        .replace('#include <common>', 'attribute float tile;\nattribute vec2 animation;\nattribute vec2 light;\nvarying vec2 vMcLight;\nvarying float vMcTranslucent;\nvarying vec2 vMcCell;\nuniform vec2 mcAtlasSize;\nuniform float time;\n#include <common>')
         // (a vertex of a blended texture carries its block light plus 2, see models.js)
         .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMcTranslucent = step(1.5, light.x);\nvMcLight = vec2(light.x - 2.0 * vMcTranslucent, light.y);\n' + TERRAIN_FRAME)
       shader.fragmentShader = shader.fragmentShader
@@ -203,7 +206,8 @@ class WorldRenderer {
       if (typeof window !== 'undefined') src = 'worker.js'
       else src += '/worker.js'
 
-      const worker = new Worker(src)
+      // (the limit, Node's alone: meshing leaves little behind it, and a larger nursery only holds garbage)
+      const worker = new Worker(src, { resourceLimits: { maxYoungGenerationSizeMb: 16 } })
       worker.onmessage = ({ data }) => {
         if (data.type === 'geometry') this.setOpenSides(data.key, data.open)
         if (data.type === 'geometry' && this.verticesPerUpdate !== Infinity && data.geometry) {
@@ -479,7 +483,9 @@ class WorldRenderer {
     geometry.setAttribute('color', attribute(data.geometry.colors, 3))
     geometry.setAttribute('light', attribute(data.geometry.lights, 2))
     geometry.setAttribute('uv', attribute(data.geometry.uvs, 2))
-    geometry.setAttribute('animation', attribute(data.geometry.animations, 3))
+    geometry.setAttribute('tile', attribute(data.geometry.tiles, 1))
+    // (a section with nothing animated in it has none: defaultAttributeValues)
+    if (data.geometry.animations) geometry.setAttribute('animation', attribute(data.geometry.animations, 2))
     geometry.setIndex(attribute(data.geometry.indices, 1))
     const [x, y, z, radius] = data.geometry.bounds
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, y, z), radius)

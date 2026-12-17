@@ -137,12 +137,19 @@ export async function benchMesh(manifest: Manifest): Promise<void> {
       if (round === 0 || plain) {
         for (const mesh of made) {
           vertices += mesh.positions.length / 3;
-          for (const name of ["positions", "colors", "lights", "uvs", "animations"]) {
+          // (frames, frametime, framestep for each vertex, however they are kept; the count of frames without
+          // the atlas cell packed above it, models.js framesInTile)
+          const tiles = mesh["tiles"] as Float32Array | undefined;
+          const moves = mesh["animations"] as Float32Array | null;
+          const animations = tiles === undefined ? Float32Array.from(moves ?? []) : new Float32Array(tiles.length * 3);
+          tiles?.forEach((tile, at) => { animations.set([tile % 1024, moves?.[at * 2] ?? 1, moves?.[at * 2 + 1] ?? 0], at * 3); });
+          bytes += (tiles?.byteLength ?? 0) + (moves?.byteLength ?? 0);
+          for (const name of ["positions", "colors", "lights", "uvs"]) {
             // (whatever they are kept in, as the numbers they stand for)
-            // (the count of frames without the atlas cell packed above it, models.js framesInTile)
-            hash.update(Float32Array.from(mesh[name] as ArrayLike<number>, (v, at) => (name === "animations" && at % 3 === 0 ? v % 1024 : v)));
+            hash.update(Float32Array.from(mesh[name] as ArrayLike<number>));
             bytes += (mesh[name] as Float32Array).byteLength;
           }
+          hash.update(animations);
           // (the opaque faces in the order of their vertices: which is drawn first of them shows nowhere,
           // but for faces that lie on each other, whose vertices are in order too)
           const triangles = Array.from({ length: mesh.opaqueCount / 3 }, (_, at) => Array.from({ length: 3 }, (__, corner) => mesh.indices[at * 3 + corner] ?? 0));

@@ -91,7 +91,7 @@ function run () {
     const geometry = getSectionGeometry(x, y, z, world, blocksStates, near)
     if (geometry.indices.length === 0) postMessage({ type: 'geometry', key, serial, open: geometry.open, geometry: null })
     else {
-      postMessage({ type: 'geometry', key, serial, open: geometry.open, geometry }, [geometry.positions.buffer, geometry.colors.buffer, geometry.lights.buffer, geometry.uvs.buffer, geometry.animations.buffer, geometry.indices.buffer])
+      postMessage({ type: 'geometry', key, serial, open: geometry.open, geometry }, ['positions', 'colors', 'lights', 'uvs', 'tiles', 'animations', 'indices'].filter(name => geometry[name]).map(name => geometry[name].buffer))
     }
     if (performance.now() - started > SLICE_MS) break
   }

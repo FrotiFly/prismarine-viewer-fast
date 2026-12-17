@@ -80,8 +80,8 @@ describe('the cell of the atlas a vertex carries with its count of frames', () =
     return { stone: { variants: { normal: { model } } }, water: { variants: { normal: { model } } } }
   }
   const framesOf = (name, texture) => {
-    const { animations } = getSectionGeometry(0, 0, 0, { ...worldWith(name), textureAlpha }, statesWith(texture))
-    return [...new Set(animations.filter((_, i) => i % 3 === 0))]
+    const { tiles } = getSectionGeometry(0, 0, 0, { ...worldWith(name), textureAlpha }, statesWith(texture))
+    return [...new Set(tiles)]
   }
 
   test('a texture in one cell: its number, counted row by row from 1, above the frames', () => {

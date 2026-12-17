@@ -727,6 +727,7 @@ class Vertices {
     this.blendIndices = []
     this.single = []
     this.blend = []
+    this.animated = false
   }
 
   grow (room) {
@@ -753,13 +754,14 @@ class Vertices {
     this.lights[at2 + 1] = skyLight
     this.uvs[at2] = u
     this.uvs[at2 + 1] = v
-    this.animations[at3] = frames
-    this.animations[at3 + 1] = frametime
-    this.animations[at3 + 2] = framestep
+    this.tiles[at] = frames
+    this.animations[at2] = frametime
+    this.animations[at2 + 1] = framestep
+    if (framestep !== 0 || frametime !== 1) this.animated = true
   }
 }
 
-const ATTRIBUTES = { positions: 3, colors: 3, lights: 2, uvs: 2, animations: 3 }
+const ATTRIBUTES = { positions: 3, colors: 3, lights: 2, uvs: 2, tiles: 1, animations: 2 }
 const solids = new Vertices()
 const liquids = new Vertices()
 const sectionView = new SectionView()
@@ -790,7 +792,7 @@ function shutsOutView (world, block, blocksStates) {
 
 /**
  * The geometry of the 16-block section at sx, sy, sz: { sx, sy, sz: its middle, positions, colors, lights,
- * uvs, animations: Float32Arrays, indices, opaqueCount: where its blended faces start among them, bounds:
+ * uvs, tiles, animations (null where nothing is animated): Float32Arrays, indices, opaqueCount: where its blended faces start among them, bounds:
  * [x, y, z, radius] of a sphere around it, box: the corners of its box, order: the ways faces
  * point (WAYS) in the order they are in, ways: how many opaque indices are of each, open: between which of its sides one can see through it
  * (visibility.js openSides; only where world.hideUnseen asks for it) }.
@@ -897,7 +899,9 @@ function finish (sx, sy, sz, near) {
     at += list.length
   }
   const geometry = { sx: sx + 8, sy: sy + 8, sz: sz + 8, indices: all, opaqueCount, ways, order, open: null }
+  geometry.animations = null // (nothing in the section moves)
   for (const [name, size] of Object.entries(ATTRIBUTES)) {
+    if (name === 'animations' && !solids.animated && !liquids.animated) continue
     const array = new Float32Array(count * size)
     array.set(solids[name].subarray(0, solids.count * size))
     array.set(liquids[name].subarray(0, liquids.count * size), solids.count * size)

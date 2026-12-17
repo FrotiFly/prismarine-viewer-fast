@@ -4,7 +4,7 @@
  * (`lib/renderProcess.js`, fed as any headless camera feeds it) draws
  * what it sees. Needs an X display (run under `xvfb-run`).
  */
-import { fork, type ChildProcess } from "node:child_process";
+import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -89,12 +89,16 @@ export function readBiomes(): Record<string, unknown> | undefined {
 
 /** Start the renderer process and wait until it is ready. */
 export function startRenderer(init: Extract<RendererRequest, { type: "init" }>): Promise<ChildProcess> {
-  const child = fork(join(VIEWER_DIR, "lib", "renderProcess.js"), [], {
-    serialization: "advanced",
+  const options: ForkOptions = {
     stdio: ["ignore", "ignore", "inherit", "ipc"],
     // (SHOTS_RENDERER_ARGS="--cpu-prof --cpu-prof-dir=<dir>" to profile it)
     execArgv: process.env.SHOTS_RENDERER_ARGS?.split(" ") ?? [],
-  });
+  };
+  // (an older state of the viewer has no forkRenderer)
+  const helper = join(VIEWER_DIR, "lib", "forkRenderer.js");
+  const child = existsSync(helper)
+    ? (createRequire(helper)(helper) as { forkRenderer(options: ForkOptions): ChildProcess }).forkRenderer(options)
+    : fork(join(VIEWER_DIR, "lib", "renderProcess.js"), [], { ...options, serialization: "advanced" });
   return new Promise<ChildProcess>((resolve, reject) => {
     const timer = setTimeout(() => {
       child.kill();

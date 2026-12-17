@@ -1,4 +1,5 @@
 import {Bot} from "mineflayer";
+import {ChildProcess, ForkOptions} from "child_process";
 
 /** The game's own data the viewer draws by, as readGameData returns it (each part optional). */
 export interface GameData {
@@ -34,6 +35,12 @@ export function standalone(options: {
     port?: number;
     prefix?: string;
 });
+
+/**
+ * Start lib/renderProcess.js (the headless renderer, see its header for the messages) as a process of its own,
+ * with the settings that keep its memory small. The options are child_process.fork's.
+ */
+export function forkRenderer(options?: ForkOptions): ChildProcess;
 
 export function headless(bot: Bot, settings: {
     viewDistance?: number;
