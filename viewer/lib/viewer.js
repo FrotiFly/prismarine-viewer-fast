@@ -29,7 +29,7 @@ class Viewer {
     this.scene.add(this.directionalLight)
 
     const size = renderer.getSize(new THREE.Vector2())
-    this.camera = new THREE.PerspectiveCamera(75, size.x / size.y, 0.1, 1000)
+    this.camera = new THREE.PerspectiveCamera(75, size.x / size.y, 0.05, 1000) // (Camera.PROJECTION_Z_NEAR)
 
     this.world = new WorldRenderer(this.scene, workers)
     renderer.setTransparentSort?.(this.world.drawOrder())

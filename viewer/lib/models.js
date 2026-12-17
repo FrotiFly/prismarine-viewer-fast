@@ -812,6 +812,12 @@ function getSectionGeometry (sx, sy, sz, world, blocksStates, near) {
   return finish(sx, sy, sz)
 }
 
+// HalfTransparentBlock.skipRendering (and PowderSnowBlock's): no face is drawn between two blocks of the kind
+const HIDES_ITS_LIKE = new Set(['ice', 'frosted_ice', 'slime_block', 'slime', 'honey_block', 'powder_snow'])
+function hidesItsLike (name) {
+  return name.includes('glass') || name.endsWith('copper_grate') || HIDES_ITS_LIKE.has(name)
+}
+
 function meshSection (sx, sy, sz, world, blocksStates) {
   const view = sectionView.load(world, sx, sy, sz, flagsOf)
   const { blocks, flags } = view
@@ -849,7 +855,7 @@ function meshSection (sx, sy, sz, world, blocksStates) {
             if (face.cull) {
               const neighbor = blocks[at + face.step]
               if (!neighbor || (flags[at + face.step] & SOLID)) continue
-              if (neighbor.type === block.type && block.name.indexOf('glass') >= 0) continue
+              if (neighbor.type === block.type && hidesItsLike(block.name)) continue
               if (sy + y + face.dy < minY) continue
             }
             if (offset === undefined) offset = modelOffset(block.name, sx + x, sz + z) ?? NO_OFFSET
@@ -945,6 +951,9 @@ function matchProperties (block, properties) {
   const blockProps = block.getProperties()
   if (properties.OR) {
     return properties.OR.some((or) => matchProperties(block, or))
+  }
+  if (properties.AND) {
+    return properties.AND.every((and) => matchProperties(block, and))
   }
   for (const prop in blockProps) {
     if (typeof properties[prop] === 'string' && !properties[prop].split('|').some((value) => value === blockProps[prop] + '')) {

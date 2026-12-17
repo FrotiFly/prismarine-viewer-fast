@@ -91,6 +91,38 @@ function letGo () {
 
 const ALL_WAYS = 127
 
+// Faces that are blended are drawn the farthest first, as the game sorts a section's (VertexSorting.byDistance, by
+// the middle of each): the near side of a honey block covers what is inside it, not the other way about.
+// blendedFaces: the indices of a section's blended faces, six each, with the middle of each face.
+function blendedFaces ({ indices, opaqueCount, positions }) {
+  const faces = (indices.length - opaqueCount) / 6
+  if (faces < 2) return null
+  const middles = new Float32Array(faces * 3)
+  for (let face = 0; face < faces; face++) {
+    for (let corner = 0; corner < 6; corner++) {
+      const vertex = indices[opaqueCount + face * 6 + corner] * 3
+      for (let axis = 0; axis < 3; axis++) middles[face * 3 + axis] += positions[vertex + axis] / 6
+    }
+  }
+  return { indices: indices.slice(opaqueCount), middles }
+}
+
+function sortBlended (mesh, x, y, z) {
+  const { blended, opaqueCount } = mesh.geometry.userData
+  const { indices, middles } = blended
+  const [dx, dy, dz] = [x - mesh.position.x, y - mesh.position.y, z - mesh.position.z]
+  const away = new Float32Array(middles.length / 3)
+  for (let face = 0; face < away.length; face++) away[face] = (middles[face * 3] - dx) ** 2 + (middles[face * 3 + 1] - dy) ** 2 + (middles[face * 3 + 2] - dz) ** 2
+  const order = Array.from(away.keys()).sort((a, b) => away[b] - away[a])
+  const index = mesh.geometry.index
+  order.forEach((face, i) => {
+    for (let corner = 0; corner < 6; corner++) index.array[opaqueCount + i * 6 + corner] = indices[face * 6 + corner]
+  })
+  index.updateRange.offset = opaqueCount
+  index.updateRange.count = indices.length
+  index.needsUpdate = true
+}
+
 // Draw the faces of a section that point the ways in a set (bits, by models.js WAYS), and its blended ones.
 // Lists that follow each other go in one draw call (`order`: which way each list is of).
 function showWays (geometry, shown) {
@@ -264,7 +296,7 @@ class WorldRenderer {
 
   // Leave out the sections that cannot be seen from where the camera is: caves under the ground, say, as the
   // game does. For a camera where a player's eyes may be: from inside the ground, or nearer to a wall than the
-  // camera's near plane (0.19 blocks at its corners), one looks through the rock, at what is left out. Set it
+  // camera's near plane (0.1 blocks at its corners), one looks through the rock, at what is left out. Set it
   // before columns are added.
   setHideUnseen (hide) {
     this.hideUnseen = hide
@@ -329,10 +361,21 @@ class WorldRenderer {
   // where each of their corners is, which for terrain is most of the work of a frame.
   faceTheCamera ({ x, y, z }) {
     this.eye.set(x, y, z)
+    // (the game sorts the sections around the camera again as it moves by a block, others as it moves by a section)
+    const block = `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`
+    const section = `${x >> 4},${y >> 4},${z >> 4}`
     for (const key in this.sectionMeshs) {
       const mesh = this.sectionMeshs[key]
       if (!mesh.visible) continue
-      const [x0, y0, z0, x1, y1, z1] = mesh.geometry.userData.box
+      const { userData } = mesh.geometry
+      if (userData.blended) {
+        const from = mesh.position.distanceToSquared(this.eye) < 32 * 32 ? block : section
+        if (userData.sortedFrom !== from) {
+          userData.sortedFrom = from
+          sortBlended(mesh, x, y, z)
+        }
+      }
+      const [x0, y0, z0, x1, y1, z1] = userData.box
       const shown = (x < x1 ? 1 : 0) | (y < y1 ? 2 : 0) | (z < z1 ? 4 : 0) | 8 | (x > x0 ? 16 : 0) | (y > y0 ? 32 : 0) | (z > z0 ? 64 : 0)
       showWays(mesh.geometry, shown)
     }
@@ -536,12 +579,14 @@ class WorldRenderer {
     geometry.setAttribute('tile', attribute(data.geometry.tiles, 1))
     // (a section with nothing animated in it has none: defaultAttributeValues)
     if (data.geometry.animations) geometry.setAttribute('animation', attribute(data.geometry.animations, 2))
-    geometry.setIndex(attribute(data.geometry.indices, 1))
+    // (blended faces are put in another order as the camera moves)
+    const blended = blendedFaces(data.geometry)
+    geometry.setIndex(blended ? new THREE.BufferAttribute(data.geometry.indices, 1) : attribute(data.geometry.indices, 1))
     const [x, y, z, radius] = data.geometry.bounds
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, y, z), radius)
     const { ways, order, box, indices, opaqueCount, sx, sy, sz } = data.geometry
     // (which faces of it are drawn is the camera's to say: faceTheCamera)
-    geometry.userData = { ways, order, box: [sx + box[0], sy + box[1], sz + box[2], sx + box[3], sy + box[4], sz + box[5]], opaqueCount, count: indices.length, shown: -1 }
+    geometry.userData = { ways, order, box: [sx + box[0], sy + box[1], sz + box[2], sx + box[3], sy + box[4], sz + box[5]], opaqueCount, count: indices.length, shown: -1, blended, sortedFrom: null }
     showWays(geometry, ALL_WAYS)
 
     mesh = new THREE.Mesh(geometry, [this.material, this.blendMaterial])

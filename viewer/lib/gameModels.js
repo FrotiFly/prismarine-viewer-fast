@@ -134,6 +134,9 @@ function withTexture (path, cb, made) {
     texture.flipY = false
     texture.wrapS = THREE.ClampToEdgeWrapping
     texture.wrapT = THREE.ClampToEdgeWrapping
+    // An animated block's or item's picture is its frames one under the other: the first of them
+    const { width, height } = texture.image
+    if (/\/(blocks?|items?)\//.test(path) && height > width && height % width === 0) texture.repeat.y = width / height
     texture.needsUpdate = true
     entry.texture = texture
     for (const waiting of entry.waiting) waiting(texture)

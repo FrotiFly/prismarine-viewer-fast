@@ -95,6 +95,17 @@ describe('the cell of the atlas a vertex carries with its count of frames', () =
   })
 })
 
+describe('the parts of a block drawn in parts', () => {
+  test('a part with AND is drawn where all of it holds (a chiseled bookshelf has slots on one side, not four)', () => {
+    const part = (when) => ({ apply: { model: cubeModel() }, when })
+    const states = { shelf: { multipart: [part({ AND: [{ facing: 'north' }, { slot: 'true' }] }), part({ AND: [{ facing: 'east' }, { slot: 'true' }] })] } }
+    const world = worldWith('shelf')
+    const getBlock = world.getBlock
+    world.getBlock = (pos) => ({ ...getBlock(pos), getProperties: () => ({ facing: 'north', slot: true }) })
+    expect(getSectionGeometry(0, 0, 0, world, states).positions).toHaveLength(6 * 4 * 3)
+  })
+})
+
 describe('what the mesher takes from the game for plants and fluids', () => {
   const { rescaleRotation, insetUv, fluidFlow, ownFluidHeight } = require('../viewer/lib/models')
 

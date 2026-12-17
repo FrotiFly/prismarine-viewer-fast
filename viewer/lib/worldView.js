@@ -1,4 +1,4 @@
-const { spiral, ViewRect, chunkPos } = require('./simpleUtils')
+const { spiral, ViewArea, chunkPos } = require('./simpleUtils')
 const { Vec3 } = require('vec3')
 const EventEmitter = require('events')
 const { isBlockEntity } = require('./blockEntities')
@@ -423,7 +423,7 @@ class WorldView extends EventEmitter {
     const [botX, botZ] = chunkPos(pos)
 
     const positions = []
-    spiral(this.viewDistance * 2, this.viewDistance * 2, (x, z) => {
+    spiral(this.viewDistance * 2 + 2, this.viewDistance * 2 + 2, (x, z) => {
       const p = new Vec3((botX + x) * 16, 0, (botZ + z) * 16)
       positions.push(p)
     })
@@ -446,9 +446,7 @@ class WorldView extends EventEmitter {
 
   async loadChunk (pos) {
     const [botX, botZ] = chunkPos(this.lastPos)
-    const dx = Math.abs(botX - Math.floor(pos.x / 16))
-    const dz = Math.abs(botZ - Math.floor(pos.z / 16))
-    if (dx < this.viewDistance && dz < this.viewDistance) {
+    if (new ViewArea(botX, botZ, this.viewDistance).contains(Math.floor(pos.x / 16), Math.floor(pos.z / 16))) {
       const key = `${pos.x},${pos.z}`
       const token = ++this.nextLoadToken
       const generation = this.worldGeneration
@@ -502,7 +500,7 @@ class WorldView extends EventEmitter {
     const [lastX, lastZ] = chunkPos(this.lastPos)
     const [botX, botZ] = chunkPos(pos)
     if (lastX !== botX || lastZ !== botZ || force) {
-      const newView = new ViewRect(botX, botZ, this.viewDistance)
+      const newView = new ViewArea(botX, botZ, this.viewDistance)
       for (const coords of Object.keys(this.loadedChunks)) {
         const x = parseInt(coords.split(',')[0])
         const z = parseInt(coords.split(',')[1])
@@ -512,7 +510,7 @@ class WorldView extends EventEmitter {
         }
       }
       const positions = []
-      spiral(this.viewDistance * 2, this.viewDistance * 2, (x, z) => {
+      spiral(this.viewDistance * 2 + 2, this.viewDistance * 2 + 2, (x, z) => {
         const p = new Vec3((botX + x) * 16, 0, (botZ + z) * 16)
         if (!this.loadedChunks[`${p.x},${p.z}`]) {
           positions.push(p)

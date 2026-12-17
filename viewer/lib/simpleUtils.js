@@ -33,16 +33,19 @@ function spiral (X, Y, fun) { // TODO: move that to spiralloop package
   }
 }
 
-class ViewRect {
+// The columns in view at a render distance, as the game has them (ChunkTrackingView.isWithinDistance): as many
+// chunks off as the distance says along an axis, and a round corner between
+class ViewArea {
   constructor (cx, cz, viewDistance) {
-    this.x0 = cx - viewDistance
-    this.x1 = cx + viewDistance
-    this.z0 = cz - viewDistance
-    this.z1 = cz + viewDistance
+    this.cx = cx
+    this.cz = cz
+    this.viewDistance = viewDistance
   }
 
   contains (x, z) {
-    return this.x0 < x && x <= this.x1 && this.z0 < z && z <= this.z1
+    const dx = Math.max(0, Math.abs(x - this.cx) - 1)
+    const dz = Math.max(0, Math.abs(z - this.cz) - 1)
+    return dx * dx + dz * dz < this.viewDistance * this.viewDistance
   }
 }
 
@@ -52,4 +55,4 @@ function chunkPos (pos) {
   return [x, z]
 }
 
-module.exports = { getBufferFromStream, spiral, ViewRect, chunkPos }
+module.exports = { getBufferFromStream, spiral, ViewArea, chunkPos }

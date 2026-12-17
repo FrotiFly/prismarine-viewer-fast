@@ -376,7 +376,7 @@ The web viewer's page with 121 columns takes some 530 MB in Chrome beyond what a
 
 - `WorldRenderer.setHideUnseen(true)` leaves out the sections of terrain that cannot be seen from where the
   camera is. `lib/renderProcess.js` (`hideUnseen` in its `init` message) and `headless` have it on, as they look
-  through the bot's eyes, and the web viewer with `firstPerson`. Seen from outside it does not: a camera inside the ground, or within 0.19 blocks of a wall,
+  through the bot's eyes, and the web viewer with `firstPerson`. Seen from outside it does not: a camera inside the ground, or within 0.1 blocks of a wall,
   looks through the rock at what was left out.
 - Start the renderer process with `forkRenderer()`: it sets what keeps its memory small (and can only be set as
   a process starts).

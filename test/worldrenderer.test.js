@@ -182,6 +182,22 @@ describe('WorldRenderer with a delayed world bounds load', () => {
     expect([glass, pool].sort(renderer.drawOrder()).map(({ name }) => name)).toEqual(['pool', 'glass'])
   })
 
+  test('the blended faces of a section are drawn the farthest first, from wherever the camera is', async () => {
+    renderer.setVersion('1.16.4')
+    mockBounds.pending[0](BOUNDS)
+    renderer.addColumn(0, 0, {})
+    // two faces across z, at 0 and 4 from the section's middle
+    const face = (z) => [0, 0, z, 1, 0, z, 0, 1, z, 1, 1, z]
+    const indices = new Uint16Array([0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7])
+    const geometry = { ...sectionGeometry(8, 8, 8), positions: new Float32Array([...face(0), ...face(4)]), indices, opaqueCount: 0, ways: [0, 0, 0, 0, 0, 0, 0] }
+    worker.onmessage({ data: { type: 'geometry', key: '0,0,0', geometry } })
+    const first = () => renderer.sectionMeshs['0,0,0'].geometry.index.array[0]
+    renderer.faceTheCamera(new THREE.Vector3(8, 8, 0))
+    expect(first()).toBe(4)
+    renderer.faceTheCamera(new THREE.Vector3(8, 8, 30))
+    expect(first()).toBe(0)
+  })
+
   test('a section that shows nothing is not in the scene', async () => {
     renderer.setVersion('1.16.4')
     mockBounds.pending[0](BOUNDS)

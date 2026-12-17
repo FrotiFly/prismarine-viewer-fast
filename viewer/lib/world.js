@@ -1,6 +1,8 @@
 const { relight, relightAll } = require('./lighting')
 const { precipitationKind } = require('./precipitation.core')
 const Chunks = require('prismarine-chunk')
+const Blocks = require('prismarine-block')
+const { lightEmission } = require('./lightEmission')
 const mcData = require('minecraft-data')
 const { Vec3 } = require('vec3')
 
@@ -74,6 +76,7 @@ class World {
   constructor (version) {
     this.unpacked = new Map() // section -> its block states
     this.Chunk = Chunks(version)
+    this.Block = Blocks(version)
     this.columns = {}
     this.blockCache = {}
     this.biomeCache = mcData(version).biomes
@@ -318,7 +321,8 @@ class World {
     if (!info) {
       const block = this.blocksByStateId[stateId]
       const name = block?.name
-      info = { emit: block?.emitLight ?? 0, filter: block?.filterLight ?? 0, air: name === undefined || name === 'air' || name === 'cave_air' || name === 'void_air' }
+      const properties = block ? this.Block.fromStateId(stateId, 0).getProperties() : {}
+      info = { emit: block ? lightEmission(name, properties, block.emitLight) : 0, filter: block?.filterLight ?? 0, air: name === undefined || name === 'air' || name === 'cave_air' || name === 'void_air' }
       this.lightInfoCache[stateId] = info
     }
     return info
@@ -372,7 +376,7 @@ class World {
     const block = column.getBlock(new Vec3(x, y, z))
     block.isCube = isCube(block.shapes)
     // (prismarine-block leaves the light a block gives off out of its blocks; the mesher lights by it)
-    block.emitLight = this.blocksByStateId?.[stateId]?.emitLight ?? 0
+    block.emitLight = lightEmission(block.name, block.getProperties?.() ?? {}, this.blocksByStateId?.[stateId]?.emitLight)
     this.blockCache[stateId] = block
     return block
   }

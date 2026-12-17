@@ -161,6 +161,7 @@ class Sky {
     this.group = new THREE.Group()
     this.sun = celestialBody(SUN_HALF_SIZE)
     this.moon = celestialBody(MOON_HALF_SIZE)
+    this.moon.mesh.scale.x = -1 // (SkyRenderer.buildMoonPhases: its picture lies the other way up from the sun's)
     const stars = starPositions()
     const positions = new Float32Array(stars.length / 4 * 3)
     for (let i = 0; i < stars.length / 4; i++) positions.set(stars.slice(i * 4, i * 4 + 3), i * 3)
