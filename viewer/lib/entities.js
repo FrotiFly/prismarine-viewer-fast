@@ -56,6 +56,14 @@ function gameModelKey (name, meta = {}, equipment) {
     looks.push(`#${meta.type}`)
   } else if ((name === 'slime' || name === 'magma_cube') && typeof meta.size === 'number') {
     looks.push(`#${meta.size - 1}`)
+  } else if (name === 'pufferfish' && typeof meta.puff_state === 'number') {
+    looks.push(`#${meta.puff_state}`)
+  } else if (name === 'shulker' && typeof meta.color === 'number' && meta.color < 16) {
+    looks.push(`#c${meta.color}`)
+  } else if (name === 'tropical_fish' && typeof meta.type_variant === 'number') {
+    // TropicalFish.packVariant: the shape in the low byte, the pattern in the next (its colours above them:
+    // tropicalFishColours)
+    looks.push(`#${meta.type_variant & 255}#${(meta.type_variant >> 8) & 255}`)
   } else if (name === 'armor_stand' && typeof meta.client_flags === 'number') {
     // ArmorStand: 1 small, 4 arms, 8 no base plate
     const flags = meta.client_flags
@@ -69,7 +77,11 @@ function gameModelKey (name, meta = {}, equipment) {
 // The looks of a mob whose arms are posed by its anger and its weapon, most particular first
 // (SkeletonModel, AnimationUtils.animateZombieArms, IllagerModel, PiglinModel; the mob flags' bit 4 is
 // Mob.isAggressive)
+const zombieArmMobs = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin'])
+
 function raisedArms (name, meta, weapon, item) {
+  // (AnimationUtils.animateZombieArms: a young one holding something lets its arms hang)
+  if (zombieArmMobs.has(name) && meta.baby && weapon) return ['#armed']
   if (name === 'pillager') return weapon === 'crossbow' ? ['#crossbow'] : []
   if (name === 'piglin' && weapon === 'crossbow' && item.charged) return ['#charged']
   if (typeof meta.mob_flags !== 'number' || !(meta.mob_flags & 4)) return []
@@ -166,6 +178,16 @@ const isCrouching = (meta = {}) => meta.pose === undefined ? isSneaking(meta) : 
 function applyLook (mesh, entity) {
   const meta = entity.meta ?? {}
   dress(mesh, entity)
+  if (entity.name === 'tropical_fish' && typeof meta.type_variant === 'number') {
+    // the body takes the variant's base colour, the pattern its pattern's (TropicalFishRenderer, TropicalFishPatternLayer)
+    const colours = [(meta.type_variant >> 16) & 255, (meta.type_variant >>> 24) & 255].map(dye => hexRgb(DYE_COLOURS[dye] ?? DYE_COLOURS[0]))
+    mesh.traverse(({ material }) => {
+      const colour = colours[material?.userData.layer]
+      if (colour) material.userData.tint = colour
+    })
+  }
+  // PhantomRenderer.scale
+  if (entity.name === 'phantom') mesh.children[0].scale.setScalar(1 + 0.15 * (meta.size ?? 0))
   if (entity.name === 'armor_stand') {
     for (const [key, parts] of Object.entries(STAND_POSES)) {
       const pose = meta[key]
@@ -269,8 +291,6 @@ function missingModel (entity) {
   return cube
 }
 
-const zombieArmMobs = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin'])
-
 // Pose a mesh as it is at a moment (living.js `moment`, with headYaw and headPitch)
 function poseLiving (mesh, moment) {
   if (mesh.gameModel) {
@@ -324,6 +344,18 @@ function heldMoment (moment, { age = REST_AGE, attack = 0, attackArm = 'right', 
   return { ...moment, age, attackTime: attack, attackHand: attackArm === 'left' ? 'off' : 'main', swinging: false, hurt: hurt || death > 0, deathTime: death, walkPos: walk[0], walkSpeed: walk[1] }
 }
 
+// DyeColor's textureDiffuseColor, by the dye's number
+const DYE_COLOURS = [16383998, 16351261, 13061821, 3847130, 16701501, 8439583, 15961002, 4673362, 10329495, 1481884, 8991416, 3949738, 8606770, 6192150, 11546150, 1908001]
+const hexRgb = (colour) => [(colour >> 16 & 255) / 255, (colour >> 8 & 255) / 255, (colour & 255) / 255]
+
+// LivingEntityRenderer.isShaking, as each renderer has it: who shivers, turning into something else
+function shivers (name, meta, piglinsZombify) {
+  // (Hoglin.isConverting and AbstractPiglin's: not one without its AI, the mob flags' bit 1)
+  if (typeof meta.mob_flags === 'number' && meta.mob_flags & 1) return false
+  if (name === 'piglin' || name === 'piglin_brute' || name === 'hoglin') return piglinsZombify && !meta.immune_to_zombification
+  return zombieArmMobs.has(name) && !!meta.drowned_conversion
+}
+
 class Entities {
   constructor (scene) {
     this.scene = scene
@@ -342,6 +374,8 @@ class Entities {
     this.hold = null
     // Entity.viewScale: stretches how far off entities are drawn (see drawDistance)
     this.viewScale = 1
+    // whether piglins and hoglins turn into zombies here (the dimension's gameplay/piglins_zombify): they shiver
+    this.piglinsZombify = true
   }
 
   setVersion (version) {
@@ -389,6 +423,11 @@ class Entities {
     moment.headPitch = -(record.pitch ?? 0)
     moment.crouching = isCrouching(record.meta) && (player || record.name === 'mannequin')
     poseLiving(mesh, moment)
+    if (mesh.gameModel && !mesh.gameModel.facesCamera) {
+      // (the game's degrees, to the body's yaw, which the viewer has the other way round)
+      const shake = shivers(record.name, record.meta ?? {}, this.piglinsZombify) ? Math.cos(Math.floor(moment.age) * 3.25) * Math.PI * 0.4 * Math.PI / 180 : 0
+      mesh.children[0].rotation.y = Math.PI - shake
+    }
     if (mesh.hurt !== moment.hurt) {
       mesh.hurt = moment.hurt
       redden(mesh)
@@ -567,6 +606,9 @@ class Entities {
       const pitch = record.pitch ?? 0
       if (Math.abs(pitch) > 1) e.rotation.set(-Math.sign(pitch) * Math.PI / 2, Math.PI, 0)
       else e.rotation.set(0, record.yaw ?? 0, 0)
+    } else if (record?.name === 'shulker') {
+      // (a shulker's body never turns: Shulker.recreateFromPacket)
+      e.rotation.y = Math.PI
     } else if (e.gameModel && e.gameModel.facesCamera) {
       // (turned to the camera each frame, not by its own yaw)
     } else if (e.item) {

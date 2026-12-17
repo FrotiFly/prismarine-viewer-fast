@@ -46,7 +46,8 @@ function droppedItemName (registry, entity) {
 // The entity metadata that decides how an entity is drawn, by the names minecraft-data gives the keys
 // (gameModels.js picks the model from them)
 const LOOK_KEYS = new Set(['shared_flags', 'pose', 'living_entity_flags', 'mob_flags', 'player_main_hand', 'player_mode_customisation', 'baby', 'wool', 'villager_data', 'variant', 'type_variant', 'type', 'client_flags', 'head_pose', 'body_pose',
-  'left_arm_pose', 'right_arm_pose', 'left_leg_pose', 'right_leg_pose', 'rotation', 'painting_variant', 'size'])
+  'left_arm_pose', 'right_arm_pose', 'left_leg_pose', 'right_leg_pose', 'rotation', 'painting_variant', 'size',
+  'puff_state', 'color', 'immune_to_zombification', 'drowned_conversion'])
 
 // { meta: { key: value }, frameItem } for an entity: its look-deciding metadata and, for an item frame,
 // the name of the item in it (null for none). Empty when the entity has no metadata yet.

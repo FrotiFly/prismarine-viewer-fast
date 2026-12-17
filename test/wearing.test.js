@@ -30,7 +30,9 @@ function fixture () {
       player: { width: 0.6, height: 1.8, tag: 1.8, renderer: 'AvatarRenderer', layers: [body()], ...worn },
       skeleton: { width: 0.6, height: 1.99, renderer: 'SkeletonRenderer', layers: [body()], ...worn, hands: { right: { n: 'right_arm', m: IDENTITY, x: 1 }, left: { n: 'left_arm', m: IDENTITY, x: -1 } } },
       'skeleton#aggressive': { width: 0.6, height: 1.99, renderer: 'SkeletonRenderer', layers: [body()], hands: { right: { n: 'right_arm', m: moved(9, 9, 9) } } },
-      vindicator: { width: 0.6, height: 1.95, renderer: 'VindicatorRenderer', layers: [body()] }
+      vindicator: { width: 0.6, height: 1.95, renderer: 'VindicatorRenderer', layers: [body()] },
+      'zombie#baby': { width: 0.3, height: 0.98, renderer: 'ZombieRenderer', layers: [body()], hands: { right: { n: 'right_arm', m: moved(0, 0.28125, 0) }, left: { n: 'left_arm', m: IDENTITY } } },
+      'zombie#armed#baby': { width: 0.3, height: 0.98, renderer: 'ZombieRenderer', layers: [body()], hands: { right: { n: 'right_arm', m: moved(9, 9, 9) }, left: { n: 'left_arm', m: IDENTITY } } }
     },
     equipment: {
       iron: { humanoid: [{ tex: 'minecraft:iron.png' }], humanoid_leggings: [{ tex: 'minecraft:iron_legs.png' }] },
@@ -41,7 +43,7 @@ function fixture () {
     trims: { patterns: ['bolt', 'coast'], materials: [{ palette: 'amethyst', darker: {} }, { palette: 'iron', darker: { iron: 'iron_darker' } }] },
     swings: { iron_spear: ['STAB', 19, 0.38] },
     skulls: { zombie_head: body({ ov: undefined }) },
-    items: { iron_sword: item, shield: item, 'shield@0': item, bow: item, 'bow@0': item, 'bow@13': item, 'bow@18': item, crossbow: item, 'crossbow#arrow': item, carved_pumpkin: item },
+    items: { iron_sword: item, iron_shovel: item, shield: item, 'shield@0': item, bow: item, 'bow@0': item, 'bow@13': item, 'bow@18': item, crossbow: item, 'crossbow#arrow': item, carved_pumpkin: item },
     blockModels: [],
     blocks: {}
   }
@@ -120,6 +122,10 @@ describe('what hands hold', () => {
     const angry = mesh('skeleton#aggressive')
     holdItems(angry, { main: 'iron_sword' }, {}, '26.1')
     expect(angry.hung.right.inner.parent.matrix.elements[12]).toBe(0)
+    // (and at its own size: a young one's are where its smaller arms end)
+    const young = mesh('zombie#armed#baby')
+    holdItems(young, { main: 'iron_shovel' }, {}, '26.1')
+    expect(young.hung.right.inner.parent.matrix.elements[13]).toBeCloseTo(0.28125)
     const crossed = mesh('vindicator')
     holdItems(crossed, { main: 'iron_sword' }, {}, '26.1')
     expect(crossed.hung.right).toBe(undefined)

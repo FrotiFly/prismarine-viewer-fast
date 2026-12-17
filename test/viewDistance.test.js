@@ -41,3 +41,25 @@ describe('the render distance', () => {
     expect(view.viewDistance).toBe(3)
   })
 })
+
+describe('what an entity looks like, by its metadata', () => {
+  const { gameModelKey } = require('../viewer/lib/entities')
+  const { setGameModels } = require('../viewer/lib/gameModels')
+  beforeAll(() => {
+    const entities = {}
+    for (const key of ['pufferfish', 'pufferfish#2', 'shulker', 'shulker#c3', 'tropical_fish', 'tropical_fish#1#4', 'zombie', 'zombie#baby', 'zombie#aggressive', 'zombie#aggressive#baby', 'zombie#armed#baby']) entities[key] = { layers: [{ rt: 'entity_cutout' }] }
+    setGameModels({ format: 2, entities })
+  })
+  test("the game's own model for a puffed up pufferfish, a shulker's colour, a tropical fish's pattern", () => {
+    expect(gameModelKey('pufferfish', { puff_state: 2 })).toBe('pufferfish#2')
+    expect(gameModelKey('shulker', { color: 3 })).toBe('shulker#c3')
+    expect(gameModelKey('shulker', { color: 16 })).toBe('shulker')
+    expect(gameModelKey('tropical_fish', { type_variant: 1 | 4 << 8 | 7 << 16 | 2 << 24 })).toBe('tropical_fish#1#4')
+  })
+  test('a young zombie holding something lets its arms hang, angry or not', () => {
+    const shovel = [{ name: 'iron_shovel' }]
+    expect(gameModelKey('zombie', { baby: true, mob_flags: 4 }, shovel)).toBe('zombie#armed#baby')
+    expect(gameModelKey('zombie', { baby: true, mob_flags: 4 }, [])).toBe('zombie#aggressive#baby')
+    expect(gameModelKey('zombie', { mob_flags: 4 }, shovel)).toBe('zombie#aggressive')
+  })
+})

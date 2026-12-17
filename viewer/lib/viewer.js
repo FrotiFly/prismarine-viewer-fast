@@ -80,6 +80,7 @@ class Viewer {
     this.world.setEnvironment(env)
     this.world.setSmoothLighting(smoothLighting)
     this.entities.nameTags = nameTags
+    this.entities.piglinsZombify = dimension?.attributes?.['minecraft:gameplay/piglins_zombify'] ?? true
     this.precipitation.setLevel(rain)
     this.skyState = timeline ? { moonPhase, gameTime, clouds } : null
     this.world.animationTicks = animationTicks

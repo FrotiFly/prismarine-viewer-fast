@@ -167,7 +167,10 @@ function holdItems (mesh, { main = null, off = null, head = null } = {}, { mainA
   // (an entry that shows no hands, such as a vindicator with its arms crossed, holds nothing to be seen;
   // where they are is better told by the type's own entry, whose arms were seen to move)
   if (own.hands) {
-    const hands = wearerEntry(host.key.split('#')[0], 'hands')?.hands ?? own.hands
+    // (the type's at the wearer's size: a young one's hands are where its smaller arms end)
+    const [type, ...looks] = host.key.split('#')
+    const size = looks.find(look => look === 'baby' || look === 'small' || look === 'slim')
+    const hands = wearerEntry(size ? `${type}#${size}` : type, 'hands')?.hands ?? own.hands
     for (const [hand, item] of [['main', main], ['off', off]]) {
       if (!item) continue
       const arm = (hand === 'main') === (mainArm === 'right') ? 'right' : 'left'

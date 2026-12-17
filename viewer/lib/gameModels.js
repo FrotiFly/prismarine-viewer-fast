@@ -304,6 +304,7 @@ function buildLayers (layers, version, model, owned, ownedGeometries, poses) {
     if (layer.root) {
       if (!layer.tex || layer.tex === 'null') return
       const material = layerMaterial(version, layer.rt, layer.cull, layer.tex, layer.tint, owned, layer.ov)
+      material.userData.layer = index
       const posed = posedGroup(pose)
       if (model.posed) model.posed.push(posed)
       posed.add(buildPart(layer.root, material, model))
