@@ -80,6 +80,22 @@ export function modelSpecs(): ModelSpec[] {
     add(`slime#${size}`, "slime", `{Size:${size}}`);
     add(`magma_cube#${size}`, "magma_cube", `{Size:${size}}`);
   }
+  for (const puff of [0, 1, 2]) {
+    add(`pufferfish#${puff}`, "pufferfish", `{PuffState:${puff}}`);
+  }
+  for (let colour = 0; colour < 16; colour++) {
+    add(`shulker#c${colour}`, "shulker", `{Color:${colour}b}`);
+  }
+  // A tropical fish's shape and pattern, in white: the viewer gives them the colours in the variant's upper bytes.
+  for (const large of [0, 1]) {
+    for (let pattern = 0; pattern < 6; pattern++) {
+      add(`tropical_fish#${large}#${pattern}`, "tropical_fish", `{Variant:${large + (pattern << 8)}}`);
+    }
+  }
+  // Young zombies stretch their arms out only while their hands are empty (AnimationUtils.animateZombieArms).
+  for (const type of ["zombie", "husk", "drowned", "zombie_villager", "zombified_piglin"]) {
+    add(`${type}#armed#baby`, type, '{IsBaby:1b,equipment:{mainhand:{id:"minecraft:stick",count:1}}}');
+  }
   // Armour stands: which parts show (the pose is the viewer's to apply, part by part).
   for (const [suffix, nbt] of [
     ["", ""],
