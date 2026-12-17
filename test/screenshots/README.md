@@ -48,7 +48,7 @@ means accepting the [Minecraft EULA](https://aka.ms/MinecraftEULA): the test ser
 | `src/session.ts`, `src/rcon.ts` | The test servers: the game's own server for the version, downloaded from Mojang's version manifest and run with Java in a directory of its own under `work/servers/`, driven over RCON. |
 | `src/capture-client.ts`, `src/capture-viewer.ts` | The two capture paths. `src/stage.ts` is what they share: it sets the time, the weather and the camera for a view. `src/renderer.ts` feeds the viewer's renderer process. |
 | `src/capture-page.ts` | `test --page`: the web viewer itself, served by `lib/mineflayer.js` for a bot on the server and opened in Chromium (`SHOTS_BROWSER`, or Playwright's or the system's). |
-| `known-differences.json` | The views in which the viewer is known to differ from the game, the renderer's and the page's, and by how much. Written by `accept`. |
+| `known-bugs.json` | The views the viewer is known to draw wrong, the renderer's and the page's, and how wrong: bugs to be fixed, until the list is empty. Written by `accept`. |
 | `src/metrics.ts`, `src/compare.ts`, `src/calibrate.ts` | The comparison, the report and the thresholds. |
 | `src/bench.ts` | The speed benchmark, with a server and a bot. |
 | `src/bench-mesh.ts`, `src/bench-render.ts` | The mesher alone and the renderer process alone, on columns recorded once (`work/bench/`). Both hash what comes out: a change for speed alone leaves the hashes alone. `VIEWER_DIR=<copy>` times another state of the viewer, `BENCH_ROUNDS` sets how often. |
@@ -125,7 +125,7 @@ structural similarity of the luma at half resolution. A view passes when all are
 `thresholds.json`.
 
 The worst patch is for what is small: someone's legs missing under water are one pixel in fifty of a close-up, and
-a whole patch. `known-differences.json` lists the views that were already beyond a limit when it was made. They do not
+a whole patch. `known-bugs.json` lists the views that were already beyond a limit when it was made. They do not
 pass: a run counts them apart, as work to do, and fails only for a view that is not listed or has got worse. When one has been put right, `accept` a new run to take it off
 the list. Do not `accept` a difference without having looked at it in the run's `index.html`.
 

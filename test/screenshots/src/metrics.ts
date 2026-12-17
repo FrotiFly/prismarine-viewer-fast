@@ -243,7 +243,7 @@ export interface Thresholds {
   ssim: number;
 }
 
-/** How wrong a view is known to be (known-differences.json). */
+/** How wrong a view is known to be (known-bugs.json). */
 export type Known = Thresholds;
 
 /** How much worse than it is known to be a view may come out. */

@@ -9,7 +9,7 @@ import { join, relative } from "node:path";
 import { readPng, writePng } from "./images.js";
 import { viewFile, type View } from "./manifest.js";
 import { compare, heatmap, passes, type Known, type Metrics, type Thresholds } from "./metrics.js";
-import { KNOWN_DIFFERENCES, REFERENCES, THRESHOLDS } from "./paths.js";
+import { KNOWN_BUGS, REFERENCES, THRESHOLDS } from "./paths.js";
 
 /** One view's outcome. */
 export interface ViewResult {
@@ -60,11 +60,11 @@ export function loadThresholds(): Thresholds {
 
 /** Which of the viewer's two faces a run is of: each has differences from the game of its own. */
 export type Face = "renderer" | "page";
-type KnownDifferences = Record<Face, Record<string, Known>>;
+type KnownBugs = Record<Face, Record<string, Known>>;
 
 /** The differences from the game that are known, by view. */
-export function loadKnown(): KnownDifferences {
-  const known = existsSync(KNOWN_DIFFERENCES) ? (JSON.parse(readFileSync(KNOWN_DIFFERENCES, "utf8")) as Partial<KnownDifferences>) : {};
+export function loadKnown(): KnownBugs {
+  const known = existsSync(KNOWN_BUGS) ? (JSON.parse(readFileSync(KNOWN_BUGS, "utf8")) as Partial<KnownBugs>) : {};
   return { renderer: known.renderer ?? {}, page: known.page ?? {} };
 }
 
@@ -83,7 +83,7 @@ export function acceptRun(run: RunResults, face: Face): number {
     }
   }
   known[face] = Object.fromEntries(Object.entries(list).sort(([a], [b]) => a.localeCompare(b)));
-  writeFileSync(KNOWN_DIFFERENCES, `${JSON.stringify({ about: "Views in which the viewer is known to differ from the game, and by how much (README.md, The comparison). They may be no worse. Written by `cli.ts accept`.", ...known }, null, 1)}\n`);
+  writeFileSync(KNOWN_BUGS, `${JSON.stringify({ about: "Views in which the viewer is known to differ from the game, and by how much (README.md, The comparison). They may be no worse. Written by `cli.ts accept`.", ...known }, null, 1)}\n`);
   return Object.keys(known[face]).length;
 }
 
@@ -152,7 +152,7 @@ const fixed = (value: number, digits: number): string => value.toFixed(digits);
 /** The run as text: totals, the tags and the worst views. */
 export function renderText(run: RunResults, worst = 25): string {
   const lines: string[] = [];
-  lines.push(`${run.label}: of ${run.total} views ${run.passed} match the game, ${run.known} differ as they are known to, ${run.failed} fail (limits: mean dE <= ${run.thresholds.meanDeltaE}, bad fraction <= ${run.thresholds.badFraction}, worst patch <= ${run.thresholds.worstPatch}, SSIM >= ${run.thresholds.ssim})`);
+  lines.push(`${run.label}: of ${run.total} views ${run.passed} match the game, ${run.known} have known bugs, ${run.failed} fail (limits: mean dE <= ${run.thresholds.meanDeltaE}, bad fraction <= ${run.thresholds.badFraction}, worst patch <= ${run.thresholds.worstPatch}, SSIM >= ${run.thresholds.ssim})`);
   const line = (view: ViewResult): string =>
     `  ${view.id.padEnd(44)} dE ${fixed(view.metrics?.meanDeltaE ?? 0, 2).padStart(6)}  bad ${fixed((view.metrics?.badFraction ?? 0) * 100, 1).padStart(5)}%  worst patch ${fixed((view.metrics?.worstPatch ?? 0) * 100, 0).padStart(3)}%  SSIM ${fixed(view.metrics?.ssim ?? 0, 3)}`;
   const failed = run.views.filter((view) => view.metrics !== null && !view.pass && view.known !== true);
@@ -194,7 +194,7 @@ export function renderHtml(run: RunResults, viewerDir: string): string {
   return `<!doctype html><meta charset="utf-8"><title>Viewer screenshot tests: ${run.label}</title>
 <style>body{font:14px system-ui,sans-serif;margin:16px;background:#111;color:#ddd}table{border-collapse:collapse;margin-bottom:16px}td,th{border:1px solid #444;padding:2px 8px;text-align:right}td:first-child,th:first-child{text-align:left}
 .shots{display:flex;gap:6px;flex-wrap:wrap}figure{margin:0}img{width:420px;image-rendering:pixelated;display:block}figcaption{color:#999;font-size:12px}.view{border-left:4px solid #a33;padding-left:8px;margin:14px 0}.view.pass{border-color:#3a3}.view.known{border-color:#b80}h3{margin:4px 0}p{margin:2px 0 6px}</style>
-<h1>${run.label}: of ${run.total} views ${run.passed} match the game, ${run.known} differ as known, ${run.failed} fail</h1>
+<h1>${run.label}: of ${run.total} views ${run.passed} match the game, ${run.known} have known bugs, ${run.failed} fail</h1>
 <p>Thresholds: mean dE &le; ${run.thresholds.meanDeltaE}, bad fraction &le; ${run.thresholds.badFraction}, worst patch &le; ${run.thresholds.worstPatch}, SSIM &ge; ${run.thresholds.ssim}.</p>
 ${table("tag", run.tags)}${table("scene", run.scenes)}
 <h2>Views, worst first</h2>

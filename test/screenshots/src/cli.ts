@@ -138,7 +138,7 @@ async function main(): Promise<number> {
     const face = values.page ? "page" : "renderer";
     const run = compareRun(values.label, views, out, loadThresholds(), true, command === "accept" ? {} : loadKnown()[face]);
     if (command === "accept") {
-      console.log(`known-differences.json: ${acceptRun(run, face)} views of the ${face}`);
+      console.log(`known-bugs.json: ${acceptRun(run, face)} views of the ${face}`);
       return 0;
     }
     writeRun(run, out);

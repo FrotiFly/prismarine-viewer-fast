@@ -34,7 +34,7 @@ export const MANIFEST = resolve(HERE, "manifest.json");
 /** The pass thresholds, committed. */
 export const THRESHOLDS = resolve(HERE, "thresholds.json");
 /** The views known to differ from the game, and by how much (written by `accept`). */
-export const KNOWN_DIFFERENCES = resolve(HERE, "known-differences.json");
+export const KNOWN_BUGS = resolve(HERE, "known-bugs.json");
 /** The game's own data files for the version (`npm run game-data` at the repository root; `GAME_DATA_DIR`: elsewhere). */
 export const GAME_DATA = process.env.GAME_DATA_DIR ?? resolve(VIEWER_DIR, "game-data", MC_VERSION);
 /** What the game's renderers draw for entities, block entities and items (written by `models`, read by the viewer). */
