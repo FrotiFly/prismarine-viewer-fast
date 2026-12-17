@@ -16,6 +16,7 @@ export interface GameData {
 }
 
 export function mineflayer(bot: Bot, settings: {
+    /** How far to see, in chunks (6). `bot.viewer.setViewDistance(chunks)` changes it later. */
     viewDistance?: number;
     firstPerson?: boolean;
     port?: number;

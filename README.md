@@ -156,7 +156,10 @@ const { mineflayer } = require('prismarine-viewer')
 ```
 
 Options:
-* `viewDistance` view radius, in chunks, default: `6`
+* `viewDistance` the render distance, in chunks, default: `6`. The same number as the game's: that many chunks
+  along each axis, with round corners, and fog at the edge. More takes longer to load and draw and more memory
+  (about with its square). It cannot show more than the bot has been sent: see the server's `view-distance` and
+  mineflayer's own `viewDistance`. `bot.viewer.setViewDistance(chunks)` changes it while the viewer runs
 * `firstPerson` is the view first person ? default: `false`
 * `port` the port for the webserver, default: `3000`
 * `prefix` a path the server's routes sit under; `host` the interface it listens on (all by default)
@@ -183,7 +186,7 @@ Options:
 * `version` the version to use, default: `1.13.2`
 * `generator` a world generator function, default: `(x, y, z) => 0`
 * `center` a vec3 to center the view on, default: `new Vec3(0, 0, 0)`
-* `viewDistance` view radius, in chunks, default: `6`
+* `viewDistance` view radius, in chunks, default: `4`
 * `port` the port for the webserver, default: `3000`
 * `prefix` a path the server's routes sit under; `host` the interface it listens on (all by default)
 * the game's own data, as the headless renderer (`lib/renderProcess.js`) takes it, all optional: `models`
@@ -204,7 +207,10 @@ const { headless } = require('prismarine-viewer')
 ```
 
 Options:
-* `viewDistance` view radius, in chunks, default: `6`
+* `viewDistance` the render distance, in chunks, default: `6`. The same number as the game's: that many chunks
+  along each axis, with round corners, and fog at the edge. More takes longer to load and draw and more memory
+  (about with its square). It cannot show more than the bot has been sent: see the server's `view-distance` and
+  mineflayer's own `viewDistance`
 * `output` the output file or a `host:port` address to stream to, default: `output.mp4`
 * `frames` number of frames to record, `-1` for infinite, default: `200`
 * `width` the width of a frame, default: `512`
@@ -223,6 +229,10 @@ Draw a line passing through all the `points`.
 #### bot.viewer.erase (id)
 
 Remove the primitive with the given id from the display.
+
+#### bot.viewer.setViewDistance (chunks)
+
+See farther or less far from now on, on every page that is open. Resolves when the columns are there.
 
 #### bot.viewer.close ()
 
@@ -374,6 +384,14 @@ this work (with its `waitForChunks` made to wait for all it was sent, as it does
 
 The web viewer's page with 121 columns takes some 530 MB in Chrome beyond what an empty one does.
 
+- The render distance (`viewDistance`) is what costs most. On hilly terrain, on the same cores:
+
+  | chunks | columns | to the first whole picture | a frame | peak memory |
+  |---|---|---|---|---|
+  | 2 | 25 | 0.6 s | 29 ms | 465 MB |
+  | 4 | 77 | 1.0 s | 39 ms | 530 MB |
+  | 6 (default) | 157 | 1.4 s | 57 ms | 650 MB |
+  | 7 | 195 | 1.6 s | 83 ms | 720 MB |
 - `WorldRenderer.setHideUnseen(true)` leaves out the sections of terrain that cannot be seen from where the
   camera is. `lib/renderProcess.js` (`hideUnseen` in its `init` message) and `headless` have it on, as they look
   through the bot's eyes, and the web viewer with `firstPerson`. Seen from outside it does not: a camera inside the ground, or within 0.1 blocks of a wall,

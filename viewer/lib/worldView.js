@@ -1,4 +1,4 @@
-const { spiral, ViewArea, chunkPos } = require('./simpleUtils')
+const { spiral, ViewArea, chunkPos, checkedViewDistance } = require('./simpleUtils')
 const { Vec3 } = require('vec3')
 const EventEmitter = require('events')
 const { isBlockEntity } = require('./blockEntities')
@@ -176,7 +176,7 @@ class WorldView extends EventEmitter {
     super()
     this.options = { blockEntities: true, relight: true, lightPackets: false, self: false, ...options }
     this.world = world
-    this.viewDistance = viewDistance
+    this.viewDistance = checkedViewDistance(viewDistance)
     this.loadedChunks = {}
     // loadChunk awaits the world, so a load can finish after its column was unloaded or the world
     // was replaced. Each load records a token under its column key and the world generation it read
@@ -494,6 +494,13 @@ class WorldView extends EventEmitter {
     this.emitter.emit('unloadChunk', { x: pos.x, z: pos.z })
     delete this.loadedChunks[`${pos.x},${pos.z}`]
     delete this.pendingLoads[`${pos.x},${pos.z}`]
+  }
+
+  // See farther or less far from now on (in chunks): columns are loaded or unloaded to suit
+  async setViewDistance (viewDistance) {
+    if (checkedViewDistance(viewDistance) === this.viewDistance) return
+    this.viewDistance = viewDistance
+    await this.updatePosition(this.lastPos.clone(), true)
   }
 
   async updatePosition (pos, force = false) {

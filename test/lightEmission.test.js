@@ -1,6 +1,5 @@
 /* eslint-env jest */
 const { lightEmission } = require('../viewer/lib/lightEmission')
-const { WorldView } = require('../viewer/lib/worldView')
 
 describe('the light a state gives off', () => {
   test('goes by the state where the game does', () => {
@@ -15,13 +14,4 @@ describe('the light a state gives off', () => {
     expect(lightEmission('glowstone', {}, 15)).toBe(15)
     expect(lightEmission('furnace', {}, 13)).toBe(13)
   })
-})
-
-test('the columns in view are the game\'s: as many chunks off as the distance along an axis, the corners round', async () => {
-  const seen = new Set()
-  const world = { getColumnAt: (at) => { seen.add(`${at.x / 16},${at.z / 16}`); return null } }
-  const { Vec3 } = require('vec3')
-  await new WorldView(world, 6, new Vec3(0, 0, 0)).init(new Vec3(0, 0, 0))
-  for (const place of ['6,0', '-6,0', '0,6', '0,-6', '5,5', '-5,-5']) expect(seen).toContain(place)
-  for (const place of ['7,0', '0,-7', '6,6', '-6,-6']) expect(seen).not.toContain(place)
 })

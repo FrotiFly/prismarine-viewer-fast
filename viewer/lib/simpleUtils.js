@@ -55,4 +55,10 @@ function chunkPos (pos) {
   return [x, z]
 }
 
-module.exports = { getBufferFromStream, spiral, ViewArea, chunkPos }
+// A render distance as someone gave it: whole chunks, one at the least
+function checkedViewDistance (viewDistance) {
+  if (!Number.isInteger(viewDistance) || viewDistance < 1) throw new RangeError(`viewDistance must be a whole number of chunks, 1 or more, not ${viewDistance}`)
+  return viewDistance
+}
+
+module.exports = { checkedViewDistance, getBufferFromStream, spiral, ViewArea, chunkPos }
