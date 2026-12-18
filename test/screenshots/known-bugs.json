@@ -19,20 +19,8 @@
    "worstPatch": 0.3444,
    "ssim": 0.9801
   },
-  "natural/p05-above": {
-   "meanDeltaE": 0.5719,
-   "badFraction": 0.0095,
-   "worstPatch": 0.4811,
-   "ssim": 0.999
-  },
-  "natural/p15-over-water-back": {
-   "meanDeltaE": 1.73,
-   "badFraction": 0.0043,
-   "worstPatch": 0.1333,
-   "ssim": 0.9831
-  },
   "natural/p16-in-water": {
-   "meanDeltaE": 0.3709,
+   "meanDeltaE": 0.3704,
    "badFraction": 0.001,
    "worstPatch": 0.2089,
    "ssim": 0.9978
@@ -44,46 +32,52 @@
    "ssim": 0.9972
   },
   "underwater/inside-east": {
-   "meanDeltaE": 0.8967,
+   "meanDeltaE": 0.8971,
    "badFraction": 0.0253,
    "worstPatch": 0.1989,
    "ssim": 0.9942
   },
   "underwater/inside-night": {
-   "meanDeltaE": 1.0128,
+   "meanDeltaE": 1.0131,
    "badFraction": 0.0194,
    "worstPatch": 0.2,
    "ssim": 0.9886
   },
   "underwater/inside-west": {
-   "meanDeltaE": 1.0564,
+   "meanDeltaE": 1.0567,
    "badFraction": 0.0295,
    "worstPatch": 0.2522,
    "ssim": 0.9919
   },
   "wardrobe/near-2": {
-   "meanDeltaE": 0.3663,
-   "badFraction": 0.0053,
+   "meanDeltaE": 0.3393,
+   "badFraction": 0.0045,
    "worstPatch": 0.3478,
-   "ssim": 0.9864
+   "ssim": 0.9887
   },
   "wardrobe/near-3": {
-   "meanDeltaE": 0.2862,
-   "badFraction": 0.0032,
-   "worstPatch": 0.2322,
-   "ssim": 0.9888
+   "meanDeltaE": 0.3951,
+   "badFraction": 0.0058,
+   "worstPatch": 0.2522,
+   "ssim": 0.9779
+  },
+  "wardrobe/near-4": {
+   "meanDeltaE": 0.3994,
+   "badFraction": 0.0053,
+   "worstPatch": 0.3211,
+   "ssim": 0.9833
   },
   "wardrobe/swing-left-behind": {
-   "meanDeltaE": 0.2086,
-   "badFraction": 0.0013,
+   "meanDeltaE": 0.2109,
+   "badFraction": 0.0014,
    "worstPatch": 0.2678,
-   "ssim": 0.9959
+   "ssim": 0.9955
   },
   "wardrobe/swing-left-front": {
-   "meanDeltaE": 0.2521,
-   "badFraction": 0.0022,
+   "meanDeltaE": 0.2568,
+   "badFraction": 0.0023,
    "worstPatch": 0.3644,
-   "ssim": 0.9956
+   "ssim": 0.9949
   }
  },
  "page": {
@@ -105,20 +99,8 @@
    "worstPatch": 0.3444,
    "ssim": 0.9801
   },
-  "natural/p05-above": {
-   "meanDeltaE": 0.5718,
-   "badFraction": 0.0095,
-   "worstPatch": 0.4811,
-   "ssim": 0.999
-  },
-  "natural/p15-over-water-back": {
-   "meanDeltaE": 1.73,
-   "badFraction": 0.0043,
-   "worstPatch": 0.1333,
-   "ssim": 0.9831
-  },
   "natural/p16-in-water": {
-   "meanDeltaE": 0.3709,
+   "meanDeltaE": 0.3704,
    "badFraction": 0.001,
    "worstPatch": 0.2089,
    "ssim": 0.9978
@@ -130,40 +112,52 @@
    "ssim": 0.9972
   },
   "underwater/inside-east": {
-   "meanDeltaE": 0.8967,
+   "meanDeltaE": 0.8972,
    "badFraction": 0.0253,
    "worstPatch": 0.1989,
    "ssim": 0.9942
   },
   "underwater/inside-night": {
-   "meanDeltaE": 1.0128,
+   "meanDeltaE": 1.0131,
    "badFraction": 0.0194,
    "worstPatch": 0.2,
    "ssim": 0.9886
   },
   "underwater/inside-west": {
-   "meanDeltaE": 1.0564,
+   "meanDeltaE": 1.0567,
    "badFraction": 0.0295,
    "worstPatch": 0.2522,
    "ssim": 0.9919
   },
+  "wardrobe/near-2": {
+   "meanDeltaE": 0.3392,
+   "badFraction": 0.0045,
+   "worstPatch": 0.3478,
+   "ssim": 0.9887
+  },
   "wardrobe/near-3": {
-   "meanDeltaE": 0.2862,
-   "badFraction": 0.0032,
-   "worstPatch": 0.2322,
-   "ssim": 0.9888
+   "meanDeltaE": 0.395,
+   "badFraction": 0.0058,
+   "worstPatch": 0.2522,
+   "ssim": 0.9779
+  },
+  "wardrobe/near-4": {
+   "meanDeltaE": 0.3994,
+   "badFraction": 0.0053,
+   "worstPatch": 0.3211,
+   "ssim": 0.9833
   },
   "wardrobe/swing-left-behind": {
-   "meanDeltaE": 0.2085,
-   "badFraction": 0.0013,
+   "meanDeltaE": 0.2109,
+   "badFraction": 0.0014,
    "worstPatch": 0.2678,
-   "ssim": 0.9959
+   "ssim": 0.9955
   },
   "wardrobe/swing-left-front": {
-   "meanDeltaE": 0.2521,
-   "badFraction": 0.0022,
+   "meanDeltaE": 0.2568,
+   "badFraction": 0.0023,
    "worstPatch": 0.3644,
-   "ssim": 0.9956
+   "ssim": 0.9949
   }
  }
 }
