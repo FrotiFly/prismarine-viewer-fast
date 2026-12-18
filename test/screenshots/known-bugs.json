@@ -2,58 +2,22 @@
  "about": "Views in which the viewer is known to differ from the game, and by how much (README.md, The comparison). They may be no worse. Written by `cli.ts accept`.",
  "renderer": {
   "armed-mobs/near-swing-2": {
-   "meanDeltaE": 0.5839,
-   "badFraction": 0.0097,
+   "meanDeltaE": 0.5053,
+   "badFraction": 0.0072,
    "worstPatch": 0.21,
-   "ssim": 0.9687
+   "ssim": 0.975
   },
   "armed-mobs/near-swing-4": {
-   "meanDeltaE": 0.351,
-   "badFraction": 0.006,
+   "meanDeltaE": 0.3273,
+   "badFraction": 0.0054,
    "worstPatch": 0.26,
-   "ssim": 0.9868
+   "ssim": 0.9892
   },
   "mobs-nether-sea/near-left": {
    "meanDeltaE": 0.4691,
    "badFraction": 0.0072,
    "worstPatch": 0.3444,
    "ssim": 0.9801
-  },
-  "mobs-undead/near-right": {
-   "meanDeltaE": 0.2445,
-   "badFraction": 0.0026,
-   "worstPatch": 0.31,
-   "ssim": 0.9909
-  },
-  "moving-blocks/boxes-100": {
-   "meanDeltaE": 0.202,
-   "badFraction": 0.003,
-   "worstPatch": 0.5533,
-   "ssim": 0.993
-  },
-  "moving-blocks/boxes-20": {
-   "meanDeltaE": 0.1802,
-   "badFraction": 0.0023,
-   "worstPatch": 0.5444,
-   "ssim": 0.9936
-  },
-  "moving-blocks/boxes-60": {
-   "meanDeltaE": 0.187,
-   "badFraction": 0.0025,
-   "worstPatch": 0.5333,
-   "ssim": 0.9941
-  },
-  "moving-blocks/open-above": {
-   "meanDeltaE": 0.1169,
-   "badFraction": 0.0029,
-   "worstPatch": 0.2833,
-   "ssim": 0.9951
-  },
-  "name-tags/hidden": {
-   "meanDeltaE": 0.2186,
-   "badFraction": 0.0018,
-   "worstPatch": 0.3,
-   "ssim": 0.9945
   },
   "natural/p05-above": {
    "meanDeltaE": 0.5719,
@@ -73,163 +37,73 @@
    "worstPatch": 0.2089,
    "ssim": 0.9978
   },
-  "objects/frames": {
-   "meanDeltaE": 0.2398,
-   "badFraction": 0.0015,
-   "worstPatch": 0.2322,
-   "ssim": 0.9957
-  },
-  "objects/items": {
-   "meanDeltaE": 0.1772,
-   "badFraction": 0.0027,
-   "worstPatch": 0.2611,
-   "ssim": 0.9904
-  },
-  "objects/paintings": {
-   "meanDeltaE": 0.264,
-   "badFraction": 0.0021,
-   "worstPatch": 0.33,
-   "ssim": 0.9896
-  },
   "objects/vehicles": {
-   "meanDeltaE": 0.189,
-   "badFraction": 0.0018,
-   "worstPatch": 0.4611,
-   "ssim": 0.9961
+   "meanDeltaE": 0.1562,
+   "badFraction": 0.0009,
+   "worstPatch": 0.2211,
+   "ssim": 0.9972
   },
   "underwater/inside-east": {
-   "meanDeltaE": 0.9014,
-   "badFraction": 0.0254,
+   "meanDeltaE": 0.8967,
+   "badFraction": 0.0253,
    "worstPatch": 0.1989,
-   "ssim": 0.994
+   "ssim": 0.9942
   },
   "underwater/inside-night": {
-   "meanDeltaE": 1.0141,
+   "meanDeltaE": 1.0128,
    "badFraction": 0.0194,
    "worstPatch": 0.2,
    "ssim": 0.9886
   },
   "underwater/inside-west": {
-   "meanDeltaE": 1.0565,
+   "meanDeltaE": 1.0564,
    "badFraction": 0.0295,
    "worstPatch": 0.2522,
    "ssim": 0.9919
   },
-  "wardrobe/idle-18": {
-   "meanDeltaE": 0.2027,
-   "badFraction": 0.0032,
-   "worstPatch": 0.3833,
-   "ssim": 0.997
-  },
-  "wardrobe/idle-40": {
-   "meanDeltaE": 0.2103,
-   "badFraction": 0.0032,
-   "worstPatch": 0.3833,
-   "ssim": 0.9971
-  },
   "wardrobe/near-2": {
-   "meanDeltaE": 0.3931,
-   "badFraction": 0.0062,
+   "meanDeltaE": 0.3663,
+   "badFraction": 0.0053,
    "worstPatch": 0.3478,
-   "ssim": 0.988
+   "ssim": 0.9864
   },
   "wardrobe/near-3": {
-   "meanDeltaE": 0.4183,
-   "badFraction": 0.0065,
-   "worstPatch": 0.2522,
-   "ssim": 0.9769
-  },
-  "wardrobe/near-4": {
-   "meanDeltaE": 0.4413,
-   "badFraction": 0.0064,
-   "worstPatch": 0.3211,
-   "ssim": 0.9811
-  },
-  "wardrobe/near-5": {
-   "meanDeltaE": 0.2332,
-   "badFraction": 0.0022,
-   "worstPatch": 0.3222,
-   "ssim": 0.9935
-  },
-  "wardrobe/near-7": {
-   "meanDeltaE": 0.3172,
-   "badFraction": 0.0068,
-   "worstPatch": 0.7111,
+   "meanDeltaE": 0.2862,
+   "badFraction": 0.0032,
+   "worstPatch": 0.2322,
    "ssim": 0.9888
   },
-  "wardrobe/near-8": {
-   "meanDeltaE": 0.2119,
-   "badFraction": 0.0032,
-   "worstPatch": 0.3833,
-   "ssim": 0.9971
-  },
   "wardrobe/swing-left-behind": {
-   "meanDeltaE": 0.2129,
-   "badFraction": 0.0015,
-   "worstPatch": 0.2656,
-   "ssim": 0.9952
+   "meanDeltaE": 0.2086,
+   "badFraction": 0.0013,
+   "worstPatch": 0.2678,
+   "ssim": 0.9959
   },
   "wardrobe/swing-left-front": {
-   "meanDeltaE": 0.2703,
-   "badFraction": 0.003,
-   "worstPatch": 0.3633,
-   "ssim": 0.9941
+   "meanDeltaE": 0.2521,
+   "badFraction": 0.0022,
+   "worstPatch": 0.3644,
+   "ssim": 0.9956
   }
  },
  "page": {
   "armed-mobs/near-swing-2": {
-   "meanDeltaE": 0.5839,
-   "badFraction": 0.0097,
+   "meanDeltaE": 0.5053,
+   "badFraction": 0.0072,
    "worstPatch": 0.21,
-   "ssim": 0.9687
+   "ssim": 0.975
   },
   "armed-mobs/near-swing-4": {
-   "meanDeltaE": 0.3509,
-   "badFraction": 0.006,
+   "meanDeltaE": 0.3272,
+   "badFraction": 0.0054,
    "worstPatch": 0.26,
-   "ssim": 0.9868
+   "ssim": 0.9892
   },
   "mobs-nether-sea/near-left": {
    "meanDeltaE": 0.4691,
    "badFraction": 0.0072,
    "worstPatch": 0.3444,
    "ssim": 0.9801
-  },
-  "mobs-undead/near-right": {
-   "meanDeltaE": 0.2445,
-   "badFraction": 0.0026,
-   "worstPatch": 0.31,
-   "ssim": 0.9909
-  },
-  "moving-blocks/boxes-100": {
-   "meanDeltaE": 0.202,
-   "badFraction": 0.003,
-   "worstPatch": 0.5533,
-   "ssim": 0.993
-  },
-  "moving-blocks/boxes-20": {
-   "meanDeltaE": 0.1802,
-   "badFraction": 0.0023,
-   "worstPatch": 0.5444,
-   "ssim": 0.9936
-  },
-  "moving-blocks/boxes-60": {
-   "meanDeltaE": 0.1869,
-   "badFraction": 0.0025,
-   "worstPatch": 0.5333,
-   "ssim": 0.9941
-  },
-  "moving-blocks/open-above": {
-   "meanDeltaE": 0.1169,
-   "badFraction": 0.0029,
-   "worstPatch": 0.2833,
-   "ssim": 0.9951
-  },
-  "name-tags/hidden": {
-   "meanDeltaE": 0.2186,
-   "badFraction": 0.0018,
-   "worstPatch": 0.3,
-   "ssim": 0.9945
   },
   "natural/p05-above": {
    "meanDeltaE": 0.5718,
@@ -249,107 +123,47 @@
    "worstPatch": 0.2089,
    "ssim": 0.9978
   },
-  "objects/frames": {
-   "meanDeltaE": 0.2398,
-   "badFraction": 0.0015,
-   "worstPatch": 0.2322,
-   "ssim": 0.9957
-  },
-  "objects/items": {
-   "meanDeltaE": 0.1772,
-   "badFraction": 0.0027,
-   "worstPatch": 0.2611,
-   "ssim": 0.9904
-  },
-  "objects/paintings": {
-   "meanDeltaE": 0.264,
-   "badFraction": 0.0021,
-   "worstPatch": 0.33,
-   "ssim": 0.9896
-  },
   "objects/vehicles": {
-   "meanDeltaE": 0.189,
-   "badFraction": 0.0018,
-   "worstPatch": 0.4611,
-   "ssim": 0.9961
+   "meanDeltaE": 0.1562,
+   "badFraction": 0.0009,
+   "worstPatch": 0.2211,
+   "ssim": 0.9972
   },
   "underwater/inside-east": {
-   "meanDeltaE": 0.9014,
-   "badFraction": 0.0254,
+   "meanDeltaE": 0.8967,
+   "badFraction": 0.0253,
    "worstPatch": 0.1989,
-   "ssim": 0.994
+   "ssim": 0.9942
   },
   "underwater/inside-night": {
-   "meanDeltaE": 1.0141,
+   "meanDeltaE": 1.0128,
    "badFraction": 0.0194,
    "worstPatch": 0.2,
    "ssim": 0.9886
   },
   "underwater/inside-west": {
-   "meanDeltaE": 1.0565,
+   "meanDeltaE": 1.0564,
    "badFraction": 0.0295,
    "worstPatch": 0.2522,
    "ssim": 0.9919
   },
-  "wardrobe/idle-18": {
-   "meanDeltaE": 0.2029,
-   "badFraction": 0.0032,
-   "worstPatch": 0.3833,
-   "ssim": 0.9966
-  },
-  "wardrobe/idle-40": {
-   "meanDeltaE": 0.2104,
-   "badFraction": 0.0032,
-   "worstPatch": 0.3833,
-   "ssim": 0.9967
-  },
-  "wardrobe/near-2": {
-   "meanDeltaE": 0.393,
-   "badFraction": 0.0062,
-   "worstPatch": 0.3478,
-   "ssim": 0.988
-  },
   "wardrobe/near-3": {
-   "meanDeltaE": 0.4183,
-   "badFraction": 0.0065,
-   "worstPatch": 0.2522,
-   "ssim": 0.9769
-  },
-  "wardrobe/near-4": {
-   "meanDeltaE": 0.4413,
-   "badFraction": 0.0064,
-   "worstPatch": 0.3211,
-   "ssim": 0.9811
-  },
-  "wardrobe/near-5": {
-   "meanDeltaE": 0.2331,
-   "badFraction": 0.0022,
-   "worstPatch": 0.3222,
-   "ssim": 0.9935
-  },
-  "wardrobe/near-7": {
-   "meanDeltaE": 0.3172,
-   "badFraction": 0.0068,
-   "worstPatch": 0.7111,
+   "meanDeltaE": 0.2862,
+   "badFraction": 0.0032,
+   "worstPatch": 0.2322,
    "ssim": 0.9888
   },
-  "wardrobe/near-8": {
-   "meanDeltaE": 0.2121,
-   "badFraction": 0.0032,
-   "worstPatch": 0.3833,
-   "ssim": 0.9967
-  },
   "wardrobe/swing-left-behind": {
-   "meanDeltaE": 0.2108,
-   "badFraction": 0.0014,
-   "worstPatch": 0.2656,
-   "ssim": 0.9955
+   "meanDeltaE": 0.2085,
+   "badFraction": 0.0013,
+   "worstPatch": 0.2678,
+   "ssim": 0.9959
   },
   "wardrobe/swing-left-front": {
-   "meanDeltaE": 0.2657,
-   "badFraction": 0.0029,
-   "worstPatch": 0.3633,
-   "ssim": 0.9948
+   "meanDeltaE": 0.2521,
+   "badFraction": 0.0022,
+   "worstPatch": 0.3644,
+   "ssim": 0.9956
   }
  }
 }
