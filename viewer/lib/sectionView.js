@@ -123,7 +123,7 @@ class SectionView {
 
   // The name of the biome of a block of the section itself
   biomeAt (x, y, z) {
-    if (this.world.biomeOf) return this.world.biomeOf(this.columns[4], x, this.sy + y, z).name
+    if (this.world.biomeAtBlock) return this.world.biomeAtBlock(this.sx + x, this.sy + y, this.sz + z, this.columns[4]).name
     return this.blocks[index(x, y, z)].biome.name
   }
 }

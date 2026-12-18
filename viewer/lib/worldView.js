@@ -1,4 +1,5 @@
 const { spiral, ViewArea, chunkPos, checkedViewDistance } = require('./simpleUtils')
+const { hashedSeedOf } = require('./biomeZoom')
 const { Vec3 } = require('vec3')
 const EventEmitter = require('events')
 const { isBlockEntity } = require('./blockEntities')
@@ -329,12 +330,19 @@ class WorldView extends EventEmitter {
         // (viewer/lib/blockAnimations.js)
         block_action: ({ location, byte1, byte2 }) => {
           worldView.emitter.emit('blockAction', { pos: { x: location.x, y: location.y, z: location.z }, action: byte1, param: byte2 })
-        }
+        },
+        // the hash of the world's seed, which the borders between biomes are drawn by (biomeZoom.js); again with
+        // every dimension the bot comes into
+        login: (packet) => worldView.seedFrom(bot, packet),
+        respawn: (packet) => worldView.seedFrom(bot, packet)
       }
       for (const [name, listener] of Object.entries(packets)) bot._client.on(name, listener)
     }
 
     if (this.options.self) this.listenToSelf(bot, send)
+    // (the login came before the viewer did: what was caught of it, or what the caller was told)
+    const seed = hashedSeedOf(this.options.biomeSeed ?? bot.viewerBiomeSeed)
+    if (seed !== undefined) this.emitter.emit('biomeSeed', { hashedSeed: String(seed) })
 
     for (const id in bot.entities) {
       const e = bot.entities[id]
@@ -403,6 +411,13 @@ class WorldView extends EventEmitter {
     const column = await this.world.getColumnAt(pos)
     if (!column || !this.loadedChunks[key] || this.worldGeneration !== generation) return
     this.emitter.emit('lightUpdate', { x: pos.x, z: pos.z, chunk: column.toJson(), sections })
+  }
+
+  seedFrom (bot, packet) {
+    const seed = hashedSeedOf(packet.worldState?.hashedSeed ?? packet.hashedSeed)
+    if (seed === undefined) return
+    bot.viewerBiomeSeed = seed
+    this.emitter.emit('biomeSeed', { hashedSeed: String(seed) })
   }
 
   removeListenersFromBot (bot) {

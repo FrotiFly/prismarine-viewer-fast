@@ -20,6 +20,7 @@ let blocksStates = null
 let world = null
 let smoothLighting = true
 let biomeColors = null
+let biomeSeed
 let textureAlpha = null
 let hideUnseen = false
 
@@ -109,12 +110,16 @@ self.onmessage = ({ data }) => {
     world = new World(data.version)
     world.smoothLighting = smoothLighting
     world.biomeColors = biomeColors
+    world.setBiomeZoomSeed(biomeSeed)
     world.textureAlpha = textureAlpha
     world.hideUnseen = hideUnseen
   } else if (data.type === 'textureAlpha') {
     // which cells of the atlas hold partly transparent pixels (their faces are blended, not cut out)
     textureAlpha = data.grid
     if (world) world.textureAlpha = textureAlpha
+  } else if (data.type === 'biomeSeed') {
+    biomeSeed = data.hashedSeed
+    if (world) world.setBiomeZoomSeed(biomeSeed)
   } else if (data.type === 'biomeColors') {
     // the colours each biome gives grass, leaves and water (biomes.js), from the game's biome files
     biomeColors = data.table

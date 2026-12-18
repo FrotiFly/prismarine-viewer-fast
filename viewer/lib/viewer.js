@@ -208,6 +208,13 @@ class Viewer {
     this.camera.rotation.set(pitch, yaw, 0, 'ZYX')
   }
 
+  // The hash of the world's seed, which the login packet carries: biomes then meet as in the game (biomeZoom.js)
+  setBiomeZoomSeed (hashedSeed) {
+    this.biomeZoomSeed = hashedSeed
+    this.world.setBiomeZoomSeed(hashedSeed)
+    if (this.localWorld) this.localWorld.setBiomeZoomSeed(hashedSeed)
+  }
+
   // Keep a copy of the world in the viewer itself, fed by the same events that feed the mesher. With it
   // the viewer needs nothing more from where the bot runs than plain events: it finds block entities,
   // relights around block changes, lights entities and places rain from its own copy. For a viewer in
@@ -217,6 +224,7 @@ class Viewer {
     const { World } = require('./world')
     const { isBlockEntity } = require('./blockEntities')
     const world = new World(this.version)
+    world.setBiomeZoomSeed(this.biomeZoomSeed)
     this.localWorld = world
     this.relightQueue = new Map()
     this.lightSource = {
@@ -330,6 +338,8 @@ class Viewer {
     emitter.on('primitive', (p) => {
       this.updatePrimitive(p)
     })
+
+    emitter.on('biomeSeed', ({ hashedSeed }) => this.setBiomeZoomSeed(hashedSeed))
 
     emitter.on('loadChunk', ({ x, z, chunk }) => {
       this.addColumn(x, z, chunk)

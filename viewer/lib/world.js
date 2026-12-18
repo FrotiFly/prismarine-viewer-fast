@@ -3,6 +3,7 @@ const { precipitationKind } = require('./precipitation.core')
 const Chunks = require('prismarine-chunk')
 const Blocks = require('prismarine-block')
 const { lightEmission } = require('./lightEmission')
+const { biomeZoom } = require('./biomeZoom')
 const mcData = require('minecraft-data')
 const { Vec3 } = require('vec3')
 
@@ -132,9 +133,7 @@ class World {
     const bz = Math.floor(z)
     const column = this.columnAt(bx, bz)
     if (!column) return undefined
-    const minY = column.minY ?? 0
-    const by = Math.min(minY + (column.worldHeight ?? 256) - 1, Math.max(minY, Math.floor(y)))
-    return this.biomeCache[column.getBiome(new Vec3(bx & 15, by, bz & 15))]?.name
+    return this.biomeAtBlock(bx, Math.floor(y), bz, column)?.name
   }
 
   // Whether a point is in water: in a water block below its surface, or in a waterlogged block (the
@@ -213,7 +212,7 @@ class World {
       const block = this.blocksByStateId[stateId]
       if (block && (block.boundingBox === 'block' || block.name === 'water' || block.name === 'lava')) { top = y + 1; break }
     }
-    const biome = this.biomeCache[column.getBiome(new Vec3(lx, Math.max(minY, top - 1), lz))]
+    const biome = this.biomeAtBlock(x, Math.max(minY, top - 1), z, column)
     const result = { top, kind: precipitationKind(biome) }
     this.columnTops[key] = result
     return result
@@ -382,6 +381,23 @@ class World {
   }
 
   // The biome of a place in a column (x and z within it)
+  // The hash of the world's seed (the login packet's hashedSeed): borders between biomes then go as the game's
+  // client draws them (biomeZoom.js); without it, by the cells of four the chunk keeps
+  setBiomeZoomSeed (hashedSeed) {
+    this.zoom = hashedSeed === undefined || hashedSeed === null ? null : biomeZoom(hashedSeed)
+  }
+
+  // The biome of a block, wherever in the world (`hint`: its column, where it is already at hand)
+  biomeAtBlock (x, y, z, hint) {
+    let [bx, by, bz] = [x, y, z]
+    if (this.zoom) [bx, by, bz] = this.zoom(x, y, z).map(quarter => quarter * 4)
+    const column = this.columnAt(bx, bz) ?? hint ?? this.columnAt(x, z)
+    if (!column) return this.biomeCache[1]
+    const minY = column.minY ?? 0
+    by = Math.min(minY + (column.worldHeight ?? 256) - 1, Math.max(minY, by))
+    return this.biomeCache[column.getBiome(new Vec3(bx & 15, by, bz & 15))] ?? this.biomeCache[1]
+  }
+
   biomeOf (column, x, y, z) {
     return this.biomeCache[column.getBiome(new Vec3(x, y, z))] ?? this.biomeCache[1]
   }

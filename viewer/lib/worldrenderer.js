@@ -416,6 +416,11 @@ class WorldRenderer {
 
   // The colours each biome gives grass, leaves and water: a table from biomes.js's biomeTable(). Without
   // one the mesher falls back on the tints of older game data. Set it before columns are added.
+  // The hash of the world's seed, by which the borders between biomes go (World.setBiomeZoomSeed)
+  setBiomeZoomSeed (hashedSeed) {
+    for (const worker of this.workers) worker.postMessage({ type: 'biomeSeed', hashedSeed: hashedSeed === undefined ? undefined : String(hashedSeed) })
+  }
+
   setBiomeColors (table) {
     this.biomeColors = table
     for (const worker of this.workers) worker.postMessage({ type: 'biomeColors', table })
