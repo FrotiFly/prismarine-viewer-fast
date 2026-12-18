@@ -1,5 +1,6 @@
 const THREE = require('three')
 const { gameItemDisplay, gameItemMesh, gameItemPose, texturePath: gameTexturePath } = require('../gameModels')
+const { javaRandom } = require('../blockRandom')
 const { loadTexture, loadPixels, loadJSON } = globalThis.isElectron ? require('../utils.electron.js') : require('../utils')
 
 // Ground display of the two item model parents: item/generated is the sprite at half scale extruded one
@@ -153,7 +154,40 @@ function blockAtlas (version, cb) {
  * have loaded; an item the index has no usable texture for gets `fallback()` instead. Disposing the group
  * frees what it created and drops any load still in flight.
  */
-function getItemMesh (itemName, version, fallback, display = 'ground', { dye } = {}) {
+// ItemEntityRenderer.submitMultipleFromCount: a stack on the ground shows as a few copies (ItemClusterRenderState:
+// two of up to 16, three of up to 32, four of up to 48, five of more), at places its item's number decides. Where,
+// from the first, each lies ([x, y, z] in the item's own space): scattered for a model of some depth, stacked for
+// a flat one.
+function clusterOffsets (count, seed, depth) {
+  const copies = count <= 1 ? 1 : count <= 16 ? 2 : count <= 32 ? 3 : count <= 48 ? 4 : 5
+  const random = javaRandom(BigInt(seed))
+  const across = (scale) => (Math.fround(random.nextFloat()) * 2 - 1) * scale
+  if (depth > 0.0625) return [[0, 0, 0], ...Array.from({ length: copies - 1 }, () => [across(0.15), across(0.15), across(0.15)])]
+  const step = depth * 1.5
+  const back = -(step * (copies - 1) / 2)
+  return Array.from({ length: copies }, (_, i) => i === 0 ? [0, 0, back] : [across(0.075), across(0.075), back + step * i])
+}
+
+// Lay out copies of what a pivot holds (`made`) as a stack of `count` lies
+function cluster (pivot, made, count, seed) {
+  if (!(count > 1) || seed === undefined) return
+  const box = new THREE.Box3()
+  made.traverse(part => {
+    if (!part.geometry) return
+    part.geometry.computeBoundingBox()
+    box.union(part.geometry.boundingBox)
+  })
+  pivot.remove(made)
+  clusterOffsets(count, seed, box.isEmpty() ? 0 : box.max.z - box.min.z).forEach((offset, i) => {
+    const place = new THREE.Group()
+    place.position.set(...offset)
+    // (the copies share the first's geometry and materials, which it disposes of)
+    place.add(i === 0 ? made : made.clone())
+    pivot.add(place)
+  })
+}
+
+function getItemMesh (itemName, version, fallback, display = 'ground', { dye, count, seed } = {}) {
   const group = new THREE.Object3D()
   const pivot = new THREE.Object3D()
   group.add(pivot)
@@ -193,6 +227,7 @@ function getItemMesh (itemName, version, fallback, display = 'ground', { dye } =
   if (model) {
     attach(pivot, model)
     rest()
+    cluster(pivot, model, count, seed)
     return group
   }
   const pose = gameItemPose(itemName, display)
@@ -293,4 +328,4 @@ function animateItem (mesh, ticks, still = false) {
   item.pivot.rotation.y = age / 20 + offset
 }
 
-module.exports = { getItemMesh, animateItem, blockItemModel, blockItemGeometry }
+module.exports = { clusterOffsets, getItemMesh, animateItem, blockItemModel, blockItemGeometry }

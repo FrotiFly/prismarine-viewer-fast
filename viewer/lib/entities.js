@@ -186,6 +186,18 @@ function applyLook (mesh, entity) {
       if (colour) material.userData.tint = colour
     })
   }
+  // ExperienceOrbRenderer: the orb's picture is one of eleven, by how much it is worth (ExperienceOrb.getIcon); the
+  // file's is the first
+  if (entity.name === 'experience_orb' && typeof meta.value === 'number' && mesh.orbIcon !== orbIcon(meta.value)) {
+    const shift = [(orbIcon(meta.value) % 4 - (mesh.orbIcon ?? 0) % 4) * 0.25, (Math.floor(orbIcon(meta.value) / 4) - Math.floor((mesh.orbIcon ?? 0) / 4)) * 0.25]
+    mesh.orbIcon = orbIcon(meta.value)
+    mesh.traverse(({ geometry }) => {
+      const uv = geometry?.attributes.uv
+      if (!uv) return
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) + shift[0], uv.getY(i) + shift[1])
+      uv.needsUpdate = true
+    })
+  }
   // PhantomRenderer.scale
   if (entity.name === 'phantom') mesh.children[0].scale.setScalar(1 + 0.15 * (meta.size ?? 0))
   if (entity.name === 'armor_stand') {
@@ -237,7 +249,7 @@ function defaultSkinPath (entity, version) {
 
 function getEntityMesh (entity, scene, version) {
   // A dropped item is its own item's model, and the stack only arrives after the spawn.
-  if (entity.itemName) return getItemMesh(entity.itemName, version, () => missingModel(entity))
+  if (entity.itemName) return getItemMesh(entity.itemName, version, () => missingModel(entity), 'ground', { count: entity.itemCount, seed: entity.itemId })
   if (entity.name === 'item') return null
   // The game's own model where the game's models have been loaded
   const key = modelKey(entity)
@@ -356,6 +368,12 @@ function shivers (name, meta, piglinsZombify) {
   return zombieArmMobs.has(name) && !!meta.drowned_conversion
 }
 
+const ORB_STEPS = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3]
+function orbIcon (value) {
+  const step = ORB_STEPS.findIndex(least => value >= least)
+  return step < 0 ? 0 : 10 - step
+}
+
 class Entities {
   constructor (scene) {
     this.scene = scene
@@ -450,7 +468,7 @@ class Entities {
       const top = crouching ? 1.5 - 0.125 : gameEntity(mesh.modelKey)?.tag ?? record.height ?? 1.8
       tag.position.set(mesh.position.x, mesh.position.y + tagHeight(top), mesh.position.z)
       tag.face(camera)
-      if (!this.nameTags || isInvisible(record.meta) || mesh.visible === false) tag.visible = false
+      if ((!this.nameTags && !tag.content.team) || isInvisible(record.meta) || mesh.visible === false) tag.visible = false
     }
   }
 
@@ -606,6 +624,10 @@ class Entities {
       const pitch = record.pitch ?? 0
       if (Math.abs(pitch) > 1) e.rotation.set(-Math.sign(pitch) * Math.PI / 2, Math.PI, 0)
       else e.rotation.set(0, record.yaw ?? 0, 0)
+    } else if (record?.name === 'armor_stand' && entity.yaw !== undefined) {
+      // (its base plate keeps to the world: ArmorStandModel.setupAnim turns it back by the stand's yaw)
+      e.rotation.y = entity.yaw
+      rotateGameModelPart(e, 'base_plate', [0, -(Math.PI - entity.yaw) * 180 / Math.PI, 0])
     } else if (record?.name === 'shulker') {
       // (a shulker's body never turns: Shulker.recreateFromPacket)
       e.rotation.y = Math.PI

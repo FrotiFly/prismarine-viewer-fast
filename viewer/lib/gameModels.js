@@ -28,6 +28,9 @@ const WALK_CYCLE = 2 * Math.PI / 0.6662
 
 // Render types that are not surfaces of the entity: the boat's mask that keeps water out of it, effects
 // drawn with shaders of their own
+// The render types whose pipelines light the back of a face by its normal turned round (RenderPipelines:
+// PER_FACE_LIGHTING)
+const PER_FACE_LIGHTING = /^(armor_cutout_no_cull|armor_decal_cutout_no_cull|armor_translucent|entity_cutout|entity_cutout_z_offset|entity_cutout_dissolve|entity_translucent|entity_translucent_emissive)$/
 const SKIPPED_RENDER_TYPES = /^(water_mask|breeze_wind|beacon_beam|end_portal|end_gateway|energy_swirl)/
 
 // What this reads of the file (ModelDumper's FORMAT): an older file still gives the models themselves, but
@@ -156,6 +159,7 @@ function layerMaterial (version, renderType, cull, texture, tint, owned, overlay
     side: cull ? THREE.FrontSide : THREE.DoubleSide
   }
   const material = bright ? new THREE.MeshBasicMaterial(options) : new THREE.MeshLambertMaterial(options)
+  if (PER_FACE_LIGHTING.test(renderType)) material.defines = { MC_PER_FACE: '' }
   if (/^eyes/.test(renderType)) {
     material.blending = THREE.AdditiveBlending
     material.depthWrite = false
@@ -256,14 +260,16 @@ function quadsGeometry (quads) {
       position.push(quads[v], quads[v + 1], quads[v + 2])
       uv.push(quads[v + 3], quads[v + 4])
       normal.push(quads[v + 5], quads[v + 6], quads[v + 7])
-      color.push(quads[v + 8], quads[v + 9], quads[v + 10])
+      color.push(quads[v + 8], quads[v + 9], quads[v + 10], quads[v + 11])
     }
   }
+  // (an experience orb is drawn half see-through by its vertices' alpha; most quads have none)
+  const alpha = color.some((value, i) => i % 4 === 3 && value < 1)
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3))
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(color, 3))
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(alpha ? color : color.filter((_, i) => i % 4 !== 3), alpha ? 4 : 3))
   return geometry
 }
 

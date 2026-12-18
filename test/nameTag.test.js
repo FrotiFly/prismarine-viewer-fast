@@ -54,7 +54,7 @@ describe('what a name tag says', () => {
 
   test('a player\'s name in their team\'s prefix and colour', () => {
     const bot = { registry, username: 'me', teamMap: { Oda: { team: 'reds', color: 'red', prefix: message({ text: '[Red] ', color: 'gray' }), suffix: message({ text: '' }), nameTagVisibility: 'always' } } }
-    expect(entityNameTag(bot, { username: 'Oda' })).toEqual({ text: [{ text: '[Red] ', color: 0xaaaaaa }, { text: 'Oda', color: 0xff5555 }] })
+    expect(entityNameTag(bot, { username: 'Oda' })).toEqual({ text: [{ text: '[Red] ', color: 0xaaaaaa }, { text: 'Oda', color: 0xff5555 }], team: true })
     expect(entityNameTag(bot, { username: 'Mia' })).toEqual({ text: [{ text: 'Mia' }] })
   })
 

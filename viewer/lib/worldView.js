@@ -29,24 +29,22 @@ function defaultSkin (uuid) {
   return { skinModel: index < 9 ? 'slim' : undefined, defaultSkin: DEFAULT_SKINS[index % 9] }
 }
 
-// A dropped item's stack lives in the entity's metadata, keyed by the raw metadata index.
-function droppedItemName (registry, entity) {
-  if (entity.name !== 'item' || !entity.metadata) return undefined
+// What lies on the ground as a dropped item: { itemName, itemCount, itemId } (its number, which picks where the
+// copies of a stack lie), or {}
+function droppedItem (registry, entity) {
+  if (entity.name !== 'item' || !entity.metadata) return {}
   const keys = registry.entitiesByName?.item?.metadataKeys
   const slots = keys ? [entity.metadata[keys.indexOf('item')]] : Object.values(entity.metadata)
-  for (const slot of slots) {
-    if (!slot || typeof slot !== 'object') continue
-    if (slot.present === false || slot.itemCount === 0) continue
-    const id = slot.itemId ?? slot.blockId
-    if (id === undefined || id < 0) continue
-    return registry.items[id]?.name
-  }
+  const slot = slots.find(slot => slot && typeof slot === 'object' && slot.present !== false && slot.itemCount !== 0 && (slot.itemId ?? slot.blockId) >= 0)
+  if (!slot) return {}
+  const id = slot.itemId ?? slot.blockId
+  return { itemName: registry.items[id]?.name, itemCount: slot.itemCount ?? 1, itemId: id }
 }
 
 // The entity metadata that decides how an entity is drawn, by the names minecraft-data gives the keys
 // (gameModels.js picks the model from them)
 const LOOK_KEYS = new Set(['shared_flags', 'pose', 'living_entity_flags', 'mob_flags', 'player_main_hand', 'player_mode_customisation', 'baby', 'wool', 'villager_data', 'variant', 'type_variant', 'type', 'client_flags', 'head_pose', 'body_pose',
-  'left_arm_pose', 'right_arm_pose', 'left_leg_pose', 'right_leg_pose', 'rotation', 'painting_variant', 'size',
+  'left_arm_pose', 'right_arm_pose', 'left_leg_pose', 'right_leg_pose', 'rotation', 'painting_variant', 'size', 'value',
   'puff_state', 'color', 'immune_to_zombification', 'drowned_conversion'])
 
 // { meta: { key: value }, frameItem } for an entity: its look-deciding metadata and, for an item frame,
@@ -108,6 +106,8 @@ function entityNameTag (bot, entity) {
     const color = textColor(typeof team?.color === 'object' ? team.color?.name : team?.color)
     const style = color === undefined ? {} : { color }
     const tag = { text: [...componentRuns(json(team?.prefix), style), { text: entity.username, ...style }, ...componentRuns(json(team?.suffix), style)] }
+    // (LivingEntityRenderer.shouldShowName: the name of someone on a team shows whatever the HUD does)
+    if (team) tag.team = true
     const score = bot.scoreboard?.belowName
     if (score) {
       const value = score.itemsMap?.[entity.username]?.value ?? 0
@@ -138,7 +138,7 @@ function showsName (team, mine) {
 
 // Everything a viewer is told of an entity when it first sees it
 function entityDescription (bot, e) {
-  return { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...entityLook(bot.registry, e), equipment: e === bot.entity ? ownEquipment(bot) : entityEquipment(bot.registry, e), nameTag: entityNameTag(bot, e), ...playerSkin(bot, e) }
+  return { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, ...droppedItem(bot.registry, e), ...entityLook(bot.registry, e), equipment: e === bot.entity ? ownEquipment(bot) : entityEquipment(bot.registry, e), nameTag: entityNameTag(bot, e), ...playerSkin(bot, e) }
 }
 
 // The bot's own equipment: the server does not send a player what it wears itself, it is in its inventory
@@ -215,8 +215,8 @@ class WorldView extends EventEmitter {
         send(entityDescription(bot, e))
       },
       entityUpdate: function (e) {
-        const itemName = droppedItemName(bot.registry, e)
-        if (itemName !== undefined) worldView.emitter.emit('entity', { id: e.id, pos: e.position, itemName })
+        const { itemName, itemCount, itemId } = droppedItem(bot.registry, e)
+        if (itemName !== undefined) worldView.emitter.emit('entity', { id: e.id, pos: e.position, itemName, itemCount, itemId })
         else if (!hidden(e) && e.name !== 'item') {
           // (metadata arrives after the spawn, and changes: a sheep is shorn, a frame is given an item)
           const look = entityLook(bot.registry, e)

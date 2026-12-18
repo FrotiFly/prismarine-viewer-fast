@@ -63,3 +63,19 @@ describe('what an entity looks like, by its metadata', () => {
     expect(gameModelKey('zombie', { mob_flags: 4 }, shovel)).toBe('zombie#aggressive')
   })
 })
+
+describe('what lies about', () => {
+  const { clusterOffsets } = require('../viewer/lib/entity/Item')
+  test('a stack shows as a few copies, scattered or stacked by its depth (ItemEntityRenderer)', () => {
+    expect(clusterOffsets(1, 35, 1)).toHaveLength(1)
+    expect(clusterOffsets(16, 35, 1)).toHaveLength(2)
+    expect(clusterOffsets(32, 35, 1)).toHaveLength(3)
+    expect(clusterOffsets(64, 35, 1)).toHaveLength(5)
+    const scattered = clusterOffsets(32, 35, 1)
+    expect(scattered[0]).toEqual([0, 0, 0])
+    for (const offset of scattered.slice(1)) for (const axis of offset) expect(Math.abs(axis)).toBeLessThanOrEqual(0.15)
+    expect(clusterOffsets(32, 35, 1)).toEqual(scattered) // the same for the same item
+    const flat = clusterOffsets(32, 35, 1 / 16)
+    expect(flat.map(([, , z]) => z)).toEqual([-3 / 32, 0, 3 / 32])
+  })
+})

@@ -63,7 +63,7 @@ class Viewer {
   // textures at that tick instead of running them on the clock (0: their first frame).
   // `flat`: the world is superflat (its fog does not darken towards the bottom of the world);
   // `waterVision`: 0..1, how far the eyes have adapted under water (the game takes 30 s to reach 1);
-  // `smoothLighting: false` is the game's Smooth Lighting: Off; `nameTags: false` hides players' names,
+  // `smoothLighting: false` is the game's Smooth Lighting: Off; `nameTags: false` hides the names of players on no team,
   // as the game does with the HUD hidden.
   // `weatherTicks`: the tick the rain and the snow stand at (default: `gameTime`, so they fall as it advances).
   // `hold`: with `animationTicks`, the moment everything that moves is held at: { age, attack, hurt, walk, ... }
