@@ -79,6 +79,8 @@ export interface View {
   clouds?: "fast";
   /** The moment animations are held at; absent: everything at rest. */
   hold?: Hold;
+  /** The dimension the view is in: absent for the overworld. */
+  dimension?: "the_nether" | "the_end";
 }
 
 /** The world a view is of, and so which kind of server serves it (session.ts). */

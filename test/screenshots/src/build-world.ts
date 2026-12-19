@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WORK, WORLD_DIR } from "./paths.js";
-import { SCENE_REACH } from "./scene.js";
+import { inDimension, SCENE_REACH, type Dimension } from "./scene.js";
 import { buildScene, SCENES } from "./scenes/index.js";
 import { isCommandError, openSession, saveWorld, sleep, type Session } from "./session.js";
 import { STILL_WORLD_RULES } from "./stage.js";
@@ -47,10 +47,10 @@ export function worldIsCurrent(): boolean {
 }
 
 /** Keep the chunks of a scene loaded, and wait until they are. */
-async function loadScene(session: Session, origin: readonly [number, number, number], load: boolean): Promise<void> {
+async function loadScene(session: Session, origin: readonly [number, number, number], load: boolean, dimension?: Dimension): Promise<void> {
   const reach = SCENE_REACH + 8;
   const box = `${origin[0] - reach} ${origin[2] - reach} ${origin[0] + reach} ${origin[2] + reach}`;
-  await session.rcon.send(`forceload ${load ? "add" : "remove"} ${box}`, { timeoutMs: 60_000 });
+  await session.rcon.send(inDimension(dimension, `forceload ${load ? "add" : "remove"} ${box}`), { timeoutMs: 60_000 });
   if (!load) {
     return;
   }
@@ -60,7 +60,7 @@ async function loadScene(session: Session, origin: readonly [number, number, num
       [origin[0] + reach, origin[2] + reach],
       [origin[0], origin[2]],
     ];
-    const answers = await Promise.all(corners.map(([x, z]) => session.rcon.send(`execute if loaded ${x} ${origin[1]} ${z}`)));
+    const answers = await Promise.all(corners.map(([x, z]) => session.rcon.send(`execute in minecraft:${dimension ?? "overworld"} if loaded ${x} ${origin[1]} ${z}`)));
     if (answers.every((answer) => /passed/i.test(answer))) {
       return;
     }
@@ -84,14 +84,15 @@ export async function buildWorld(): Promise<void> {
     await session.command("weather clear");
     for (let index = 0; index < SCENES.length; index++) {
       const builder = buildScene(index);
-      await loadScene(session, builder.origin, true);
+      const dimension = builder.scene.dimension;
+      await loadScene(session, builder.origin, true, dimension);
       for (const command of builder.commands) {
-        const answer = await session.rcon.send(command, { timeoutMs: 60_000 });
+        const answer = await session.rcon.send(dimension === undefined ? command : inDimension(dimension, command), { timeoutMs: 60_000 });
         if (isCommandError(answer) && !/No blocks were filled/.test(answer)) {
           problems.push(`${builder.scene.name}: ${command}\n    -> ${answer}`);
         }
       }
-      await loadScene(session, builder.origin, false);
+      await loadScene(session, builder.origin, false, dimension);
       console.log(`built ${builder.scene.name} (${builder.commands.length} commands, ${builder.views.length} views)`);
     }
     if (problems.length > 0) {

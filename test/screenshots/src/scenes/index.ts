@@ -1,12 +1,13 @@
 /** Every scene, where each stands, and the manifest they make. */
 import { loadNaturalViews } from "../natural.js";
 import { CLIENT_OPTIONS, ENTITY_RANGE, type Manifest, type View } from "../manifest.js";
-import { LARGE_SIZE, SceneBuilder, sceneOrigin, type Scene } from "../scene.js";
+import { DIMENSION_GROUND_Y, LARGE_SIZE, SceneBuilder, sceneOrigin, type Scene } from "../scene.js";
 import { BLOCK_SCENES } from "./blocks.js";
+import { DIMENSION_SCENES } from "./dimensions.js";
 import { actorsAt, WORLD_SCENES } from "./world.js";
 
 /** The scenes in grid order. Append new ones: a scene's place in the list is its place in the world. */
-export const SCENES: Scene[] = [...BLOCK_SCENES, ...WORLD_SCENES];
+export const SCENES: Scene[] = [...BLOCK_SCENES, ...WORLD_SCENES, ...DIMENSION_SCENES];
 
 /** A calibration copy is turned by this much: about half a pixel at 640x360. */
 const JITTER = { yaw: 0.08, pitch: 0.05 };
@@ -19,7 +20,8 @@ export function buildScene(index: number): SceneBuilder {
   if (scene === undefined) {
     throw new Error(`no scene ${index}`);
   }
-  const builder = new SceneBuilder(scene, sceneOrigin(index));
+  const origin = sceneOrigin(index);
+  const builder = new SceneBuilder(scene, scene.dimension === undefined ? origin : [origin[0], DIMENSION_GROUND_Y, origin[2]]);
   if (scene.biome !== undefined) {
     builder.biome(scene.biome);
   }

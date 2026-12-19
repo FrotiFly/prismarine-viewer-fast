@@ -8,7 +8,7 @@
  */
 import { ENTITY_RANGE, type Actor, type Manifest, type View, type Weather } from "./manifest.js";
 import { sleep, type Session } from "./session.js";
-import { byteAngle } from "./scene.js";
+import { byteAngle, inDimension } from "./scene.js";
 
 /** The height of a player's eyes above their feet (`Avatar.DEFAULT_EYE_HEIGHT`). */
 export const EYE_HEIGHT = 1.62;
@@ -102,7 +102,7 @@ export class Stage {
       await this.setWeather(view.weather);
     }
     await this.session.command(`time set ${view.time}`);
-    await this.session.command(`tp ${this.camera} ${coordinate(view.x)} ${coordinate(view.y - EYE_HEIGHT)} ${coordinate(view.z)} ${view.yaw} ${view.pitch}`);
+    await this.session.command(inDimension(view.dimension, `tp ${this.camera} ${coordinate(view.x)} ${coordinate(view.y - EYE_HEIGHT)} ${coordinate(view.z)} ${view.yaw} ${view.pitch}`));
     return view.world === "natural" ? { ...view, entities: await this.entitiesNear(view) } : view;
   }
 
@@ -132,7 +132,7 @@ export class Stage {
 
   private async setWeather(weather: Weather): Promise<void> {
     const lobby = this.lobby;
-    await this.session.command(`tp ${this.camera} ${coordinate(lobby.x)} ${coordinate(lobby.y)} ${coordinate(lobby.z)} 0 0`);
+    await this.session.command(inDimension(undefined, `tp ${this.camera} ${coordinate(lobby.x)} ${coordinate(lobby.y)} ${coordinate(lobby.z)} 0 0`));
     await this.session.command("tick unfreeze");
     await this.session.command(`weather ${weather}`);
     await sleep(WEATHER_SETTLE_MS);

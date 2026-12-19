@@ -98,6 +98,8 @@ The options the client actually had are saved with the references (`references/m
 `world` starts a server on a new superflat world, freezes its ticks, runs every scene's commands and
 saves the world under `work/world`; every server for the scenes then starts from a copy of that, so the
 client and the viewer see the same bytes. Scenes stand 192 blocks apart, out of sight of each other.
+A scene may stand in the nether or the end (`Scene.dimension`, `src/scenes/dimensions.ts`): its commands
+run there, at y 64, inside walls of its own, and the camera is sent there for its views.
 
 A capture freezes the ticks before anyone joins (`tick freeze`, with `advance_time`, `advance_weather`,
 `random_tick_speed 0` and `spawn_mobs false` saved in the world). Mobs are summoned without AI. For a

@@ -183,6 +183,7 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
     viewDistance: manifest.viewer.viewDistance,
     timeline: readData("timeline/day.json"),
     dimension: readData("dimension_type/overworld.json"),
+    dimensions: Object.fromEntries(["overworld", "the_nether", "the_end"].map((name) => [name, readData(`dimension_type/${name}.json`)])),
     biomes: readBiomes(),
     // The game's own entity and block entity models, if they have been dumped (`models`); VIEWER_MODELS=0 leaves them out.
     models: process.env.VIEWER_MODELS !== "0" && existsSync(GAME_MODELS) ? GAME_MODELS : undefined,
@@ -230,7 +231,9 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
       environment: {
         // the conditions of the reference screenshots (manifest.clientOptions): a superflat world, the
         // HUD hidden, eyes adapted under water
-        flat: view.world !== "natural",
+        flat: view.world !== "natural" && view.dimension === undefined,
+        // (the dimension the bot is in: its sky, fog and light)
+        dimensionName: bot.game.dimension,
         nameTags: view.hold?.names === true,
         hold: view.hold,
         waterVision: 1,

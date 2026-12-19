@@ -50,7 +50,20 @@ export interface Scene {
    * built again (`staleReferences`).
    */
   unrepeatable?: boolean;
+  /** The dimension it is built in: absent for the overworld. Its ground is then at `DIMENSION_GROUND_Y`. */
+  dimension?: Dimension;
   build(builder: SceneBuilder): void;
+}
+
+/** A dimension other than the overworld, as a command names it after `minecraft:`. */
+export type Dimension = "the_nether" | "the_end";
+
+/** Where a scene's ground is in the nether or the end, whose worlds begin at y 0. */
+export const DIMENSION_GROUND_Y = 64;
+
+/** A command run in a dimension (the overworld when none is named). */
+export function inDimension(dimension: Dimension | undefined, command: string): string {
+  return `execute in minecraft:${dimension ?? "overworld"} run ${command}`;
 }
 
 /** The world origin of the scene at an index of the grid. */
@@ -180,6 +193,7 @@ export class SceneBuilder {
       tags: [...new Set(tags)],
       ...(options.clouds === undefined ? {} : { clouds: options.clouds }),
       ...(options.hold === undefined ? {} : { hold: options.hold }),
+      ...(this.scene.dimension === undefined ? {} : { dimension: this.scene.dimension }),
     });
   }
 

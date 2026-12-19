@@ -8,7 +8,7 @@ import { EventEmitter } from "node:events";
 
 /** What is sent to the renderer process. */
 export type RendererRequest =
-  | { type: "init"; version: string; width: number; height: number; viewDistance: number; timeline: unknown; dimension: unknown; biomes?: Record<string, unknown> | undefined; models?: string | undefined }
+  | { type: "init"; version: string; width: number; height: number; viewDistance: number; timeline: unknown; dimension: unknown; dimensions?: Record<string, unknown>; biomes?: Record<string, unknown> | undefined; models?: string | undefined }
   | { type: "events"; events: WorldEvent[]; at: number }
   | {
       type: "frame";
