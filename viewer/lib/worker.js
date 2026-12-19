@@ -21,6 +21,7 @@ let world = null
 let smoothLighting = true
 let biomeColors = null
 let biomeSeed
+let cardinalLight = 'default'
 let textureAlpha = null
 let hideUnseen = false
 
@@ -111,6 +112,7 @@ self.onmessage = ({ data }) => {
     world.smoothLighting = smoothLighting
     world.biomeColors = biomeColors
     world.setBiomeZoomSeed(biomeSeed)
+    world.cardinalLight = cardinalLight
     world.textureAlpha = textureAlpha
     world.hideUnseen = hideUnseen
   } else if (data.type === 'textureAlpha') {
@@ -124,6 +126,10 @@ self.onmessage = ({ data }) => {
     // the colours each biome gives grass, leaves and water (biomes.js), from the game's biome files
     biomeColors = data.table
     if (world) world.biomeColors = biomeColors
+  } else if (data.type === 'cardinalLight') {
+    // the dimension's shades of faces (models.js CARDINAL)
+    cardinalLight = data.value
+    if (world) world.cardinalLight = cardinalLight
   } else if (data.type === 'smoothLighting') {
     // the game's Smooth Lighting option: off gives every face one light and no ambient occlusion
     smoothLighting = data.value

@@ -165,7 +165,11 @@ function computeEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0
   const attributes = { ...(dimension?.attributes ?? {}) }
   if (biome?.skyColor) attributes['minecraft:visual/sky_color'] = biome.skyColor
   if (biome?.fogColor) attributes['minecraft:visual/fog_color'] = biome.fogColor
-  const tracks = timeline?.tracks ?? {}
+  // (the day's timeline is the overworld's alone: the nether and the end have only the universal timeline,
+  // which changes nothing seen: tags/timeline/in_nether.json, in_end.json)
+  const tracks = dayTimelineIn(dimension) ? timeline?.tracks ?? {} : {}
+  // (without a dimension, the overworld's clouds)
+  const cloudDefault = dimension ? '#00000000' : '#ccffffff'
   const period = timeline?.period_ticks ?? 24000
   const at = (name, base, kind) => {
     const track = tracks[`minecraft:${name}`]
@@ -174,17 +178,27 @@ function computeEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0
   let env = {
     skyColor: parseColor(at('visual/sky_color', attributes['minecraft:visual/sky_color'] ?? '#78a7ff', 'color')),
     fogColor: parseColor(at('visual/fog_color', attributes['minecraft:visual/fog_color'] ?? '#c0d8ff', 'color')),
-    skyLightFactor: at('visual/sky_light_factor', 1),
-    skyLightColor: parseColor(at('visual/sky_light_color', '#ffffff', 'color')),
+    skyLightFactor: at('visual/sky_light_factor', attributes['minecraft:visual/sky_light_factor'] ?? 1),
+    skyLightColor: parseColor(at('visual/sky_light_color', attributes['minecraft:visual/sky_light_color'] ?? '#ffffff', 'color')),
+    blockLightTint: parseColor(attributes['minecraft:visual/block_light_tint'] ?? '#ffd88c'),
+    // AtmosphericFogEnvironment's distances (the nether's fog is near), in blocks
+    fogStart: attributes['minecraft:visual/fog_start_distance'] ?? 0,
+    fogEnd: attributes['minecraft:visual/fog_end_distance'] ?? 1024,
+    skyFogEnd: attributes['minecraft:visual/sky_fog_end_distance'] ?? 512,
+    // the dimension type's: what sky it has ('overworld', 'none' or 'end'), its faces' shades (models.js
+    // CARDINAL) and the lights entities are lit by (shading.js)
+    skybox: dimension?.skybox ?? 'overworld',
+    cardinalLight: dimension?.cardinal_light ?? 'default',
     ambientColor: parseColor(attributes['minecraft:visual/ambient_light_color'] ?? '#0a0a0a'),
     // degrees, as the game's tracks give them
     sunAngle: at('visual/sun_angle', 0),
     moonAngle: at('visual/moon_angle', 180),
     starAngle: at('visual/star_angle', 0),
     starBrightness: at('visual/star_brightness', 0),
-    cloudColor: parseColor(at('visual/cloud_color', attributes['minecraft:visual/cloud_color'] ?? '#ccffffff', 'color')),
-    // the layer's alpha: the dimension's (#cc...: 0.8), which the timeline's opaque multiply keeps
-    cloudAlpha: parseArgb(attributes['minecraft:visual/cloud_color'] ?? '#ccffffff')[3],
+    cloudColor: parseColor(at('visual/cloud_color', attributes['minecraft:visual/cloud_color'] ?? cloudDefault, 'color')),
+    // the layer's alpha: the dimension's (#cc...: 0.8), which the timeline's opaque multiply keeps; none
+    // where the dimension gives no colour (the attribute's default is clear: no clouds in the nether)
+    cloudAlpha: parseArgb(attributes['minecraft:visual/cloud_color'] ?? cloudDefault)[3],
     cloudHeight: attributes['minecraft:visual/cloud_height'] ?? 192.33,
     // [r, g, b, a]: the glow towards the sun at sunrise and sunset; alpha 0 the rest of the day
     // the fog of the water the camera may be in: the biome's, or the attribute's default
@@ -198,6 +212,11 @@ function computeEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0
   env = applyWeather(env, WEATHER.rain, Math.max(0, rain - thunder))
   env = applyWeather(env, WEATHER.thunder, thunder)
   return env
+}
+
+// Whether the day's timeline applies in a dimension (its `timelines` tag is the overworld's)
+function dayTimelineIn (dimension) {
+  return (dimension?.timelines ?? '#minecraft:in_overworld') === '#minecraft:in_overworld'
 }
 
 // ARGB.srgbLerp: colours are blended as their 8-bit values (Mth.lerpInt truncates)
@@ -238,12 +257,13 @@ function computeFog (env, { renderDistance = 6, forward = [0, 0, -1], inWater = 
     const rainBlue = 1 - (env.rain ?? 0) * 0.4
     const thunderScale = 1 - (env.thunder ?? 0) * 0.5
     const sky = [env.skyColor[0] * rainScale * thunderScale, env.skyColor[1] * rainScale * thunderScale, env.skyColor[2] * rainBlue * thunderScale]
-    const skyFogEnd = Math.min(512 / 16, renderDistance)
+    const skyFogEnd = Math.min((env.skyFogEnd ?? 512) / 16, renderDistance)
     const mix = 1 - Math.pow(lerp(Math.min(1, Math.max(0, skyFogEnd / 32)), 0.25, 1), 0.25)
     color = lerpColor8(mix, color, sky)
-    fog.environmentalStart = 0 - 160 * rainFog
-    fog.environmentalEnd = Math.max(96, 1024 - 256 * rainFog)
-    fog.skyEnd = Math.min(blocks, 512)
+    const end = env.fogEnd ?? 1024
+    fog.environmentalStart = (env.fogStart ?? 0) - 160 * rainFog
+    fog.environmentalEnd = Math.max(Math.min(96, end), end - 256 * rainFog)
+    fog.skyEnd = Math.min(blocks, env.skyFogEnd ?? 512)
   }
   // FogRenderer.computeFogColor: towards the bottom of the world the fog goes dark (not on a superflat
   // world, whose onset range is one block)
@@ -280,7 +300,7 @@ function skyFogAt (elevation, skyEnd) {
 const BLOCK_LIGHT_TINT = [1, 0xd8 / 255, 0x8c / 255]
 
 // lightmap.fsh: the colour a surface with the given block and sky light (0..1) is multiplied by
-function lightmapColor (blockLevel, skyLevel, env, { blockFactor = 1.4, brightness = 0.5, blockLightTint = BLOCK_LIGHT_TINT } = {}) {
+function lightmapColor (blockLevel, skyLevel, env, { blockFactor = 1.4, brightness = 0.5, blockLightTint = env.blockLightTint ?? BLOCK_LIGHT_TINT } = {}) {
   const curve = (level) => level / (4 - 3 * level)
   const blockBrightness = curve(blockLevel) * blockFactor
   const skyBrightness = curve(skyLevel) * env.skyLightFactor

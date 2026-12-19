@@ -9,6 +9,8 @@ export interface GameData {
     moon?: unknown;
     /** data/minecraft/dimension_type/<dimension>.json */
     dimension?: unknown;
+    /** Every dimension type by name (overworld, the_nether, the_end): the viewer draws the one the bot is in */
+    dimensions?: Record<string, unknown>;
     /** data/minecraft/worldgen/biome/*.json by name */
     biomes?: Record<string, unknown>;
     /** The path of the game's own entity, block entity and item models (models.json) */

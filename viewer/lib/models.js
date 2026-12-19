@@ -32,15 +32,26 @@ function tintToGl (tint) {
   return [r / 255, g / 255, b / 255]
 }
 
-// The fixed brightness of a face by the way it points (net.minecraft.world.level.CardinalLighting.DEFAULT,
-// the overworld's): the top is full, the bottom half, north and south 0.8, west and east 0.6. The game
-// lights terrain with this alone; there is no light direction.
-function cardinalShade (dir) {
+// The fixed brightness of a face by the way it points (net.minecraft.world.level.CardinalLighting), by the
+// dimension's `cardinal_light`: in the overworld and the end the top is full, the bottom half, north and
+// south 0.8, west and east 0.6; in the nether top and bottom are 0.9. The game lights terrain with this
+// alone; there is no light direction.
+const CARDINAL = {
+  default: { down: 0.5, up: 1, z: 0.8, x: 0.6 },
+  nether: { down: 0.9, up: 0.9, z: 0.8, x: 0.6 }
+}
+
+function cardinalShade (dir, lighting = CARDINAL.default) {
   const ax = Math.abs(dir[0])
   const ay = Math.abs(dir[1])
   const az = Math.abs(dir[2])
-  if (ay >= ax && ay >= az) return dir[1] > 0 ? 1 : 0.5
-  return az >= ax ? 0.8 : 0.6
+  if (ay >= ax && ay >= az) return dir[1] > 0 ? lighting.up : lighting.down
+  return az >= ax ? lighting.z : lighting.x
+}
+
+// The shades of the world's dimension (World.cardinalLight, the dimension type's cardinal_light)
+function cardinalLightingOf (world) {
+  return CARDINAL[world?.cardinalLight] ?? CARDINAL.default
 }
 
 // Blocks that hold water without a waterlogged property
@@ -148,6 +159,7 @@ function fluidFlow (view, at, fluid) {
 // overlay and no back; the tint (water's, by biome) under the face's shade. `textures`: the fluid's
 // model, { particle (the still texture), flow, overlay } as atlas tiles.
 function renderLiquid (world, view, at, bx, by, bz, textures, fluid, waterTint, out) {
+  const lighting = cardinalLightingOf(world)
   const kind = fluid.kind
   const { blocks, flags } = view
   const still = textures.particle
@@ -232,7 +244,7 @@ function renderLiquid (world, view, at, bx, by, bz, textures, fluid, waterTint, 
       }
     }
     addFace([[x, y + nw, z, ...uv[0]], [x, y + sw, z + 1, ...uv[1]], [x + 1, y + se, z + 1, ...uv[2]], [x + 1, y + ne, z, ...uv[3]]],
-      1, lightOf(at), texture, underside)
+      lighting.up, lightOf(at), texture, underside)
   }
 
   const down = neighbourOf(-STEP_Y, -1, 8 / 9)
@@ -241,7 +253,7 @@ function renderLiquid (world, view, at, bx, by, bz, textures, fluid, waterTint, 
     addFace([
       [x, y + bottom, z, uOf(still, 0), vOf(still, 0)], [x + 1, y + bottom, z, uOf(still, 1), vOf(still, 0)],
       [x + 1, y + bottom, z + 1, uOf(still, 1), vOf(still, 1)], [x, y + bottom, z + 1, uOf(still, 0), vOf(still, 1)]
-    ], 0.5, lightOf(at - STEP_Y), still, false)
+    ], lighting.down, lightOf(at - STEP_Y), still, false)
   }
 
   const side = (step, shade, h0, h1, x0, x1, z0, z1) => {
@@ -258,10 +270,11 @@ function renderLiquid (world, view, at, bx, by, bz, textures, fluid, waterTint, 
       [x1, y + bottom, z1, u1, v1], [x0, y + bottom, z0, u0, v1]
     ], shade, lightOf(at), texture, !overlay)
   }
-  side(-STEP_Z, 0.8, heightNorthWest, heightNorthEast, x, x + 1, z + 0.001, z + 0.001)
-  side(STEP_Z, 0.8, heightSouthEast, heightSouthWest, x + 1, x, z + 1 - 0.001, z + 1 - 0.001)
-  side(-STEP_X, 0.6, heightSouthWest, heightNorthWest, x + 0.001, x + 0.001, z + 1, z)
-  side(STEP_X, 0.6, heightNorthEast, heightSouthEast, x + 1 - 0.001, x + 1 - 0.001, z, z + 1)
+  // (a side is shaded as the top is, and then as a side: FluidRenderer)
+  side(-STEP_Z, lighting.up * lighting.z, heightNorthWest, heightNorthEast, x, x + 1, z + 0.001, z + 0.001)
+  side(STEP_Z, lighting.up * lighting.z, heightSouthEast, heightSouthWest, x + 1, x, z + 1 - 0.001, z + 1 - 0.001)
+  side(-STEP_X, lighting.up * lighting.x, heightSouthWest, heightNorthWest, x + 0.001, x + 0.001, z + 1, z)
+  side(STEP_X, lighting.up * lighting.x, heightNorthEast, heightSouthEast, x + 1 - 0.001, x + 1 - 0.001, z, z + 1)
 }
 
 // The frame count a vertex carries, with the 16-pixel cell of the atlas its face's texture is in on top:
@@ -608,8 +621,10 @@ function prepareElement (faces, world, block, element, globalMatrix, globalShift
       dy: Math.round(dir[1]),
       sides: sides.map(stepOf),
       tintindex: eFace.tintindex,
-      // BlockModelLighter: a quad of an element with "shade": false is as bright as a top face
-      shade: element.shade === false ? 1 : cardinalShade(dir),
+      // BlockModelLighter: a quad of an element with "shade": false is as bright as a top face (and the
+      // nether's own shades beside the others, for a world there)
+      shade: element.shade === false ? CARDINAL.default.up : cardinalShade(dir),
+      netherShade: element.shade === false ? CARDINAL.nether.up : cardinalShade(dir, CARDINAL.nether),
       // BlockModelLighter.prepareQuadShape: a face is "cubic" when it lies in the block's outer side, or
       // the block's collision shape is the whole block. A cubic face is lit, and shaded at its corners,
       // from the space it looks into; any other (a path's or a slab's top, a fence's sides) from the
@@ -676,7 +691,8 @@ function renderFace (view, at, bx, by, bz, block, face, doAO, tint, offset, out)
     // that is a whole block itself: a leaf block's face against the next leaf block), else the block's own
     smoothCorners(view, face.cubic ? ahead : at, face.step, face.sides, middle, flags[face.cubic ? ahead : at] & OCCLUDES ? 0.2 : 1)
   }
-  const { positions, uvs, weights, shade, translucent } = face
+  const { positions, uvs, weights, translucent } = face
+  const shade = view.world.cardinalLight === 'nether' ? face.netherShade ?? face.shade : face.shade
   const first = out.count
   for (let i = 0; i < 4; i++) {
     let light = 1
@@ -986,4 +1002,4 @@ function getModelVariants (block, blockStates) {
   return { slots: [], multipart: false }
 }
 
-module.exports = { getSectionGeometry, cardinalShade, rescaleRotation, insetUv, fluidFlow, ownFluidHeight, elemFaces }
+module.exports = { getSectionGeometry, cardinalShade, CARDINAL, rescaleRotation, insetUv, fluidFlow, ownFluidHeight, elemFaces }

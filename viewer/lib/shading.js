@@ -14,17 +14,31 @@
 // What every fogged material reads besides three's own fogColor, fogNear and fogFar (which carry the
 // game's fog colour and its render-distance ramp): the environmental ramp's start and end, in blocks
 const fogUniforms = {
-  mcFogEnv: { value: null }
+  mcFogEnv: { value: null },
+  // the second of the two lights entities are lit by, which the dimension decides (setEntityLights)
+  mcLight1: { value: null }
 }
 
-// Lighting.DIFFUSE_LIGHT_0 and DIFFUSE_LIGHT_1, normalised: (0.2, 1, -0.7) and (-0.2, 1, 0.7)
+// Lighting.DIFFUSE_LIGHT_0 and DIFFUSE_LIGHT_1, normalised: (0.2, 1, -0.7) and (-0.2, 1, 0.7); in the nether
+// (Lighting.updateLevel, its cardinal_light) the second comes from below: NETHER_DIFFUSE_LIGHT_1, (-0.2, -1, 0.7)
 const LIGHT_0 = [0.16169041669088866, 0.8084520834544432, -0.5659164584181102]
 const LIGHT_1 = [-0.16169041669088866, 0.8084520834544432, 0.5659164584181102]
+const NETHER_LIGHT_1 = [-0.16169041669088866, -0.8084520834544432, 0.5659164584181102]
+
+// The second light for a dimension's cardinal_light ('default' or 'nether')
+function secondLight (cardinalLight = 'default') {
+  return cardinalLight === 'nether' ? NETHER_LIGHT_1 : LIGHT_1
+}
 
 // The brightness light.glsl gives a surface with a world-space normal ([x, y, z], unit length)
-function entityLight (normal) {
-  const sum = [LIGHT_0, LIGHT_1].reduce((acc, l) => acc + Math.max(0, l[0] * normal[0] + l[1] * normal[1] + l[2] * normal[2]), 0)
+function entityLight (normal, cardinalLight = 'default') {
+  const sum = [LIGHT_0, secondLight(cardinalLight)].reduce((acc, l) => acc + Math.max(0, l[0] * normal[0] + l[1] * normal[1] + l[2] * normal[2]), 0)
   return Math.min(1, sum * 0.6 + 0.4)
+}
+
+// Light entities as they are in a dimension (once installShading has run)
+function setEntityLights (cardinalLight = 'default') {
+  fogUniforms.mcLight1.value?.fromArray(secondLight(cardinalLight))
 }
 
 // fog.glsl's total_fog_value for a point: `spherical` and `cylindrical` are its two distances
@@ -40,6 +54,7 @@ function installShading (THREE) {
   if (installed === THREE) return fogUniforms
   installed = THREE
   fogUniforms.mcFogEnv.value = new THREE.Vector2(0, 1024)
+  fogUniforms.mcLight1.value = new THREE.Vector3(...LIGHT_1)
 
   THREE.ShaderChunk.fog_pars_vertex = '#ifdef USE_FOG\n\tvarying vec2 vMcFog;\n#endif'
   // view space back to world axes (the camera only rotates and moves): v * mat3(viewMatrix) is the
@@ -72,7 +87,7 @@ function installShading (THREE) {
   // ambient 0.4 is part of the formula.)
   THREE.ShaderChunk.lights_lambert_vertex = [
     'vec3 mcWorldNormal = inverseTransformDirection( normalize( transformedNormal ), viewMatrix );',
-    `vec2 mcLightDots = vec2( dot( vec3( ${LIGHT_0.join(', ')} ), mcWorldNormal ), dot( vec3( ${LIGHT_1.join(', ')} ), mcWorldNormal ) );`,
+    `vec2 mcLightDots = vec2( dot( vec3( ${LIGHT_0.join(', ')} ), mcWorldNormal ), dot( mcLight1, mcWorldNormal ) );`,
     'vLightFront = vec3( PI * min( 1.0, ( max( 0.0, mcLightDots.x ) + max( 0.0, mcLightDots.y ) ) * 0.6 + 0.4 ) );',
     'vIndirectFront = vec3( 0.0 );',
     '#ifdef DOUBLE_SIDED',
@@ -91,6 +106,7 @@ function installShading (THREE) {
   // and before the lightmap, which the red takes too. `mcOverlay` is that red, already in the lightmap's
   // light, and how much of it there is (hurtOverlay below); all nought, as it is unless set, changes nothing.
   const lambert = THREE.ShaderLib.lambert
+  if (!lambert.vertexShader.includes('mcLight1')) lambert.vertexShader = 'uniform vec3 mcLight1;\n' + lambert.vertexShader
   if (!lambert.fragmentShader.includes('mcOverlay')) {
     lambert.fragmentShader = 'uniform vec4 mcOverlay;\n' + lambert.fragmentShader.replace('#include <fog_fragment>',
       'gl_FragColor.rgb = gl_FragColor.rgb * ( 1.0 - mcOverlay.a ) + mcOverlay.rgb;\n\t#include <fog_fragment>')
@@ -125,6 +141,7 @@ function hurtOverlay (THREE, material, hurt, light = [1, 1, 1]) {
 // Give a shader being compiled the shared fog uniforms (for a material's own onBeforeCompile)
 function attachFogUniforms (shader) {
   shader.uniforms.mcFogEnv = fogUniforms.mcFogEnv
+  shader.uniforms.mcLight1 = fogUniforms.mcLight1
 }
 
-module.exports = { hurtOverlay, HURT_SHARE, installShading, attachFogUniforms, fogUniforms, entityLight, fogValue }
+module.exports = { hurtOverlay, HURT_SHARE, installShading, attachFogUniforms, fogUniforms, entityLight, fogValue, setEntityLights }

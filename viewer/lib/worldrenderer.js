@@ -395,6 +395,15 @@ class WorldRenderer {
     this.meshAllColumns()
   }
 
+  // The shades of faces in the dimension (its type's cardinal_light: 'default' or 'nether', models.js
+  // CARDINAL). They are in the meshes, so a change meshes everything again.
+  setCardinalLight (type = 'default') {
+    if ((this.cardinalLight ?? 'default') === type) return
+    this.cardinalLight = type
+    for (const worker of this.workers) worker.postMessage({ type: 'cardinalLight', value: type })
+    this.meshAllColumns()
+  }
+
   // For a WebGL context that was lost and is there again: what the GPU held is gone, and with keepGeometry off
   // it is nowhere else
   meshAgain () {
@@ -428,7 +437,7 @@ class WorldRenderer {
 
   // Apply an environment from computeEnvironment() to the world's lightmap
   setEnvironment (env) {
-    const key = [env.skyLightFactor, ...env.skyLightColor, ...env.ambientColor].join(',')
+    const key = [env.skyLightFactor, ...env.skyLightColor, ...env.ambientColor, ...(env.blockLightTint ?? [])].join(',')
     if (key === this.lightmapKey) return
     this.lightmapKey = key
     this.lightmap.image.data.set(lightmapPixels(env))

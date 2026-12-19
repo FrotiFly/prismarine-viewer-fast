@@ -241,7 +241,14 @@ class Sky {
     this.sunrise.frustumCulled = false
     this.sunrise.matrixAutoUpdate = false
     this.sunrise.visible = false
-    this.group.add(this.dome, this.sunrise, this.stars, this.sun.pivot, this.moon.pivot)
+    // SkyRenderer.buildEndSky and renderEndSky: the end's sky, six faces 100 blocks out, each the end sky's
+    // picture sixteen times over in #282828 (and no fog)
+    this.endSky = new THREE.Mesh(new THREE.BoxGeometry(200, 200, 200), new THREE.MeshBasicMaterial({ color: 0x282828, side: THREE.BackSide, depthTest: false, depthWrite: false, fog: false }))
+    this.endSky.renderOrder = -20
+    this.endSky.frustumCulled = false
+    this.endSky.visible = false
+    this.overworldSky = [this.dome, this.sunrise, this.stars, this.sun.pivot, this.moon.pivot]
+    this.group.add(...this.overworldSky, this.endSky)
     scene.add(this.group)
 
     this.cloudMaterial = new THREE.ShaderMaterial({
@@ -272,6 +279,14 @@ class Sky {
     this.clouds.visible = false
     const dir = `textures/${assetsVersion}/environment`
     this.loadInto(this.sun.mesh, `${dir}/celestial/sun.png`)
+    loadTexture(`${dir}/end_sky.png`, (texture) => {
+      texture.magFilter = THREE.NearestFilter
+      texture.minFilter = THREE.NearestFilter
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping
+      texture.repeat.set(16, 16)
+      this.endSky.material.map = texture
+      this.endSky.material.needsUpdate = true
+    })
     loadPixels(`${dir}/clouds.png`, (pixels) => {
       this.cloudCells = cloudCells(pixels)
       this.cloudCell = null
@@ -294,6 +309,21 @@ class Sky {
   update (camera, env, { moonPhase = 'full_moon', gameTime = 0, clouds = true, fog, darkDisc = false } = {}) {
     if (!this.version) return
     this.group.position.copy(camera.position)
+    // The dimension's sky (its type's skybox): the overworld's, the end's, or none, where what shows is
+    // the colour the frame is cleared to, the fog's (LevelRenderer.addSkyPass)
+    const skybox = env.skybox ?? 'overworld'
+    for (const part of this.overworldSky) part.visible = skybox === 'overworld'
+    this.endSky.visible = skybox === 'end' && !!this.endSky.material.map
+    if (skybox === 'none') {
+      this.dome.visible = true
+      this.domeUniforms.mcSkyColor.value.setRGB(...(fog?.color ?? env.fogColor))
+      this.domeUniforms.mcFogColor.value.setRGB(...(fog?.color ?? env.fogColor))
+      this.domeUniforms.mcDarkDisc.value = 0
+    }
+    if (skybox !== 'overworld') {
+      this.updateClouds(camera, env, clouds, gameTime)
+      return
+    }
     this.domeUniforms.mcSkyColor.value.setRGB(...env.skyColor)
     this.domeUniforms.mcDarkDisc.value = darkDisc ? 1 : 0
     if (fog) {
@@ -328,8 +358,13 @@ class Sky {
     this.starMaterial.opacity = brightness
     this.starMaterial.color.setScalar(Math.min(1, brightness * 2))
 
+    this.updateClouds(camera, env, clouds, gameTime)
+  }
+
+  // LevelRenderer: clouds where the cloud colour is not wholly clear (the nether's and the end's are)
+  updateClouds (camera, env, clouds, gameTime) {
     this.clouds.visible = false
-    if (this.cloudCells && clouds) {
+    if (this.cloudCells && clouds && (env.cloudAlpha ?? 0.8) > 0) {
       this.clouds.visible = true
       // the layer is fixed to the world and drifts west to east; its squares are laid out again only when
       // the camera passes into another cell, as the game's are

@@ -6,7 +6,7 @@ const { Primitives } = require('./primitives')
 const { getVersion } = require('./version')
 const { Vec3 } = require('vec3')
 const { computeEnvironment, computeFog, lightmapColor, DAYLIGHT } = require('./environment')
-const { installShading, fogUniforms } = require('./shading')
+const { installShading, fogUniforms, setEntityLights } = require('./shading')
 const { Sky } = require('./sky')
 const { Precipitation } = require('./precipitation')
 
@@ -79,6 +79,9 @@ class Viewer {
     this.fogSettings = fogDistance ? { renderDistance: fogDistance / 16, flat, waterVision, minY: this.world.minY } : null
     this.world.setEnvironment(env)
     this.world.setSmoothLighting(smoothLighting)
+    // (the dimension's shades of faces, and the lights entities are lit by: Lighting.updateLevel)
+    this.world.setCardinalLight?.(env.cardinalLight ?? 'default')
+    setEntityLights(env.cardinalLight ?? 'default')
     this.entities.nameTags = nameTags
     this.entities.piglinsZombify = dimension?.attributes?.['minecraft:gameplay/piglins_zombify'] ?? true
     this.precipitation.setLevel(rain)
