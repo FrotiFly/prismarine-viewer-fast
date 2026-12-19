@@ -93,7 +93,7 @@ export const armedMobs: Scene = {
     row.forEach(([type, nbt], index) => {
       builder.summon(type, [-11.5 + index * 2.2, 0, 0.5], 170 + (index % 3) * 12, nbt);
     });
-    builder.summonRaw("armor_stand", [12.5, 0, 0.5], `{Rotation:[190f,0f],NoGravity:1b,ShowArms:1b,Pose:{RightArm:[-70f,20f,0f]},${gear({ ...suit("diamond"), mainhand: "diamond_axe", offhand: "lantern" })}}`);
+    builder.summonRaw("armor_stand", [12.5, 0, 0.5], `{Rotation:[189.84375f,0f],NoGravity:1b,ShowArms:1b,Pose:{RightArm:[-70f,20f,0f]},${gear({ ...suit("diamond"), mainhand: "diamond_axe", offhand: "lantern" })}}`);
     around(builder, "still", 10, undefined);
     for (let index = 0; index < 4; index++) {
       const x = -9.5 + index * 6.4;

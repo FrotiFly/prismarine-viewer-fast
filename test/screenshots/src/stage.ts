@@ -8,6 +8,7 @@
  */
 import { ENTITY_RANGE, type Actor, type Manifest, type View, type Weather } from "./manifest.js";
 import { sleep, type Session } from "./session.js";
+import { byteAngle } from "./scene.js";
 
 /** The height of a player's eyes above their feet (`Avatar.DEFAULT_EYE_HEIGHT`). */
 export const EYE_HEIGHT = 1.62;
@@ -85,7 +86,7 @@ export class Stage {
   async placeActors(actors: Actor[]): Promise<void> {
     for (const actor of actors) {
       await this.session.command(`gamemode survival ${actor.name}`);
-      await this.session.command(`tp ${actor.name} ${coordinate(actor.x)} ${coordinate(actor.y)} ${coordinate(actor.z)} ${actor.yaw} ${actor.pitch}`);
+      await this.session.command(`tp ${actor.name} ${coordinate(actor.x)} ${coordinate(actor.y)} ${coordinate(actor.z)} ${byteAngle(actor.yaw)} ${byteAngle(actor.pitch)}`);
       for (const command of actor.commands ?? []) {
         await this.session.command(command);
       }

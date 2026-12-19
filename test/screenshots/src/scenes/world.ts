@@ -467,17 +467,17 @@ const objects: Scene = {
     builder.summonRaw("painting", [1, 1, 2], '{facing:2b,variant:"minecraft:kebab"}');
     builder.summonRaw("painting", [4, 1, 2], '{facing:2b,variant:"minecraft:wanderer"}');
     const stand = (x: number, nbt: string): void => {
-      builder.summonRaw("armor_stand", [x + 0.5, 0, 0.5], `{Rotation:[160f,0f],NoGravity:1b,Invulnerable:1b${nbt}}`);
+      builder.summonRaw("armor_stand", [x + 0.5, 0, 0.5], `{Rotation:[160.3125f,0f],NoGravity:1b,Invulnerable:1b${nbt}}`);
     };
     stand(-10, "");
     stand(-7, ",ShowArms:1b,NoBasePlate:1b");
     stand(-4, ',equipment:{head:{id:"minecraft:iron_helmet",count:1},chest:{id:"minecraft:iron_chestplate",count:1},legs:{id:"minecraft:iron_leggings",count:1},feet:{id:"minecraft:iron_boots",count:1}}');
     stand(-1, ",ShowArms:1b,Pose:{RightArm:[-90f,0f,0f],LeftArm:[0f,0f,-45f],Head:[0f,30f,0f]}");
     builder.summonRaw("minecart", [2.5, 0, 0.5], "{NoGravity:1b,Rotation:[90f,0f]}");
-    builder.summonRaw("chest_minecart", [5.5, 0, 0.5], "{NoGravity:1b,Rotation:[60f,0f]}");
-    builder.summonRaw("oak_boat", [8.5, 0, 0.5], "{NoGravity:1b,Rotation:[30f,0f]}");
+    builder.summonRaw("chest_minecart", [5.5, 0, 0.5], "{NoGravity:1b,Rotation:[60.46875f,0f]}");
+    builder.summonRaw("oak_boat", [8.5, 0, 0.5], "{NoGravity:1b,Rotation:[29.53125f,0f]}");
     builder.summonRaw("tnt_minecart", [11, 0, 0.5], "{NoGravity:1b,Rotation:[0f,0f]}");
-    builder.summonRaw("arrow", [10.5, 1.2, -1.5], "{NoGravity:1b,pickup:0b,Motion:[0d,0d,0d],Rotation:[90f,20f]}");
+    builder.summonRaw("arrow", [10.5, 1.2, -1.5], "{NoGravity:1b,pickup:0b,Motion:[0d,0d,0d],Rotation:[90f,19.6875f]}");
     builder.summonRaw("experience_orb", [8.5, 0.3, -1.5], "{NoGravity:1b,Age:-32768,Value:10}");
     const centre: Point = [0.5, 1, 0.5];
     builder.view("front", [0.5, 2.6, -9], centre);

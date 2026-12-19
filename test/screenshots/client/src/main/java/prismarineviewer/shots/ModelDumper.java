@@ -96,7 +96,7 @@ import org.jspecify.annotations.Nullable;
  * A layer is {@code { m: 16 numbers (column-major pose), rt, cull, tex, tint, ov?, root }} ({@code ov}: it reddens when the
  * entity is hurt) with parts
  * {@code { n, p: [x y z xRot yRot zRot], s?, h?, sd?, c: [cube indices], k: [parts], ly?, lp?, w?, a?, b? }} ({@code a}: what a
- * swing of the arm adds to the pose at twelve moments of it; {@code b}: 1 or -1 for an arm that sways as
+ * swing of the arm adds to the pose at twenty-four moments of it; {@code b}: 1 or -1 for an arm that sways as
  * AnimationUtils.bobModelPart has it),
  * or {@code { rt, cull, quads: { texture: [48 numbers a quad: x y z u v nx ny nz r g b a for 4 vertices] } }}
  * with positions already in the entity's space.
@@ -112,7 +112,7 @@ public final class ModelDumper {
     /** What the file holds and how; raised when the viewer needs it dumped again (gameModels.js FORMAT). */
     private static final int FORMAT = 2;
     /** A swing is sampled at this many moments (attackTime 0, 1/12, ...). */
-    private static final int ATTACK_PHASES = 12;
+    private static final int ATTACK_PHASES = 24;
     /** The age (ticks) everything is drawn at unless said otherwise: what a still screenshot has (ShotDriver.hold). */
     private static final float REST_AGE = 1.0F;
     /** Another age, to see which arms sway with it. */
@@ -338,10 +338,36 @@ public final class ModelDumper {
 
     /** What a renderer submits for a state at rest, each part with how it follows the head, a walk, a swing and the age. */
     @SuppressWarnings("rawtypes")
+    /**
+     * Keep a mob from shivering while it is written down (LivingEntityRenderer.setupRotations turns the whole
+     * of one that is turning into another, or freezing, or a strider out of lava): the client's own mobs here have
+     * their AI and stand in the overworld, where a piglin or a hoglin is always turning, and the turn would be part
+     * of the model. The viewer shivers a mob itself, when the game would.
+     */
+    private static void unshaken(LivingEntityRenderState living) {
+        living.isFullyFrozen = false;
+        if (living instanceof net.minecraft.client.renderer.entity.state.SkeletonRenderState skeleton) {
+            skeleton.isShaking = false;
+        }
+        if (living instanceof net.minecraft.client.renderer.entity.state.ZombieRenderState zombie) {
+            zombie.isConverting = false;
+        }
+        if (living instanceof net.minecraft.client.renderer.entity.state.HoglinRenderState hoglin) {
+            hoglin.isConverting = false;
+        }
+        if (living instanceof net.minecraft.client.renderer.entity.state.PiglinRenderState piglin) {
+            piglin.isConverting = false;
+        }
+        if (living instanceof net.minecraft.client.renderer.entity.state.StriderRenderState strider) {
+            strider.isSuffocating = false;
+        }
+    }
+
     private List<Layer> drawn(EntityRenderer renderer, EntityRenderState state) {
         if (state instanceof LivingEntityRenderState living) {
             living.ageInTicks = REST_AGE;
             living.hasRedOverlay = true;
+            unshaken(living);
         }
         List<Layer> rest = this.submitEntity(renderer, state, 0, 0, 0, 0);
         if (state instanceof LivingEntityRenderState living) {

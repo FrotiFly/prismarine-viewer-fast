@@ -1,163 +1,55 @@
 {
  "about": "Views in which the viewer is known to differ from the game, and by how much (README.md, The comparison). They may be no worse. Written by `cli.ts accept`.",
  "renderer": {
-  "armed-mobs/near-swing-2": {
-   "meanDeltaE": 0.5053,
-   "badFraction": 0.0072,
-   "worstPatch": 0.21,
-   "ssim": 0.975
-  },
-  "armed-mobs/near-swing-4": {
-   "meanDeltaE": 0.3273,
-   "badFraction": 0.0054,
-   "worstPatch": 0.26,
-   "ssim": 0.9892
-  },
-  "mobs-nether-sea/near-left": {
-   "meanDeltaE": 0.4691,
-   "badFraction": 0.0072,
-   "worstPatch": 0.3444,
-   "ssim": 0.9801
-  },
   "natural/p16-in-water": {
    "meanDeltaE": 0.3704,
    "badFraction": 0.001,
    "worstPatch": 0.2089,
    "ssim": 0.9978
   },
-  "objects/vehicles": {
-   "meanDeltaE": 0.1562,
-   "badFraction": 0.0009,
-   "worstPatch": 0.2211,
-   "ssim": 0.9972
-  },
   "underwater/inside-east": {
-   "meanDeltaE": 0.8971,
+   "meanDeltaE": 0.8974,
    "badFraction": 0.0253,
    "worstPatch": 0.1989,
    "ssim": 0.9942
   },
   "underwater/inside-night": {
-   "meanDeltaE": 1.0131,
+   "meanDeltaE": 1.0133,
    "badFraction": 0.0194,
    "worstPatch": 0.2,
    "ssim": 0.9886
   },
   "underwater/inside-west": {
-   "meanDeltaE": 1.0567,
+   "meanDeltaE": 1.0565,
    "badFraction": 0.0295,
    "worstPatch": 0.2522,
    "ssim": 0.9919
-  },
-  "wardrobe/near-2": {
-   "meanDeltaE": 0.3393,
-   "badFraction": 0.0045,
-   "worstPatch": 0.3478,
-   "ssim": 0.9887
-  },
-  "wardrobe/near-3": {
-   "meanDeltaE": 0.3951,
-   "badFraction": 0.0058,
-   "worstPatch": 0.2522,
-   "ssim": 0.9779
-  },
-  "wardrobe/near-4": {
-   "meanDeltaE": 0.3994,
-   "badFraction": 0.0053,
-   "worstPatch": 0.3211,
-   "ssim": 0.9833
-  },
-  "wardrobe/swing-left-behind": {
-   "meanDeltaE": 0.2109,
-   "badFraction": 0.0014,
-   "worstPatch": 0.2678,
-   "ssim": 0.9955
-  },
-  "wardrobe/swing-left-front": {
-   "meanDeltaE": 0.2568,
-   "badFraction": 0.0023,
-   "worstPatch": 0.3644,
-   "ssim": 0.9949
   }
  },
  "page": {
-  "armed-mobs/near-swing-2": {
-   "meanDeltaE": 0.5053,
-   "badFraction": 0.0072,
-   "worstPatch": 0.21,
-   "ssim": 0.975
-  },
-  "armed-mobs/near-swing-4": {
-   "meanDeltaE": 0.3272,
-   "badFraction": 0.0054,
-   "worstPatch": 0.26,
-   "ssim": 0.9892
-  },
-  "mobs-nether-sea/near-left": {
-   "meanDeltaE": 0.4691,
-   "badFraction": 0.0072,
-   "worstPatch": 0.3444,
-   "ssim": 0.9801
-  },
   "natural/p16-in-water": {
    "meanDeltaE": 0.3704,
    "badFraction": 0.001,
    "worstPatch": 0.2089,
    "ssim": 0.9978
   },
-  "objects/vehicles": {
-   "meanDeltaE": 0.1562,
-   "badFraction": 0.0009,
-   "worstPatch": 0.2211,
-   "ssim": 0.9972
-  },
   "underwater/inside-east": {
-   "meanDeltaE": 0.8972,
+   "meanDeltaE": 0.8974,
    "badFraction": 0.0253,
    "worstPatch": 0.1989,
    "ssim": 0.9942
   },
   "underwater/inside-night": {
-   "meanDeltaE": 1.0131,
+   "meanDeltaE": 1.0133,
    "badFraction": 0.0194,
    "worstPatch": 0.2,
    "ssim": 0.9886
   },
   "underwater/inside-west": {
-   "meanDeltaE": 1.0567,
+   "meanDeltaE": 1.0564,
    "badFraction": 0.0295,
    "worstPatch": 0.2522,
    "ssim": 0.9919
-  },
-  "wardrobe/near-2": {
-   "meanDeltaE": 0.3392,
-   "badFraction": 0.0045,
-   "worstPatch": 0.3478,
-   "ssim": 0.9887
-  },
-  "wardrobe/near-3": {
-   "meanDeltaE": 0.395,
-   "badFraction": 0.0058,
-   "worstPatch": 0.2522,
-   "ssim": 0.9779
-  },
-  "wardrobe/near-4": {
-   "meanDeltaE": 0.3994,
-   "badFraction": 0.0053,
-   "worstPatch": 0.3211,
-   "ssim": 0.9833
-  },
-  "wardrobe/swing-left-behind": {
-   "meanDeltaE": 0.2109,
-   "badFraction": 0.0014,
-   "worstPatch": 0.2678,
-   "ssim": 0.9955
-  },
-  "wardrobe/swing-left-front": {
-   "meanDeltaE": 0.2568,
-   "badFraction": 0.0023,
-   "worstPatch": 0.3644,
-   "ssim": 0.9949
   }
  }
 }

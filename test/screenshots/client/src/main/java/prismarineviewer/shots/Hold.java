@@ -8,8 +8,10 @@ import net.minecraft.client.renderer.blockentity.state.DecoratedPotRenderState;
 import net.minecraft.client.renderer.blockentity.state.EnchantTableRenderState;
 import net.minecraft.client.renderer.blockentity.state.ShulkerBoxRenderState;
 import net.minecraft.client.renderer.entity.state.ArmedEntityRenderState;
+import net.minecraft.client.renderer.entity.state.ArmorStandRenderState;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
+import net.minecraft.client.renderer.entity.state.PhantomRenderState;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.HumanoidArm;
 
@@ -46,6 +48,11 @@ public final class Hold {
             return;
         }
         living.ageInTicks = held.has("age") ? number("age") : 1.0F;
+        // (a phantom's wings beat by a time of their own, its age offset by its id: held at the age alone, the
+        // ids being those of whichever session the server is in, which the viewer's need not be)
+        if (living instanceof PhantomRenderState phantom) {
+            phantom.flapTime = living.ageInTicks;
+        }
         if (held.has("hurt")) {
             living.hasRedOverlay = held.get("hurt").getAsBoolean();
         }
@@ -57,9 +64,13 @@ public final class Hold {
             living.walkAnimationPos = held.getAsJsonArray("walk").get(0).getAsFloat();
             living.walkAnimationSpeed = held.getAsJsonArray("walk").get(1).getAsFloat();
         }
-        if (held.has("attack") && living instanceof ArmedEntityRenderState armed) {
+        // (an armour stand never swings: forced to, its arms' pivots would move with a swing its poses then hide)
+        if (held.has("attack") && living instanceof ArmedEntityRenderState armed && !(living instanceof ArmorStandRenderState)) {
             armed.attackTime = number("attack");
             armed.attackArm = held.has("attackArm") && held.get("attackArm").getAsString().equals("left") ? HumanoidArm.LEFT : HumanoidArm.RIGHT;
+            // (and the kind of swing that arm's item makes, as ArmedEntityRenderState.extractArmedEntityRenderState
+            // has it for a swing under way: it took it from the main arm's, there being none)
+            armed.swingAnimationType = armed.getUseItemStackForArm(armed.attackArm).getSwingAnimation().type();
         }
     }
 

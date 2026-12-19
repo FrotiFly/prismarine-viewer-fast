@@ -58,6 +58,16 @@ export function sceneOrigin(index: number): Point {
   return [GRID_START + (index % GRID_COLUMNS) * SCENE_SPACING, GROUND_Y, GRID_START + Math.floor(index / GRID_COLUMNS) * SCENE_SPACING];
 }
 
+/**
+ * An angle (degrees) the server can send exactly. It sends an entity's yaw and pitch in a byte (Mth.packDegrees:
+ * steps of 360/256, rounded down) but now and then in full (ClientboundEntityPositionSyncPacket, every 400
+ * updates or so): a client that has been watching longer would otherwise see the entity turned a little
+ * differently from one that has just come, as the game's client and the viewer's bot do.
+ */
+export function byteAngle(degrees: number): number {
+  return (Math.round((degrees * 256) / 360) * 360) / 256;
+}
+
 /** The game's yaw and pitch (degrees, two decimals) that look from one point at another. */
 export function lookAt(eye: Point, target: Point): { yaw: number; pitch: number } {
   const dx = target[0] - eye[0];
@@ -139,7 +149,7 @@ export class SceneBuilder {
     const p = this.at(point);
     this.entities.push(p);
     const extra = nbt === "" ? "" : `,${nbt}`;
-    this.commands.push(`summon minecraft:${type} ${p[0]} ${p[1]} ${p[2]} {NoAI:1b,Silent:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[${yaw}f,0f]${extra}}`);
+    this.commands.push(`summon minecraft:${type} ${p[0]} ${p[1]} ${p[2]} {NoAI:1b,Silent:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[${byteAngle(yaw)}f,0f]${extra}}`);
   }
 
   /** Summon something that is not a mob (an item, a frame, a stand): just its own NBT. */
