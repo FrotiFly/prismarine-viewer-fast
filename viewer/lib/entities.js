@@ -172,8 +172,9 @@ function usedHand (meta = {}) {
 // crouching) is what the body goes by.
 const isSneaking = (meta = {}) => (Number(meta.shared_flags ?? 0) & 2) !== 0
 const isInvisible = (meta = {}) => (Number(meta.shared_flags ?? 0) & 32) !== 0
-// (1: on fire, which the client shows by its flames: Entity.isOnFire, displayFireAnimation)
+// (1: on fire, which the client shows by its flames: Entity.isOnFire, displayFireAnimation; 64 glowing)
 const isOnFire = (meta = {}) => (Number(meta.shared_flags ?? 0) & 1) !== 0
+const isGlowing = (meta = {}) => (Number(meta.shared_flags ?? 0) & 64) !== 0
 const CROUCHING = 5
 const isCrouching = (meta = {}) => meta.pose === undefined ? isSneaking(meta) : meta.pose === CROUCHING || meta.pose === 'crouching'
 
@@ -460,6 +461,11 @@ class Entities {
     }
   }
 
+  // The meshes of the entities that glow, each with its outlineColor
+  glowing () {
+    return Object.values(this.entities).filter((mesh) => mesh.glowing && mesh.visible)
+  }
+
   setSpectatorCamera (spectator) {
     if (this.spectatorCamera === spectator) return
     this.spectatorCamera = spectator
@@ -671,7 +677,11 @@ class Entities {
     }
 
     const e = this.entities[entity.id]
-    if (!entity.delete) this.burn(e, record)
+    if (!entity.delete) {
+      this.burn(e, record)
+      // (Minecraft.shouldEntityAppearGlowing: outlined, in white but for its team's colour: outline.js)
+      e.glowing = isGlowing(record?.meta)
+    }
     if (e.gameModel && !entity.delete) {
       if (looks || e.modelKey !== e.dressedAs) applyLook(e, entity)
       if (looks || e.modelKey !== e.dressedAs) showInvisible(e, isInvisible(record?.meta), this.spectatorCamera)

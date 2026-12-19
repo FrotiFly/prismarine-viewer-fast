@@ -7,6 +7,7 @@ const { getVersion } = require('./version')
 const { Vec3 } = require('vec3')
 const { computeEnvironment, computeFog, lightmapColor, DAYLIGHT, effectsLight } = require('./environment')
 const { installShading, fogUniforms, setEntityLights } = require('./shading')
+const { EntityOutline } = require('./outline')
 const { Sky } = require('./sky')
 const { Precipitation } = require('./precipitation')
 
@@ -159,6 +160,16 @@ class Viewer {
     fogUniforms.mcFogEnv.value.set(fog.environmentalStart, fog.environmentalEnd)
     if (!this.scene.background || !this.scene.background.isColor) this.scene.background = new THREE.Color()
     this.scene.background.setRGB(...fog.color)
+  }
+
+  // Draw the frame with a WebGLRenderer, and over it the outlines of what glows (outline.js)
+  render (renderer) {
+    renderer.render(this.scene, this.camera)
+    const glowing = this.entities.glowing()
+    if (glowing.length > 0) {
+      if (!this.outline) this.outline = new EntityOutline()
+      this.outline.render(renderer, this.camera, glowing)
+    }
   }
 
   resetAll () {
