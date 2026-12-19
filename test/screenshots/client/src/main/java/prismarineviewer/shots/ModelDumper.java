@@ -298,6 +298,23 @@ public final class ModelDumper {
         box.add(round((float) entity.getBoundingBox().getYsize()));
         box.add(round((float) entity.getBoundingBox().getZsize()));
         out.add("box", box);
+        // (where a lead is tied to it, turned with its body, and where it holds one, from its feet: Leashable.getLeashOffset,
+        // Entity.getRopeHoldPosition; and its eyes' height, which the light at either end of a lead is taken at)
+        out.addProperty("eye", round(entity.getEyeHeight()));
+        if (entity instanceof net.minecraft.world.entity.Leashable leashable) {
+            net.minecraft.world.phys.Vec3 offset = leashable.getLeashOffset();
+            JsonArray leash = new JsonArray();
+            leash.add(round((float) offset.x));
+            leash.add(round((float) offset.y));
+            leash.add(round((float) offset.z));
+            out.add("leash", leash);
+        }
+        net.minecraft.world.phys.Vec3 hold = entity.getRopeHoldPosition(1.0F).subtract(entity.position());
+        JsonArray rope = new JsonArray();
+        rope.add(round((float) hold.x));
+        rope.add(round((float) hold.y));
+        rope.add(round((float) hold.z));
+        out.add("rope", rope);
         // How far off the game still draws it (Entity.shouldRenderAtSqrDistance, which types override), in
         // blocks at a view scale of 1: found by asking, so no type's own rule is written here.
         double near = 0;

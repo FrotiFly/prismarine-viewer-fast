@@ -89,4 +89,24 @@ const inside: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside];
+/** Leads: creatures tied to fence posts and one led by another (a lead is restored from its save as its creature ticks). */
+const leads: Scene = {
+  name: "leads",
+  tags: ["entities", "leads", ...LATE],
+  build(builder) {
+    builder.fill([-8, -1, -6], [8, -1, 8], "smooth_stone");
+    builder.set([0, 0, 0], "oak_fence");
+    builder.set([-4, 0, 3], "oak_fence");
+    const post = (point: [number, number, number]): string => `leash:[I;${builder.at(point).join(",")}]`;
+    builder.summon("cow", [2.5, 0, 2.5], 200, `UUID:[I;1,2,3,4],${post([0, 0, 0])}`);
+    // (tied, not riding: it stands)
+    builder.summon("villager", [-6.5, 0, 1.5], 120, post([-4, 0, 3]));
+    builder.summon("wolf", [4.5, 0, 5.5], 160, "leash:{UUID:[I;1,2,3,4]}");
+    builder.view("front", [0.5, 2.4, -5], [0.5, 0.8, 2], { tick: 1 });
+    builder.view("post", [1.5, 1.8, -2.5], [1, 0.8, 1], { tick: 1 });
+    builder.view("side", [7, 2.2, 0], [-2, 0.8, 3], { tick: 1 });
+    builder.view("dusk", [0.5, 2.4, -5], [0.5, 0.8, 2], { time: 13000, tick: 1 });
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads];
