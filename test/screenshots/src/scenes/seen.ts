@@ -56,7 +56,13 @@ const glowing: Scene = {
     builder.summon("skeleton", [2.5, 0, 0.5], 160, `Glowing:1b,${invisibleForever}`);
     builder.summonRaw("armor_stand", [5.5, 0, 0.5], '{Glowing:1b,NoGravity:1b,Rotation:[180f,0f],equipment:{head:{id:"minecraft:iron_helmet",count:1},chest:{id:"minecraft:iron_chestplate",count:1}}}');
     builder.summon("cow", [0.5, 0, 4.5], 30, "");
+    // (one on a team: outlined in the team's colour)
+    builder.summon("husk", [-5.5, 0, 4.5], 160, 'Glowing:1b,Tags:["glowred"]');
+    builder.raw("team add glowred");
+    builder.raw("team modify glowred color red");
+    builder.raw("team join glowred @e[tag=glowred]");
     builder.view("front", [0.5, 2, -6], [0.5, 1, 0.5]);
+    builder.view("team", [-3.5, 2, 0.5], [-5.5, 1, 4.5]);
     builder.view("near-wall", [-1.5, 1.6, -4.2], [-1.5, 1, 0.5]);
     builder.view("behind", [0.5, 2.4, 7], [0.5, 1, 0.5]);
     builder.view("night", [0.5, 2, -6], [0.5, 1, 0.5], { time: 18000 });
