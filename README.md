@@ -272,7 +272,8 @@ render distance in blocks. More options, for matching a particular client: `flat
 `effects` are what the camera's player is under, as the game draws them: `{ nightVision, blindness, darkness }`,
 each `{ duration, infinite }` (night vision lights the dark and brightens the fog; blindness and darkness draw
 the fog in and hide the sky; darkness also dims the light in pulses). The mineflayer page passes the bot's
-own in the first person.
+own in the first person. `spectator`: the camera is a spectator's, who sees invisible creatures see-through
+(to anyone else their bodies are not drawn, but what they wear, hold and their eyes are).
 
 `viewer.setBiomes(table)` gives each biome its own colours: `biomeTable(biomes, colorMaps)` from
 `viewer/lib/biomes.js` makes the table from the game's biome files (`data/minecraft/worldgen/biome/*.json`)

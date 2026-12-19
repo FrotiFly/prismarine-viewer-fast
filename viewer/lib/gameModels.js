@@ -161,7 +161,7 @@ function layerMaterial (version, renderType, cull, texture, tint, owned, overlay
   const material = bright ? new THREE.MeshBasicMaterial(options) : new THREE.MeshLambertMaterial(options)
   if (PER_FACE_LIGHTING.test(renderType)) material.defines = { MC_PER_FACE: '' }
   if (/^eyes/.test(renderType)) {
-    material.blending = THREE.AdditiveBlending
+    // (RenderPipelines.EYES: blended by the picture's alpha as anything translucent is, not added)
     material.depthWrite = false
   }
   if (/z_offset/.test(renderType)) {
@@ -181,7 +181,8 @@ function layerMaterial (version, renderType, cull, texture, tint, owned, overlay
   const made = typeof texture === 'object' ? texture : undefined
   withTexture(made ? made.key : texturePath(version, texture), map => {
     material.map = map
-    material.visible = true
+    // (unless its entity hides it meanwhile: entities.js showInvisible)
+    material.visible = !material.userData.hidden
     material.needsUpdate = true
   }, made)
   owned.push(material)
@@ -311,6 +312,7 @@ function buildLayers (layers, version, model, owned, ownedGeometries, poses) {
       if (!layer.tex || layer.tex === 'null') return
       const material = layerMaterial(version, layer.rt, layer.cull, layer.tex, layer.tint, owned, layer.ov)
       material.userData.layer = index
+      material.userData.shownInvisible = !!layer.iv
       const posed = posedGroup(pose)
       if (model.posed) model.posed.push(posed)
       posed.add(buildPart(layer.root, material, model))
@@ -321,6 +323,8 @@ function buildLayers (layers, version, model, owned, ownedGeometries, poses) {
       for (const [texture, quads] of Object.entries(layer.quads)) {
         const material = layerMaterial(version, layer.rt, layer.cull, texture, undefined, owned, layer.ov)
         material.vertexColors = true
+        material.userData.layer = index
+        material.userData.shownInvisible = !!layer.iv
         const geometry = quadsGeometry(quads)
         ownedGeometries.push(geometry)
         parent.add(new THREE.Mesh(geometry, material))
@@ -597,6 +601,7 @@ module.exports = {
   gameBlockMesh,
   blockStateKey,
   texturePath,
+  withTexture,
   texturesPending,
   REST_AGE,
   WALK_CYCLE

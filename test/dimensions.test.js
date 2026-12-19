@@ -108,3 +108,53 @@ describe('what the camera player is under', () => {
     expect(cameraEffects(bot)).toEqual({ nightVision: { duration: -1, infinite: true } })
   })
 })
+
+describe('an invisible entity (LivingEntityRenderer)', () => {
+  const THREE = require('three')
+  const { showInvisible } = require('../viewer/lib/entities')
+  const made = () => {
+    const mesh = new THREE.Group()
+    const material = (layer, shownInvisible) => Object.assign(new THREE.MeshLambertMaterial({ map: new THREE.Texture() }), { userData: { own: true, layer, shownInvisible } })
+    const body = material(0, false)
+    const eyes = material(1, true)
+    const armour = Object.assign(new THREE.MeshLambertMaterial(), { userData: { layer: 0 } })
+    for (const m of [body, eyes, armour]) mesh.add(new THREE.Mesh(new THREE.BufferGeometry(), m))
+    return { mesh, body, eyes, armour }
+  }
+  test('shows what it wears and its eyes, not its body', () => {
+    const { mesh, body, eyes, armour } = made()
+    showInvisible(mesh, true)
+    expect([body.visible, eyes.visible, armour.visible]).toEqual([false, true, true])
+    showInvisible(mesh, false)
+    expect(body.visible).toBe(true)
+  })
+  test('keeps hidden what it hides when a texture comes later', () => {
+    const { mesh, body } = made()
+    body.map = null
+    showInvisible(mesh, true)
+    expect(body.visible).toBe(false)
+    expect(body.userData.hidden).toBe(true)
+  })
+  test('shows a spectator its body, see-through', () => {
+    const { mesh, body } = made()
+    showInvisible(mesh, true, true)
+    expect([body.visible, body.transparent]).toEqual([true, true])
+    expect(body.opacity).toBeCloseTo(38 / 255)
+    showInvisible(mesh, false, true)
+    expect([body.transparent, body.opacity]).toEqual([false, 1])
+  })
+})
+
+describe('the flames on something burning (FlameFeatureRenderer)', () => {
+  const { flameQuads } = require('../viewer/lib/entity/flame')
+  test('stand one over another, each narrower and further back, as many as its height takes', () => {
+    // a zombie's box: 0.6 by 1.95
+    const quads = flameQuads(0.6, 1.95)
+    expect(quads.length).toBe(Math.ceil((1.95 / 0.84) / 0.45))
+    expect(quads[0]).toMatchObject({ picture: 0, mirrored: false })
+    expect(quads[1].x1).toBeCloseTo(quads[0].x1 * 0.9)
+    expect(quads[1].y0).toBeCloseTo(0.45 * 0.84)
+    expect(quads[1].z).toBeLessThan(quads[0].z)
+    expect(quads[2]).toMatchObject({ picture: 0, mirrored: true })
+  })
+})

@@ -4,7 +4,8 @@ const TWEEN = require('@tweenjs/tween.js')
 const Entity = require('./entity/Entity')
 const { getItemMesh, animateItem } = require('./entity/Item')
 const { dispose3 } = require('./dispose')
-const { gameEntity, hasGameModel, gameModelFar, gameModelBox, variantNames, gameEntityMesh, poseGameModel, showSkinParts, hangCape, rotateGameModelPart, faceGameModel, REST_AGE } = require('./gameModels')
+const { gameEntity, hasGameModel, gameModelFar, gameModelBox, variantNames, gameEntityMesh, poseGameModel, showSkinParts, hangCape, rotateGameModelPart, faceGameModel, REST_AGE, withTexture, texturePath } = require('./gameModels')
+const { flameMesh, faceFlames } = require('./entity/flame')
 const { wearArmour, holdItems, thrustSpear, swingOf, undress, itemName } = require('./wearing')
 const { humanoidPose, armPoses } = require('./humanoid')
 const { Living, fallen } = require('./living')
@@ -171,6 +172,8 @@ function usedHand (meta = {}) {
 // crouching) is what the body goes by.
 const isSneaking = (meta = {}) => (Number(meta.shared_flags ?? 0) & 2) !== 0
 const isInvisible = (meta = {}) => (Number(meta.shared_flags ?? 0) & 32) !== 0
+// (1: on fire, which the client shows by its flames: Entity.isOnFire, displayFireAnimation)
+const isOnFire = (meta = {}) => (Number(meta.shared_flags ?? 0) & 1) !== 0
 const CROUCHING = 5
 const isCrouching = (meta = {}) => meta.pose === undefined ? isSneaking(meta) : meta.pose === CROUCHING || meta.pose === 'crouching'
 
@@ -258,6 +261,8 @@ function getEntityMesh (entity, scene, version) {
     const mesh = gameEntityMesh(key, version, worn)
     mesh.modelKey = key
     mesh.version = version
+    // (the entity's own layers, before anything is put on it: what invisibility hides)
+    mesh.traverse(({ material }) => { if (material?.userData.layer !== undefined) material.userData.own = true })
     // (what is alive walks, strikes and is hurt: the file marks what reddens. An armour stand stands as its
     // own metadata has it.)
     if (entity.name !== 'armor_stand' && (mesh.gameModel.avatar || mesh.gameModel.moving.length > 0 || gameEntity(key).layers.some(layer => layer.ov))) mesh.living = new Living()
@@ -383,6 +388,35 @@ function flapPhantom (mesh, flapTime) {
   }
 }
 
+// LivingEntityRenderer: an invisible entity's own body is not drawn, nor its layers that ask whether it is
+// invisible (the file marks those that do not: `iv`, such as eyes); what it wears and holds is. To a spectator
+// (Entity.isInvisibleTo) the body is drawn see-through instead, at 0x26 of 0xFF.
+const SEEN_THROUGH = 0x26 / 0xff
+function showInvisible (mesh, invisible, spectator = false) {
+  if (!!mesh.invisible === invisible && !!mesh.seenBySpectator === spectator) return
+  mesh.invisible = invisible
+  mesh.seenBySpectator = spectator
+  mesh.traverse((object) => {
+    const { material } = object
+    if (!material?.userData.own) return
+    const data = material.userData
+    if (!data.seen) data.seen = { transparent: material.transparent, opacity: material.opacity, depthWrite: material.depthWrite, side: material.side }
+    const affected = invisible && !data.shownInvisible
+    const faint = affected && spectator && data.layer === 0
+    data.hidden = affected && !faint
+    // (one whose texture has yet to come is shown when it comes: gameModels.js layerMaterial)
+    material.visible = !data.hidden && !!material.map
+    // (the see-through body before what is still drawn over it, such as eyes, as the game submits them)
+    object.renderOrder = faint ? -1 : 0
+    material.transparent = faint || data.seen.transparent
+    material.opacity = faint ? SEEN_THROUGH : data.seen.opacity
+    material.depthWrite = faint ? false : data.seen.depthWrite
+    // (RenderTypes.entityTranslucentCullItemTarget: its back faces culled)
+    material.side = faint ? THREE.FrontSide : data.seen.side
+    material.needsUpdate = true
+  })
+}
+
 const ORB_STEPS = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3]
 function orbIcon (value) {
   const step = ORB_STEPS.findIndex(least => value >= least)
@@ -409,6 +443,29 @@ class Entities {
     this.viewScale = 1
     // whether piglins and hoglins turn into zombies here (the dimension's gameplay/piglins_zombify): they shiver
     this.piglinsZombify = true
+    // whether the camera is a spectator's, to whom invisible entities show see-through (setSpectatorCamera)
+    this.spectatorCamera = false
+  }
+
+  // Flames on an entity that is on fire, none on one that is not
+  burn (mesh, record) {
+    const burning = isOnFire(record?.meta) && record?.width !== undefined
+    if (burning && !mesh.flames) {
+      mesh.flames = flameMesh(record.width, record.height ?? record.width, this.version, withTexture, texturePath)
+      mesh.add(mesh.flames)
+    } else if (!burning && mesh.flames) {
+      mesh.remove(mesh.flames)
+      dispose3(mesh.flames)
+      delete mesh.flames
+    }
+  }
+
+  setSpectatorCamera (spectator) {
+    if (this.spectatorCamera === spectator) return
+    this.spectatorCamera = spectator
+    for (const [id, mesh] of Object.entries(this.entities)) {
+      if (mesh.gameModel) showInvisible(mesh, isInvisible(this.known[id]?.meta), spectator)
+    }
   }
 
   setVersion (version) {
@@ -424,6 +481,7 @@ class Entities {
     if (camera) {
       for (const mesh of Object.values(this.entities)) {
         if (mesh.gameModel) faceGameModel(mesh, camera)
+        if (mesh.flames) faceFlames(mesh.flames, camera, mesh.rotation.y)
         // (not drawn beyond its type's distance, as in the game)
         if (mesh.drawFar !== undefined) mesh.visible = mesh.position.distanceTo(camera.position) < mesh.drawFar * this.viewScale
       }
@@ -485,7 +543,8 @@ class Entities {
       const top = crouching ? 1.5 - 0.125 : gameEntity(mesh.modelKey)?.tag ?? record.height ?? 1.8
       tag.position.set(mesh.position.x, mesh.position.y + tagHeight(top), mesh.position.z)
       tag.face(camera)
-      if ((!this.nameTags && !tag.content.team) || isInvisible(record.meta) || mesh.visible === false) tag.visible = false
+      // (an invisible entity's name is not shown, but to a spectator: Entity.isInvisibleTo)
+      if ((!this.nameTags && !tag.content.team) || (isInvisible(record.meta) && !this.spectatorCamera) || mesh.visible === false) tag.visible = false
     }
   }
 
@@ -523,7 +582,8 @@ class Entities {
   // the two fixed lights' shade, which shading.js gives every Lambert material, by that).
   setLight (colorAt) {
     for (const mesh of Object.values(this.entities)) {
-      const color = colorAt({ x: mesh.position.x, y: mesh.position.y + 0.5, z: mesh.position.z })
+      // (something on fire is lit as block light 15 is there, flames and all: EntityRenderer.getBlockLightLevel)
+      const color = colorAt({ x: mesh.position.x, y: mesh.position.y + 0.5, z: mesh.position.z }, mesh.flames ? 15 : undefined)
       if (!color) continue
       // (a name is never quite dark: LightCoordsUtil.lightCoordsWithEmission(light, 2), but for someone sneaking)
       if (mesh.nameTag) mesh.nameTag.light(mesh.nameTag.content.sneaking ? color : colorAt({ x: mesh.position.x, y: mesh.position.y + 0.5, z: mesh.position.z }, 2))
@@ -531,6 +591,10 @@ class Entities {
       if (mesh.hurt) redden(mesh)
       mesh.traverse((part) => {
         if (!part.material || !part.material.color) return
+        if (part.material.userData.flame) {
+          part.material.color.setRGB(color[0], color[1], color[2])
+          return
+        }
         // (a game model's layer has a tint of its own under the light, and its glowing layers no light)
         const tint = part.material.userData.tint
         if (part.material.userData.bright) return
@@ -607,8 +671,10 @@ class Entities {
     }
 
     const e = this.entities[entity.id]
+    if (!entity.delete) this.burn(e, record)
     if (e.gameModel && !entity.delete) {
       if (looks || e.modelKey !== e.dressedAs) applyLook(e, entity)
+      if (looks || e.modelKey !== e.dressedAs) showInvisible(e, isInvisible(record?.meta), this.spectatorCamera)
       e.dressedAs = e.modelKey
       if (record && !e.living && record.name !== 'armor_stand' && (entity.pitch !== undefined || entity.headYaw !== undefined || entity.yaw !== undefined)) {
         // The viewer's yaw is pi less the game's and its pitch the game's negated: the head's yaw less
@@ -663,4 +729,4 @@ class Entities {
   }
 }
 
-module.exports = { Entities, gameModelKey, hangingPosition, drawDistance, phantomFlapTime, flapPhantom }
+module.exports = { Entities, gameModelKey, hangingPosition, drawDistance, phantomFlapTime, flapPhantom, showInvisible }

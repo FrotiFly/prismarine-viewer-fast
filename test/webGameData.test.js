@@ -43,7 +43,7 @@ describe('pageSetup', () => {
 
 describe('botEnvironment', () => {
   test('is the time, weather, world age, flatness and biome where the bot is', () => {
-    expect(botEnvironment(fakeBot())).toEqual({ ticks: 13000, rain: 0.5, thunder: 0, gameTime: 50000, flat: true, biome: 'plains', effects: {} })
+    expect(botEnvironment(fakeBot())).toEqual({ ticks: 13000, rain: 0.5, thunder: 0, gameTime: 50000, flat: true, biome: 'plains', effects: {}, spectator: false })
   })
 
   test('picks the moon phase from the moon timeline by the world age', () => {
@@ -66,7 +66,7 @@ describe('botEnvironment', () => {
   })
 
   test('a bot before its first time packet is at noon-ish daylight with no rain', () => {
-    expect(botEnvironment({ game: {}, entity: { position: { floored: () => ({}) } } })).toEqual({ ticks: 6000, rain: 0, thunder: 0, gameTime: 0, flat: false, effects: {} })
+    expect(botEnvironment({ game: {}, entity: { position: { floored: () => ({}) } } })).toEqual({ ticks: 6000, rain: 0, thunder: 0, gameTime: 0, flat: false, effects: {}, spectator: false })
   })
 })
 

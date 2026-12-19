@@ -69,7 +69,7 @@ class Viewer {
   // `hold`: with `animationTicks`, the moment everything that moves is held at: { age, attack, hurt, walk, ... }
   // (Entities.hold) and { lid, bell, pot, book } (BlockEntities.hold).
   // `biome`: the biome the camera is in, for a viewer without a world of its own to ask (the browser page).
-  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, hold, biome, effects = {} } = {}) {
+  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, hold, biome, effects = {}, spectator = false } = {}) {
     this.environmentInputs = timeline ? { timeline, dimension, ticks, rain, thunder } : null
     this.cameraBiome = biome ?? this.biomeAtCamera()
     // (and what the camera player's effects do to the light: night vision, darkness)
@@ -85,6 +85,8 @@ class Viewer {
     this.world.setCardinalLight?.(env.cardinalLight ?? 'default')
     setEntityLights(env.cardinalLight ?? 'default')
     this.entities.nameTags = nameTags
+    // (a spectator's camera sees invisible entities, see-through)
+    this.entities.setSpectatorCamera?.(spectator)
     this.entities.piglinsZombify = dimension?.attributes?.['minecraft:gameplay/piglins_zombify'] ?? true
     this.precipitation.setLevel(rain)
     this.skyState = timeline ? { moonPhase, gameTime, clouds } : null
