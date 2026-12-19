@@ -139,7 +139,15 @@ function showsName (team, mine) {
 
 // Everything a viewer is told of an entity when it first sees it
 function entityDescription (bot, e) {
-  return { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, ...droppedItem(bot.registry, e), ...entityLook(bot.registry, e), equipment: e === bot.entity ? ownEquipment(bot) : entityEquipment(bot.registry, e), nameTag: entityNameTag(bot, e), ...playerSkin(bot, e) }
+  return { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, ...droppedItem(bot.registry, e), ...entityLook(bot.registry, e), equipment: e === bot.entity ? ownEquipment(bot) : entityEquipment(bot.registry, e), nameTag: entityNameTag(bot, e), outlineColor: entityOutlineColor(bot, e), ...playerSkin(bot, e) }
+}
+
+// The colour a glowing entity is outlined in (Entity.getTeamColor): its team's, by its name or (a creature's)
+// its UUID, as 0xRRGGBB; white on none, or on a team without a colour
+function entityOutlineColor (bot, e) {
+  const team = bot.teamMap?.[e.username ?? e.uuid]
+  const name = typeof team?.color === 'object' ? team.color?.name : team?.color
+  return (name && name !== 'reset' ? textColor(name) : undefined) ?? 0xffffff
 }
 
 // The bot's own equipment: the server does not send a player what it wears itself, it is in its inventory
@@ -206,8 +214,13 @@ class WorldView extends EventEmitter {
     const worldView = this
     const hidden = (e) => e === bot.entity && !worldView.options.self
     const send = (entity) => worldView.emitter.emit('entity', entity)
+    // (and every entity's outline colour, which its team gives it)
     const sendNames = () => {
-      for (const e of Object.values(bot.entities)) if (e && !hidden(e) && e.username !== undefined) send({ id: e.id, nameTag: entityNameTag(bot, e) })
+      for (const e of Object.values(bot.entities)) {
+        if (!e || hidden(e)) continue
+        if (e.username !== undefined) send({ id: e.id, nameTag: entityNameTag(bot, e), outlineColor: entityOutlineColor(bot, e) })
+        else send({ id: e.id, outlineColor: entityOutlineColor(bot, e) })
+      }
     }
     this.listeners[bot.username] = {
       // 'move': botPosition,

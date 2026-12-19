@@ -95,6 +95,8 @@ class EntityOutline {
         this.silhouettes.delete(material)
       })
     }
+    // (its faces culled as the material's are now: an invisible body seen through culls its back faces)
+    silhouette.side = material.side
     const map = material.map
     silhouette.uniforms.map.value = map
     silhouette.uniforms.hasMap.value = map ? 1 : 0

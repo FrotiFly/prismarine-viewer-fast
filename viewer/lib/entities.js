@@ -681,6 +681,7 @@ class Entities {
       this.burn(e, record)
       // (Minecraft.shouldEntityAppearGlowing: outlined, in white but for its team's colour: outline.js)
       e.glowing = isGlowing(record?.meta)
+      if (typeof entity.outlineColor === 'number') e.outlineColor = [(entity.outlineColor >> 16 & 255) / 255, (entity.outlineColor >> 8 & 255) / 255, (entity.outlineColor & 255) / 255]
     }
     if (e.gameModel && !entity.delete) {
       if (looks || e.modelKey !== e.dressedAs) applyLook(e, entity)
