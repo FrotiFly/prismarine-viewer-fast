@@ -69,4 +69,24 @@ const glowing: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning, glowing];
+/** The camera in lava and in powder snow: their own fog, near, and no sky (to a spectator, out to half its sight). */
+const inside: Scene = {
+  name: "inside",
+  tags: ["fog", "fluids", ...LATE],
+  build(builder) {
+    builder.fill([-12, -1, -6], [12, -1, 8], "smooth_stone");
+    // (a pool walled in stone above the ground: the scene world's ground is near the bottom of the world)
+    builder.fill([-5, 0, -5], [5, 5, 5], "stone");
+    builder.fill([-4, 0, -4], [4, 5, 4], "lava");
+    builder.fill([2, 0, 2], [3, 1, 3], "gold_block");
+    builder.fill([6, 0, -1], [8, 3, 1], "powder_snow");
+    builder.fill([-8, 0, 3], [-6, 4, 5], "oak_log");
+    builder.fill([10, 0, 4], [11, 3, 5], "bricks");
+    builder.view("lava", [-2.5, 2.5, -2.5], [3, 1, 3]);
+    builder.view("lava-up", [0.5, 4.4, 0.5], [0.5, 20, 1]);
+    builder.view("powder-snow", [7.5, 1.6, 0.5], [12, 1.5, 4]);
+    builder.view("powder-snow-back", [7.5, 1.6, 0.5], [-8, 1, 4]);
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside];
