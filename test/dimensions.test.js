@@ -158,3 +158,15 @@ describe('the flames on something burning (FlameFeatureRenderer)', () => {
     expect(quads[2]).toMatchObject({ picture: 0, mirrored: true })
   })
 })
+
+describe('the camera in lava or powder snow', () => {
+  test('sees their colour, near or (a spectator) half its distance, and no sky', () => {
+    const env = computeEnvironment({ dimension: OVERWORLD, ticks: 6000 })
+    const lava = computeFog(env, { renderDistance: 6, inFluid: 'lava' })
+    expect(lava.color.map(c => Math.round(c * 255))).toEqual([0x99, 0x1a, 0])
+    expect([lava.environmentalStart, lava.environmentalEnd, lava.skyHidden]).toEqual([0.25, 1, true])
+    expect(computeFog(env, { renderDistance: 6, inFluid: 'lava', spectator: true }).environmentalEnd).toBe(48)
+    const snow = computeFog(env, { renderDistance: 6, inFluid: 'powder_snow' })
+    expect([snow.environmentalStart, snow.environmentalEnd]).toEqual([0, 2])
+  })
+})

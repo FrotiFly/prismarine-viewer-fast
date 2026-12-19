@@ -228,6 +228,10 @@ function lerpColor8 (t, a, b) {
   return [0, 1, 2].map((i) => Math.floor(lerp(t, Math.round(a[i] * 255), Math.round(b[i] * 255))) / 255)
 }
 
+// LavaFogEnvironment's and PowderedSnowFogEnvironment's colours
+const LAVA_FOG_COLOR = [0x99 / 255, 0x1a / 255, 0]
+const POWDER_SNOW_FOG_COLOR = [0x9f / 255, 0xba / 255, 0xcc / 255]
+
 // The default of the visual/water_fog_color attribute (#050533); biomes that set their own are not known here
 const WATER_FOG_COLOR = parseColor('#050533')
 
@@ -241,10 +245,28 @@ const WATER_FOG_COLOR = parseColor('#050533')
 // Returns { color, environmentalStart, environmentalEnd, renderDistanceStart, renderDistanceEnd, skyEnd }.
 //   effects: what the camera's player is under (cameraEffects): blindness and darkness draw the fog in and
 //   darken it, and hide the sky; night vision brightens it
-function computeFog (env, { renderDistance = 6, forward = [0, 0, -1], inWater = false, waterVision = 1, rainFog = 0, cameraY = 64, minY = -64, flat = false, effects = {} } = {}) {
+//   inFluid: 'lava' or 'powder_snow' when the camera is in either (Lava- and PowderedSnowFogEnvironment), which
+//   come before everything else; spectator: the camera is a spectator's, who sees further in them
+function computeFog (env, { renderDistance = 6, forward = [0, 0, -1], inWater = false, waterVision = 1, rainFog = 0, cameraY = 64, minY = -64, flat = false, effects = {}, inFluid, spectator = false } = {}) {
   const blocks = renderDistance * 16
   const fog = {}
   let color
+  if (inFluid === 'lava' || inFluid === 'powder_snow') {
+    color = inFluid === 'lava' ? LAVA_FOG_COLOR : POWDER_SNOW_FOG_COLOR
+    if (spectator) Object.assign(fog, { environmentalStart: -8, environmentalEnd: blocks * 0.5 })
+    else if (inFluid === 'lava' && effects.fireResistance) Object.assign(fog, { environmentalStart: 0, environmentalEnd: 5 })
+    else Object.assign(fog, inFluid === 'lava' ? { environmentalStart: 0.25, environmentalEnd: 1 } : { environmentalStart: 0, environmentalEnd: 2 })
+    fog.skyEnd = fog.environmentalEnd
+    // (their colour is neither darkened nor brightened by the eyes' adaptation; night vision still brightens it)
+    const brighten = effects.nightVision > 0 && !effects.darkness ? effects.nightVision : 0
+    fog.color = brighten > 0 ? color.map((c) => lerp(brighten, c, c / Math.max(...color))) : color
+    // (LevelRenderer.addSkyPass: no sky in either)
+    fog.skyHidden = true
+    const span = Math.min(64, Math.max(4, blocks / 10))
+    fog.renderDistanceStart = blocks - span
+    fog.renderDistanceEnd = blocks
+    return fog
+  }
   if (inWater) {
     color = env.waterFogColor ?? WATER_FOG_COLOR
     fog.environmentalStart = -8

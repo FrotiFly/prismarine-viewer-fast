@@ -42,10 +42,15 @@ class AskedWorld {
   }
 
   // As World.inWater. Where it is not known yet, as it was: the camera has moved on by a block, most often
-  inWater ({ x, y, z }) {
-    const level = this.look(this.waters, [Math.floor(x), Math.floor(y), Math.floor(z)])
-    if (level !== null) this.wasInWater = y - Math.floor(y) < level
-    return this.wasInWater
+  inWater (at) {
+    return this.fogTypeAt(at) === 'water'
+  }
+
+  // As World.fogTypeAt. Where it is not known yet, as it was
+  fogTypeAt ({ x, y, z }) {
+    const fluid = this.look(this.waters, [Math.floor(x), Math.floor(y), Math.floor(z)])
+    if (fluid !== null) this.wasIn = fluid && y - Math.floor(y) < fluid.level ? fluid.kind : null
+    return this.wasIn ?? null
   }
 
   // Once a frame: send for what was asked anew and, now and then, for all that is still looked at
@@ -84,7 +89,8 @@ function answer (world, question) {
   const found = { epoch, question, lights: [], columns: [], waters: [] }
   for (let i = 0; i < lights.length; i += 3) found.lights.push(world.lightAt(lights[i], lights[i + 1], lights[i + 2]))
   for (let i = 0; i < columns.length; i += 2) found.columns.push(world.precipitationAt(columns[i], columns[i + 1]))
-  for (let i = 0; i < waters.length; i += 3) found.waters.push(world.waterLevel(waters[i], waters[i + 1], waters[i + 2]))
+  // (false for nothing there: null is what is not known yet)
+  for (let i = 0; i < waters.length; i += 3) found.waters.push(world.fluidAt(waters[i], waters[i + 1], waters[i + 2]) ?? false)
   return found
 }
 

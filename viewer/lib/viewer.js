@@ -11,6 +11,16 @@ const { EntityOutline } = require('./outline')
 const { Sky } = require('./sky')
 const { Precipitation } = require('./precipitation')
 
+// What the camera is in, for the fog: { inWater, inFluid ('lava' or 'powder_snow') } (Camera.getFluidInCamera)
+function cameraFluid (lightSource, position) {
+  if (!lightSource) return { inWater: false }
+  if (typeof lightSource.fogTypeAt === 'function') {
+    const kind = lightSource.fogTypeAt(position)
+    return { inWater: kind === 'water', inFluid: kind === 'lava' || kind === 'powder_snow' ? kind : undefined }
+  }
+  return { inWater: typeof lightSource.inWater === 'function' ? lightSource.inWater(position) : false }
+}
+
 class Viewer {
   // workers: how many threads mesh the terrain (2 unless given). Each holds a copy of the world;
   // four loaded a view of 121 columns no sooner, in Node or in a browser.
@@ -148,7 +158,8 @@ class Viewer {
     const fog = computeFog(env, {
       ...this.fogSettings,
       forward: [forward.x, forward.y, forward.z],
-      inWater: this.lightSource && typeof this.lightSource.inWater === 'function' ? this.lightSource.inWater(position) : false,
+      ...cameraFluid(this.lightSource, position),
+      spectator: this.entities.spectatorCamera,
       rainFog: (env.rain ?? 0) * openSky,
       cameraY: position.y
     })
@@ -249,6 +260,7 @@ class Viewer {
       lightAt: (pos) => world.lightAt(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z)),
       precipitationAt: (x, z) => world.precipitationAt(x, z),
       inWater: (pos) => world.inWater(pos.x, pos.y, pos.z),
+      fogTypeAt: (pos) => world.fogTypeAt(pos.x, pos.y, pos.z),
       biomeAt: (pos) => world.biomeNameAt(pos.x, pos.y, pos.z)
     }
     this.localWorldHandlers = {

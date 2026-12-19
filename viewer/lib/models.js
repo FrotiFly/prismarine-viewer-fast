@@ -580,6 +580,8 @@ function prepareElement (faces, world, block, element, globalMatrix, globalShift
   for (const face in element.faces) {
     const eFace = element.faces[face]
     const dir = matmul3(globalMatrix, elemFaces[face].dir)
+    const cullName = eFace.cullface === 'bottom' ? 'down' : eFace.cullface
+    const cullDir = cullName && elemFaces[cullName] ? matmul3(globalMatrix, elemFaces[cullName].dir) : dir
     const { u, v, su, sv } = eFace.texture
     // "uvlock": the texture keeps to the world's axes however the model is turned (stairs, fences, walls)
     const tile = (uvlock && globalMatrix) ? tileRect(eFace, element, face) : null
@@ -616,6 +618,10 @@ function prepareElement (faces, world, block, element, globalMatrix, globalShift
     const otherDiagonal = face === 'west' || face === 'east'
     faces.push({
       cull: !!eFace.cullface,
+      // (the side whose neighbour hides it, turned as the block is: most often the way the face looks, but not
+      // always, as with powder snow's inward faces)
+      cullStep: eFace.cullface ? stepOf(cullDir) : undefined,
+      cullDy: eFace.cullface ? Math.round(cullDir[1]) : undefined,
       way: wayOf(positions, otherDiagonal ? [0, 3, 2] : [0, 1, 2]),
       step: stepOf(dir),
       dy: Math.round(dir[1]),
@@ -869,10 +875,11 @@ function meshSection (sx, sy, sz, world, blocksStates) {
           for (let i = 0; i < faces.length; i++) {
             const face = faces[i]
             if (face.cull) {
-              const neighbor = blocks[at + face.step]
-              if (!neighbor || (flags[at + face.step] & SOLID)) continue
+              const step = face.cullStep ?? face.step
+              const neighbor = blocks[at + step]
+              if (!neighbor || (flags[at + step] & SOLID)) continue
               if (neighbor.type === block.type && hidesItsLike(block.name)) continue
-              if (sy + y + face.dy < minY) continue
+              if (sy + y + (face.cullDy ?? face.dy) < minY) continue
             }
             if (offset === undefined) offset = modelOffset(block.name, sx + x, sz + z) ?? NO_OFFSET
             const tint = face.tintindex === undefined ? WHITE : tintOf(world, block, face.tintindex, biome ??= view.biomeAt(x, y, z), sx + x, sz + z)

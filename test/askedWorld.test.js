@@ -6,6 +6,10 @@ describe('a world that is asked of a worker', () => {
     light: { block: 3, sky: 0 },
     lightAt () { return this.light },
     waterLevel: (x, y) => y < 63 ? 1 : y === 63 ? 8 / 9 : 0,
+    fluidAt (x, y, z) {
+      const level = this.waterLevel(x, y, z)
+      return level > 0 ? { kind: 'water', level } : null
+    },
     precipitationAt: (x, z) => x < 0 ? null : { top: x + z, kind: 'rain' }
   }
   let questions, asked

@@ -139,7 +139,30 @@ class World {
   // Whether a point is in water: in a water block below its surface, or in a waterlogged block (the
   // game's Camera.getFluidInCamera, which decides the fog; the surface of still water is 8/9 up)
   inWater (x, y, z) {
-    return y - Math.floor(y) < this.waterLevel(x, y, z)
+    return this.fogTypeAt(x, y, z) === 'water'
+  }
+
+  // What the camera at a place is in, as Camera.getFluidInCamera has it: 'water', 'lava', 'powder_snow' or null
+  fogTypeAt (x, y, z) {
+    const fluid = this.fluidAt(x, y, z)
+    return fluid && y - Math.floor(y) < fluid.level ? fluid.kind : null
+  }
+
+  // What fills the block at a place, and how far up: { kind: 'water' | 'lava' | 'powder_snow', level (1 to the
+  // top) }, or null
+  fluidAt (x, y, z) {
+    const water = this.waterLevel(x, y, z)
+    if (water > 0) return { kind: 'water', level: water }
+    const bx = Math.floor(x)
+    const by = Math.floor(y)
+    const bz = Math.floor(z)
+    const column = this.columnAt(bx, bz)
+    if (!column) return null
+    const at = (yy) => this.blocksByStateId[column.getBlockStateId(new Vec3(bx & 15, yy, bz & 15))]
+    const block = at(by)
+    if (block?.name === 'powder_snow') return { kind: 'powder_snow', level: 1 }
+    if (block?.name !== 'lava') return null
+    return { kind: 'lava', level: at(by + 1)?.name === 'lava' ? 1 : 8 / 9 }
   }
 
   // How far up the block at a place water stands in it: 0 for none, 1 to the top
