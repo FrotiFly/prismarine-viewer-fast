@@ -39,6 +39,8 @@ export interface ViewOptions {
   hold?: Hold;
   /** Effects the camera is under (`View.effects`). */
   effects?: CameraEffect[];
+  /** Ticks the server runs once the camera is there (`View.tick`). */
+  tick?: number;
 }
 
 /** An effect that changes what the camera sees, as the `effect` command names it. */
@@ -200,6 +202,7 @@ export class SceneBuilder {
       ...(options.hold === undefined ? {} : { hold: options.hold }),
       ...(this.scene.dimension === undefined ? {} : { dimension: this.scene.dimension }),
       ...(options.effects === undefined ? {} : { effects: options.effects }),
+      ...(options.tick === undefined ? {} : { tick: options.tick }),
     });
   }
 

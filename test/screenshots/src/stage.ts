@@ -36,6 +36,8 @@ export const NATURAL_LOBBY = { x: 8.5, y: 250, z: 8.5 };
 
 /** How long the count of entities near a natural view may take to stop changing. */
 const ENTITY_SETTLE_MS = 8000;
+/** How long the server is given to run the ticks a view asks for and send what changed. */
+const TICK_STEP_SETTLE_MS = 500;
 
 /** The gamerules that keep the world still; the scene world is saved with them. */
 export const STILL_WORLD_RULES: [string, string][] = [
@@ -108,6 +110,12 @@ export class Stage {
       await this.session.command(`effect give ${this.camera} minecraft:${effect} infinite 0 true`);
     }
     await this.session.command(inDimension(view.dimension, `tp ${this.camera} ${coordinate(view.x)} ${coordinate(view.y - EYE_HEIGHT)} ${coordinate(view.z)} ${view.yaw} ${view.pitch}`));
+    if (view.tick !== undefined) {
+      // (once the entities there are loaded, which they are a moment after the camera comes: it is theirs to tick)
+      await this.entitiesNear(view);
+      await this.session.command(`tick step ${view.tick}`);
+      await sleep(TICK_STEP_SETTLE_MS);
+    }
     return view.world === "natural" ? { ...view, entities: await this.entitiesNear(view) } : view;
   }
 

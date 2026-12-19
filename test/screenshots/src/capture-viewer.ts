@@ -236,6 +236,8 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
         // (the dimension the bot is in: its sky, fog and light; what it is under)
         dimensionName: bot.game.dimension,
         effects: gameData.cameraEffects(bot),
+        // (the camera is a spectator's, to whom invisible creatures show see-through)
+        spectator: true,
         nameTags: view.hold?.names === true,
         hold: view.hold,
         waterVision: 1,

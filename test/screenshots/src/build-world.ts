@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { WORK, WORLD_DIR } from "./paths.js";
 import { inDimension, SCENE_REACH, type Dimension } from "./scene.js";
 import { buildScene, SCENES } from "./scenes/index.js";
-import { isCommandError, openSession, saveWorld, sleep, type Session } from "./session.js";
+import { isCommandError, openSession, saveWorld, SCENES_SEED, sleep, type Session } from "./session.js";
 import { STILL_WORLD_RULES } from "./stage.js";
 
 const SESSION = "vt-build";
@@ -19,6 +19,8 @@ const INFO = join(WORK, "world-info.json");
 /** A hash of every command of every scene: what the built world was made from. */
 export function scenesHash(): string {
   const hash = createHash("sha256");
+  // (and the seed it is built on)
+  hash.update(SCENES_SEED);
   SCENES.forEach((_, index) => {
     hash.update(buildScene(index).commands.join("\n"));
   });

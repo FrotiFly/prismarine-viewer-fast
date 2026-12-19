@@ -83,6 +83,12 @@ export interface View {
   dimension?: "the_nether" | "the_end";
   /** Effects the camera is under for the view (without end, and without their particles): none when absent. */
   effects?: ("night_vision" | "blindness")[];
+  /**
+   * Ticks the server runs once the camera is there, the world being frozen otherwise: for what the server works
+   * out only as its entities tick, such as their being on fire (their shared flag). Only the chunks around the
+   * camera tick, and the scenes are further apart than that.
+   */
+  tick?: number;
 }
 
 /** The world a view is of, and so which kind of server serves it (session.ts). */

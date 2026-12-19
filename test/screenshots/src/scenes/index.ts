@@ -4,10 +4,11 @@ import { CLIENT_OPTIONS, ENTITY_RANGE, type Manifest, type View } from "../manif
 import { DIMENSION_GROUND_Y, LARGE_SIZE, SceneBuilder, sceneOrigin, type Scene } from "../scene.js";
 import { BLOCK_SCENES } from "./blocks.js";
 import { DIMENSION_SCENES } from "./dimensions.js";
+import { SEEN_SCENES } from "./seen.js";
 import { actorsAt, WORLD_SCENES } from "./world.js";
 
 /** The scenes in grid order. Append new ones: a scene's place in the list is its place in the world. */
-export const SCENES: Scene[] = [...BLOCK_SCENES, ...WORLD_SCENES, ...DIMENSION_SCENES];
+export const SCENES: Scene[] = [...BLOCK_SCENES, ...WORLD_SCENES, ...DIMENSION_SCENES, ...SEEN_SCENES];
 
 /** A calibration copy is turned by this much: about half a pixel at 640x360. */
 const JITTER = { yaw: 0.08, pitch: 0.05 };

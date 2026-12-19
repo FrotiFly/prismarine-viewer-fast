@@ -29,6 +29,12 @@ export interface Session {
 /** The seed of the survival world the `natural/*` views are of (their places were scouted on it). */
 export const NATURAL_SEED = "20261127";
 
+/**
+ * The seed of the scene world: fixed, so that every build of it is the same world, the end's islands around
+ * its scene and the hash of the seed the borders of biomes go by included.
+ */
+export const SCENES_SEED = "20261219";
+
 /** Everyone joins as a spectator, so the two cameras see each other's world and nothing of each other. */
 const PROPERTIES: Record<string, string> = {
   "online-mode": "false",
@@ -61,7 +67,7 @@ export type WorldKind = "scenes-build" | "scenes" | "natural-build" | "natural";
 function worldProperties(kind: WorldKind): Record<string, string> {
   switch (kind) {
     case "scenes-build":
-      return { "level-type": "minecraft:flat", "generate-structures": "false" };
+      return { "level-type": "minecraft:flat", "generate-structures": "false", "level-seed": SCENES_SEED };
     case "natural-build":
       return { "level-seed": NATURAL_SEED };
     default:

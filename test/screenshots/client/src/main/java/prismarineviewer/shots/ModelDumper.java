@@ -93,8 +93,8 @@ import org.jspecify.annotations.Nullable;
  * {@code hands: { right, left }}, {@code hold}, {@code hat}, {@code skull} (the part an item or a head hangs on and the
  * pose under it: {@code { n, m, x? }}) and {@code armour: { head, chest, legs, feet, wings: [layers] }} (as it wears iron, and an
  * elytra; the textures of every other material are in {@code equipment}).
- * A layer is {@code { m: 16 numbers (column-major pose), rt, cull, tex, tint, ov?, root }} ({@code ov}: it reddens when the
- * entity is hurt) with parts
+ * A layer is {@code { m: 16 numbers (column-major pose), rt, cull, tex, tint, ov?, iv?, root }} ({@code ov}: it reddens when the
+ * entity is hurt; {@code iv}: it is drawn while the entity is invisible) with parts
  * {@code { n, p: [x y z xRot yRot zRot], s?, h?, sd?, c: [cube indices], k: [parts], ly?, lp?, w?, a?, b? }} ({@code a}: what a
  * swing of the arm adds to the pose at twenty-four moments of it; {@code b}: 1 or -1 for an arm that sways as
  * AnimationUtils.bobModelPart has it),
@@ -370,6 +370,26 @@ public final class ModelDumper {
             unshaken(living);
         }
         List<Layer> rest = this.submitEntity(renderer, state, 0, 0, 0, 0);
+        if (state instanceof LivingEntityRenderState living) {
+            // which layers the renderer draws still when the entity is invisible (to the camera too: drawn when
+            // it is not, as to a spectator, the body is see-through)
+            living.isInvisible = true;
+            living.isInvisibleToPlayer = true;
+            List<Layer> unseen = this.submitEntity(renderer, state, 0, 0, 0, 0);
+            living.isInvisible = false;
+            living.isInvisibleToPlayer = false;
+            boolean[] taken = new boolean[rest.size()];
+            for (Layer still : unseen) {
+                for (int index = 0; index < rest.size(); index++) {
+                    Layer layer = rest.get(index);
+                    if (!taken[index] && java.util.Objects.equals(layer.renderType, still.renderType) && java.util.Objects.equals(layer.texture, still.texture) && (layer.root == null) == (still.root == null)) {
+                        taken[index] = true;
+                        layer.shownInvisible = true;
+                        break;
+                    }
+                }
+            }
+        }
         if (state instanceof LivingEntityRenderState living) {
             follow(rest, this.submitEntity(renderer, state, LOOK_YAW, 0, 0, 0), (part, delta) -> part.lookYaw = scaled(delta, (float) Math.toRadians(LOOK_YAW)));
             follow(rest, this.submitEntity(renderer, state, 0, LOOK_PITCH, 0, 0), (part, delta) -> part.lookPitch = scaled(delta, (float) Math.toRadians(LOOK_PITCH)));
@@ -1126,6 +1146,8 @@ public final class ModelDumper {
         int tint = -1;
         /** It reddens when the entity is hurt (it was submitted with the red overlay of the state it was asked under). */
         boolean overlay;
+        /** It is drawn while the entity is invisible (most of what an entity has on, its eyes): `iv`. */
+        boolean shownInvisible;
         /** An item's quads; a head worn on a head. */
         boolean item;
         boolean skull;
@@ -1139,6 +1161,9 @@ public final class ModelDumper {
             out.addProperty("cull", this.cull);
             if (this.overlay) {
                 out.addProperty("ov", 1);
+            }
+            if (this.shownInvisible) {
+                out.addProperty("iv", 1);
             }
             if (this.root != null) {
                 out.add("m", numbers(this.matrix));

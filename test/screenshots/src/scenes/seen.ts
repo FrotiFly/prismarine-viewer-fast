@@ -1,0 +1,47 @@
+/**
+ * Scenes about whether and how things are seen: invisible creatures, whose bodies a spectator's camera (the
+ * tests' camera) sees through while what they wear and their eyes are drawn as ever.
+ */
+import type { Scene } from "../scene.js";
+
+const LATE = ["late"];
+const invisibleForever = 'active_effects:[{id:"minecraft:invisibility",duration:-1,show_particles:0b}]';
+
+/** An armour stand set invisible, dressed and holding a sword, and creatures under invisibility. */
+const invisible: Scene = {
+  name: "invisible",
+  tags: ["entities", "invisible", ...LATE],
+  build(builder) {
+    builder.fill([-8, -1, -6], [8, -1, 8], "smooth_stone");
+    builder.summonRaw("armor_stand", [-4.5, 0, 0.5], '{Invisible:1b,NoGravity:1b,ShowArms:1b,Rotation:[180f,0f],equipment:{head:{id:"minecraft:iron_helmet",count:1},chest:{id:"minecraft:iron_chestplate",count:1},legs:{id:"minecraft:iron_leggings",count:1},feet:{id:"minecraft:iron_boots",count:1},mainhand:{id:"minecraft:iron_sword",count:1}}}');
+    builder.summon("zombie", [-1.5, 0, 0.5], 180, `${invisibleForever},equipment:{head:{id:"minecraft:golden_helmet",count:1}}`);
+    builder.summon("spider", [1.5, 0, 0.5], 180, invisibleForever);
+    builder.summon("sheep", [4.5, 0, 0.5], 180, `${invisibleForever},Color:14b`);
+    builder.summon("cow", [6.5, 0, 3.5], 200, "");
+    builder.view("front", [0.5, 2.2, -6], [0.5, 1, 0.5]);
+    builder.view("near-stand", [-4.5, 1.6, -2.6], [-4.5, 1, 0.5]);
+    builder.view("near-spider", [1.5, 1.4, -2.2], [1.5, 0.5, 0.5]);
+    builder.view("behind", [0.5, 2.6, 6], [0.5, 1, 0.5]);
+  },
+};
+
+/** Things on fire (HasVisualFire: they show it without burning): flames as tall and wide as each. */
+const burning: Scene = {
+  name: "burning",
+  tags: ["entities", "burning", ...LATE],
+  build(builder) {
+    builder.fill([-8, -1, -6], [8, -1, 8], "smooth_stone");
+    builder.summon("zombie", [-4.5, 0, 0.5], 180, "HasVisualFire:1b");
+    builder.summon("pig", [-1.5, 0, 0.5], 200, "HasVisualFire:1b");
+    builder.summon("spider", [2, 0, 0.5], 160, "HasVisualFire:1b");
+    builder.summonRaw("armor_stand", [5.5, 0, 0.5], "{HasVisualFire:1b,NoGravity:1b,Rotation:[180f,0f]}");
+    builder.summonRaw("oak_boat", [0.5, 0, 4.5], "{HasVisualFire:1b,NoGravity:1b,Rotation:[30f,0f]}");
+    // (a tick for the server to set them on fire, which it does only as they tick)
+    builder.view("front", [0.5, 2, -6], [0.5, 1, 0.5], { tick: 1 });
+    builder.view("near-zombie", [-4.5, 1.6, -2.4], [-4.5, 1, 0.5], { tick: 1 });
+    builder.view("side", [7, 2.2, -3], [-1, 0.8, 1.5], { tick: 1 });
+    builder.view("dusk", [0.5, 2, -6], [0.5, 1, 0.5], { time: 13000, tick: 1 });
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning];
