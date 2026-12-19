@@ -139,7 +139,19 @@ function showsName (team, mine) {
 
 // Everything a viewer is told of an entity when it first sees it
 function entityDescription (bot, e) {
-  return { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, ...droppedItem(bot.registry, e), ...entityLook(bot.registry, e), equipment: e === bot.entity ? ownEquipment(bot) : entityEquipment(bot.registry, e), nameTag: entityNameTag(bot, e), outlineColor: entityOutlineColor(bot, e), ...playerSkin(bot, e) }
+  return { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: isRiding(bot, e), leashHolder: leashHolderOf(bot, e) ?? null, ...droppedItem(bot.registry, e), ...entityLook(bot.registry, e), equipment: e === bot.entity ? ownEquipment(bot) : entityEquipment(bot.registry, e), nameTag: entityNameTag(bot, e), outlineColor: entityOutlineColor(bot, e), ...playerSkin(bot, e) }
+}
+
+// Who holds an entity's lead, by id, or undefined. The server says so in an attach_entity packet, which
+// mineflayer takes for getting on a vehicle (it was, before 1.9): WorldView keeps the leads apart
+// (bot.viewerLeashes). One tied to a fence before the viewer came has the knot for its "vehicle".
+function leashHolderOf (bot, e) {
+  return bot.viewerLeashes?.get(e.id) ?? (e.vehicle?.name === 'leash_knot' ? e.vehicle.id : undefined)
+}
+
+// Whether an entity rides another (set_passengers), not merely led by it
+function isRiding (bot, e) {
+  return !!e.vehicle && leashHolderOf(bot, e) !== e.vehicle.id
 }
 
 // The colour a glowing entity is outlined in (Entity.getTeamColor): its team's, by its name or (a creature's)
@@ -246,7 +258,7 @@ class WorldView extends EventEmitter {
         if (e !== bot.entity) send({ id: e.id, equipment: Array.from({ length: 6 }, (_, slot) => shownItem(e.equipment[slot], bot.registry)) })
       },
       entityAttach: function (e) {
-        worldView.emitter.emit('entity', { id: e.id, riding: true })
+        worldView.emitter.emit('entity', { id: e.id, riding: isRiding(bot, e) })
       },
       entityDetach: function (e) {
         worldView.emitter.emit('entity', { id: e.id, riding: false })
@@ -346,6 +358,14 @@ class WorldView extends EventEmitter {
         },
         // the hash of the world's seed, which the borders between biomes are drawn by (biomeZoom.js); again with
         // every dimension the bot comes into
+        // a lead tied or untied (mineflayer has already taken it for riding: set that right)
+        attach_entity: ({ entityId, vehicleId }) => {
+          if (!bot.viewerLeashes) bot.viewerLeashes = new Map()
+          if (vehicleId === -1) bot.viewerLeashes.delete(entityId)
+          else bot.viewerLeashes.set(entityId, vehicleId)
+          const e = bot.entities[entityId]
+          send({ id: entityId, leashHolder: vehicleId === -1 ? null : vehicleId, riding: e ? isRiding(bot, e) : false })
+        },
         login: (packet) => worldView.seedFrom(bot, packet),
         respawn: (packet) => worldView.seedFrom(bot, packet)
       }

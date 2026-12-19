@@ -6,6 +6,7 @@ const { getItemMesh, animateItem } = require('./entity/Item')
 const { dispose3 } = require('./dispose')
 const { gameEntity, hasGameModel, gameModelFar, gameModelBox, variantNames, gameEntityMesh, poseGameModel, showSkinParts, hangCape, rotateGameModelPart, faceGameModel, REST_AGE, withTexture, texturePath } = require('./gameModels')
 const { flameMesh, faceFlames } = require('./entity/flame')
+const { leashMesh, placeLeash, turnedOffset } = require('./entity/leash')
 const { wearArmour, holdItems, thrustSpear, swingOf, undress, itemName } = require('./wearing')
 const { humanoidPose, armPoses } = require('./humanoid')
 const { Living, fallen } = require('./living')
@@ -492,12 +493,53 @@ class Entities {
         if (mesh.drawFar !== undefined) mesh.visible = mesh.position.distanceTo(camera.position) < mesh.drawFar * this.viewScale
       }
     }
+    this.placeLeashes()
     if (ticks === 0) return
     for (const [id, mesh] of Object.entries(this.entities)) {
       if (mesh.living) this.animateLiving(mesh, this.known[id], ticks)
       if (mesh.item) animateItem(mesh, ticks, this.stillItems)
     }
     if (camera) this.placeTags(camera)
+  }
+
+  // Lay every lead from its creature to what holds it (LeashFeatureRenderer), lit by `leashLight`'s
+  // { levels(pos) -> { block, sky }, color(block, sky) -> [r, g, b] } (Viewer sets it)
+  placeLeashes () {
+    for (const [id, mesh] of Object.entries(this.entities)) {
+      const record = this.known[id]
+      const holder = record?.leashHolder !== undefined && record.leashHolder !== null ? this.entities[record.leashHolder] : undefined
+      if (!holder || !this.leashLight) {
+        this.untie(mesh)
+        continue
+      }
+      const own = gameEntity(mesh.modelKey ?? record.name) ?? {}
+      const held = gameEntity(holder.modelKey ?? this.known[record.leashHolder]?.name) ?? {}
+      // (the viewer's yaw is pi less the game's)
+      const offset = turnedOffset(own.leash ?? [0, (own.eye ?? (record.height ?? 1) * 0.85), (record.width ?? 0.6) * 0.4], Math.PI - mesh.rotation.y)
+      const start = [mesh.position.x + offset[0], mesh.position.y + offset[1], mesh.position.z + offset[2]]
+      const rope = turnedOffset(held.rope ?? [0, (held.eye ?? 0) * 0.7, 0], Math.PI - holder.rotation.y)
+      const end = [holder.position.x + rope[0], holder.position.y + rope[1], holder.position.z + rope[2]]
+      // (the light at either one's eyes, the levels taken between them)
+      const levels = (at, entry, burning) => {
+        const light = this.leashLight.levels({ x: Math.floor(at.position.x), y: Math.floor(at.position.y + (entry.eye ?? 0)), z: Math.floor(at.position.z) }) ?? { block: 0, sky: 15 }
+        return { block: burning ? 15 : light.block, sky: light.sky }
+      }
+      const from = levels(mesh, own, !!mesh.flames)
+      const to = levels(holder, held, !!holder.flames)
+      const lightAt = (progress) => this.leashLight.color(Math.trunc(from.block + (to.block - from.block) * progress), Math.trunc(from.sky + (to.sky - from.sky) * progress))
+      if (!mesh.leash) {
+        mesh.leash = leashMesh()
+        this.scene.add(mesh.leash)
+      }
+      placeLeash(mesh.leash, start, end, lightAt)
+    }
+  }
+
+  untie (mesh) {
+    if (!mesh.leash) return
+    this.scene.remove(mesh.leash)
+    dispose3(mesh.leash)
+    delete mesh.leash
   }
 
   // Let a living entity's time go by and pose it as it is now
@@ -576,6 +618,7 @@ class Entities {
   discard (id) {
     const mesh = this.entities[id]
     if (!mesh) return
+    this.untie(mesh)
     this.removeTag(mesh)
     if (mesh.gameModel) undress(mesh)
     this.scene.remove(mesh)
@@ -630,6 +673,8 @@ class Entities {
     const record = this.known[entity.id]
     if (record) {
       if (entity.meta) record.meta = { ...record.meta, ...entity.meta }
+      // (who holds its lead, by id: null for none)
+      if (entity.leashHolder !== undefined) record.leashHolder = entity.leashHolder
       if (entity.frameItem !== undefined) record.frameItem = entity.frameItem
       if (entity.equipment) record.equipment = entity.equipment
       if (entity.nameTag !== undefined) record.nameTag = entity.nameTag
@@ -648,6 +693,9 @@ class Entities {
         const key = gameModelKey(record.name, record.meta)
         if (key) entity.pos = hangingPosition(record.name, record.pos, record.yaw, record.pitch, gameModelBox(key))
       }
+      // (the server gives a lead's knot as its fence's block; the client sets it on the post:
+      // LeashFenceKnotEntity.recalculateBoundingBox)
+      if (record.name === 'leash_knot' && entity.pos) entity.pos = { x: Math.floor(entity.pos.x) + 0.5, y: Math.floor(entity.pos.y) + 0.375, z: Math.floor(entity.pos.z) + 0.5 }
       if (!this.entities[entity.id] && !entity.delete) entity = { ...entity, pos: entity.pos ?? record.pos, yaw: entity.yaw ?? record.yaw, pitch: entity.pitch ?? record.pitch, headYaw: entity.headYaw ?? record.headYaw }
     }
 

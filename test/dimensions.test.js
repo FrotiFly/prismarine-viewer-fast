@@ -170,3 +170,21 @@ describe('the camera in lava or powder snow', () => {
     expect([snow.environmentalStart, snow.environmentalEnd]).toEqual([0, 2])
   })
 })
+
+describe('a lead (LeashFeatureRenderer)', () => {
+  const { leashVertices, turnedOffset, STEPS } = require('../viewer/lib/entity/leash')
+  test('runs from one end to the other in two crossed strips, sagging, browns by turns', () => {
+    const { positions, colors } = leashVertices([0, 0, 0], [4, 2, 0], () => [1, 1, 1])
+    expect(positions.length).toBe(4 * (STEPS + 1) * 3)
+    // (its first vertex at the start, lifted by the strip's 0.05; the last pair of the first strip at the end)
+    expect(positions.slice(0, 3).map(v => +v.toFixed(3))).toEqual([0, 0.05, 0.025])
+    expect(positions[2 * STEPS * 3]).toBeCloseTo(4)
+    // (half way it hangs below the straight line: up a slope, y = dy * progress²)
+    expect(positions[2 * (STEPS / 2) * 3 + 1]).toBeCloseTo(2 * 0.25 + 0.05)
+    expect([colors[0], colors[6]]).toEqual([0.5 * 0.7, 0.5])
+  })
+  test('is tied in front of a creature, turned with its body', () => {
+    // a creature facing east (the game's yaw -90): its offset 0.36 ahead lies 0.36 east
+    expect(turnedOffset([0, 1, 0.36], -Math.PI / 2).map(v => +v.toFixed(3))).toEqual([0.36, 1, 0])
+  })
+})

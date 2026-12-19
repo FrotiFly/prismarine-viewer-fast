@@ -424,6 +424,13 @@ class Viewer {
     this.followBiome()
     this.updateFog()
     this.entities.setLight((pos, emission) => this.entityLightAt(pos, emission))
+    // (a lead is lit along its length by the light's levels, each turned into a colour by the lightmap)
+    if (!this.entities.leashLight) {
+      this.entities.leashLight = {
+        levels: (pos) => this.lightSource && this.lightSource.lightAt(pos),
+        color: (block, sky) => lightmapColor(block / 15, sky / 15, this.environment)
+      }
+    }
     this.world.blockEntities.setLight((pos) => this.entityLightAt(pos))
     if (this.precipitation.level > 0) {
       const weather = typeof this.lightSource.precipitationAt === 'function' ? this.lightSource : this.world.asked
