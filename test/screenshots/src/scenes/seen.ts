@@ -44,4 +44,23 @@ const burning: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning];
+/** Glowing creatures (a spectral arrow's mark): outlined in white, through what stands in the way. */
+const glowing: Scene = {
+  name: "glowing",
+  tags: ["entities", "glowing", ...LATE],
+  build(builder) {
+    builder.fill([-8, -1, -6], [8, -1, 8], "smooth_stone");
+    builder.fill([-3, 0, -1], [0, 2, -1], "stone_bricks");
+    builder.summon("zombie", [-5.5, 0, 0.5], 180, "Glowing:1b");
+    builder.summon("pig", [-1.5, 0, 0.5], 200, "Glowing:1b");
+    builder.summon("skeleton", [2.5, 0, 0.5], 160, `Glowing:1b,${invisibleForever}`);
+    builder.summonRaw("armor_stand", [5.5, 0, 0.5], '{Glowing:1b,NoGravity:1b,Rotation:[180f,0f],equipment:{head:{id:"minecraft:iron_helmet",count:1},chest:{id:"minecraft:iron_chestplate",count:1}}}');
+    builder.summon("cow", [0.5, 0, 4.5], 30, "");
+    builder.view("front", [0.5, 2, -6], [0.5, 1, 0.5]);
+    builder.view("near-wall", [-1.5, 1.6, -4.2], [-1.5, 1, 0.5]);
+    builder.view("behind", [0.5, 2.4, 7], [0.5, 1, 0.5]);
+    builder.view("night", [0.5, 2, -6], [0.5, 1, 0.5], { time: 18000 });
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing];
