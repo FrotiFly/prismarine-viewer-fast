@@ -37,7 +37,12 @@ export interface ViewOptions {
   clouds?: "fast";
   /** The moment animations are held at (`View.hold`). */
   hold?: Hold;
+  /** Effects the camera is under (`View.effects`). */
+  effects?: CameraEffect[];
 }
+
+/** An effect that changes what the camera sees, as the `effect` command names it. */
+export type CameraEffect = "night_vision" | "blindness";
 
 /** A scene: its name, the tags all its views carry, optionally a biome for its ground, and how to build it. */
 export interface Scene {
@@ -194,6 +199,7 @@ export class SceneBuilder {
       ...(options.clouds === undefined ? {} : { clouds: options.clouds }),
       ...(options.hold === undefined ? {} : { hold: options.hold }),
       ...(this.scene.dimension === undefined ? {} : { dimension: this.scene.dimension }),
+      ...(options.effects === undefined ? {} : { effects: options.effects }),
     });
   }
 

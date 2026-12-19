@@ -81,6 +81,8 @@ export interface View {
   hold?: Hold;
   /** The dimension the view is in: absent for the overworld. */
   dimension?: "the_nether" | "the_end";
+  /** Effects the camera is under for the view (without end, and without their particles): none when absent. */
+  effects?: ("night_vision" | "blindness")[];
 }
 
 /** The world a view is of, and so which kind of server serves it (session.ts). */

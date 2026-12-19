@@ -174,6 +174,7 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
   const { WorldView } = load(join(VIEWER_DIR, "viewer/lib/worldView.js")) as WorldViewApi;
   const environment = load(join(VIEWER_DIR, "viewer/lib/environment.js")) as { moonPhaseAt(moon: unknown, worldAge: number): unknown };
   const moon = readData("timeline/moon.json");
+  const gameData = load(join(VIEWER_DIR, "lib/webGameData.js")) as { cameraEffects(bot: Bot): Record<string, unknown> };
   const startedAt = performance.now();
   const child = await startRenderer({
     type: "init",
@@ -232,8 +233,9 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
         // the conditions of the reference screenshots (manifest.clientOptions): a superflat world, the
         // HUD hidden, eyes adapted under water
         flat: view.world !== "natural" && view.dimension === undefined,
-        // (the dimension the bot is in: its sky, fog and light)
+        // (the dimension the bot is in: its sky, fog and light; what it is under)
         dimensionName: bot.game.dimension,
+        effects: gameData.cameraEffects(bot),
         nameTags: view.hold?.names === true,
         hold: view.hold,
         waterVision: 1,

@@ -155,6 +155,10 @@ const cave: Scene = {
     builder.view("near-torch", [7.5, 1.62, 2.5], [11, 2, 0.5]);
     builder.view("to-lava", [0.5, 1.62, 0.5], [-10, 0, -4]);
     builder.view("near-lava", [-6.5, 2.2, -1.5], [-10, -1, -4]);
+    // What the camera's effects do to the dark: night vision lights it, blindness draws the fog in
+    builder.view("dark-night-vision", [-2.5, 1.62, 2.5], [-2.5, 1.62, -6], { effects: ["night_vision"], tags: ["effects", "late"] });
+    builder.view("to-torch-night-vision", [-4.5, 1.62, 0.5], [11, 2, 0.5], { effects: ["night_vision"], tags: ["effects", "late"] });
+    builder.view("to-torch-blind", [-4.5, 1.62, 0.5], [11, 2, 0.5], { effects: ["blindness"], tags: ["effects", "late"] });
     builder.view("dark-corner", [9.5, 1.62, 4.5], [-11, 1, 5]);
     builder.view("to-torch-flat", [-4.5, 1.62, 0.5], [11, 2, 0.5], { smooth: false, tags: ["flat-light"] });
   },
@@ -270,6 +274,8 @@ const sky: Scene = {
     builder.view("thunder-horizon", eye, [0.5, 3, -30], { weather: "thunder", tags: ["weather", "thunder"] });
     builder.view("noon-up-large", eye, [0.5, 40, 0.6], { large: true });
     builder.view("midnight-up-large", eye, [0.5, 40, 0.6], { time: 18000, large: true });
+    builder.view("midnight-horizon-night-vision", eye, [0.5, 3, -30], { time: 18000, effects: ["night_vision"], tags: ["effects", "late"] });
+    builder.view("noon-horizon-blind", eye, [0.5, 3, -30], { effects: ["blindness"], tags: ["effects", "late"] });
     // The game's flat cloud layer through the day, and in steps through dusk and dawn, where its colour
     // goes between the timeline's keyframes (visual/cloud_color: white to #191926 over 11867-13670 and back
     // over 22330-133). Clouds drift with the world's age, which the frozen world holds still.

@@ -102,6 +102,11 @@ export class Stage {
       await this.setWeather(view.weather);
     }
     await this.session.command(`time set ${view.time}`);
+    // ("No effect was removed" is no error: the camera was under none)
+    await this.session.rcon.send(`effect clear ${this.camera}`);
+    for (const effect of view.effects ?? []) {
+      await this.session.command(`effect give ${this.camera} minecraft:${effect} infinite 0 true`);
+    }
     await this.session.command(inDimension(view.dimension, `tp ${this.camera} ${coordinate(view.x)} ${coordinate(view.y - EYE_HEIGHT)} ${coordinate(view.z)} ${view.yaw} ${view.pitch}`));
     return view.world === "natural" ? { ...view, entities: await this.entitiesNear(view) } : view;
   }
