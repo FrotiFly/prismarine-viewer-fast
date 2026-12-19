@@ -94,9 +94,10 @@ function applyModifier (base, value, modifier) {
   if (value === undefined) return base
   if (modifier === 'multiply') {
     if (typeof base === 'number') return base * value
-    const b = parseColor(base)
-    const v = parseColor(value)
-    return [b[0] * v[0], b[1] * v[1], b[2] * v[2]]
+    // (ARGB.multiply: of the 8-bit values, the product truncated)
+    const b = parseColor(base).map((c) => Math.round(c * 255))
+    const v = parseColor(value).map((c) => Math.round(c * 255))
+    return [0, 1, 2].map((i) => Math.floor(b[i] * v[i] / 255) / 255)
   }
   if (modifier === 'maximum') return Math.max(base, value)
   if (modifier === 'minimum') return Math.min(base, value)
@@ -238,7 +239,9 @@ const WATER_FOG_COLOR = parseColor('#050533')
 //   rainFog: 0..1, the rain level scaled by how much sky the camera has above it (AtmosphericFogEnvironment.updateRainFogState)
 //   cameraY, minY, flat: for the darkening of the fog near the bottom of the world
 // Returns { color, environmentalStart, environmentalEnd, renderDistanceStart, renderDistanceEnd, skyEnd }.
-function computeFog (env, { renderDistance = 6, forward = [0, 0, -1], inWater = false, waterVision = 1, rainFog = 0, cameraY = 64, minY = -64, flat = false } = {}) {
+//   effects: what the camera's player is under (cameraEffects): blindness and darkness draw the fog in and
+//   darken it, and hide the sky; night vision brightens it
+function computeFog (env, { renderDistance = 6, forward = [0, 0, -1], inWater = false, waterVision = 1, rainFog = 0, cameraY = 64, minY = -64, flat = false, effects = {} } = {}) {
   const blocks = renderDistance * 16
   const fog = {}
   let color
@@ -271,16 +274,32 @@ function computeFog (env, { renderDistance = 6, forward = [0, 0, -1], inWater = 
   // FogRenderer.computeFogColor: towards the bottom of the world the fog goes dark (not on a superflat
   // world, whose onset range is one block)
   const onset = flat ? 1 : 32
-  const darkness = Math.min(1, Math.max(0, (onset + minY - cameraY) / onset))
+  let darkness = Math.min(1, Math.max(0, (onset + minY - cameraY) / onset))
+  // (the first effect that darkens: BlindnessFogEnvironment, then DarknessFogEnvironment)
+  const { blindness, darkness: darknessEffect } = effects
+  if (blindness) darkness = !blindness.infinite && blindness.duration <= 19 ? Math.max(blindness.duration / 20, darkness) : 1
+  else if (darknessEffect) darkness = Math.max(darknessEffect.blend ?? 1, darkness)
   if (darkness > 0) {
     const brightness = (1 - darkness) * (1 - darkness)
     color = color.map((c) => c * brightness)
   }
-  if (inWater && color.every((c) => c !== 0)) {
+  // brightened towards its brightest channel: as the eyes have adapted under water, else by night vision
+  const brighten = inWater ? waterVision : (effects.nightVision > 0 && !darknessEffect ? effects.nightVision : 0)
+  if (brighten > 0 && color.every((c) => c !== 0)) {
     const scale = 1 / Math.max(...color)
-    color = color.map((c) => lerp(waterVision, c, c * scale))
+    color = color.map((c) => lerp(brighten, c, c * scale))
   }
   fog.color = color
+  // The distances: blindness's or darkness's, before the water's or the air's (FogRenderer.FOG_ENVIRONMENTS)
+  if (blindness) {
+    const distance = blindness.infinite ? 5 : lerp(Math.min(1, blindness.duration / 20), blocks, 5)
+    Object.assign(fog, { environmentalStart: distance * 0.25, environmentalEnd: distance, skyEnd: distance * 0.8 })
+  } else if (darknessEffect) {
+    const distance = lerp(darknessEffect.blend ?? 1, blocks, 15)
+    Object.assign(fog, { environmentalStart: distance * 0.75, environmentalEnd: distance, skyEnd: distance })
+  }
+  // Camera.extractRenderState: blindness and darkness hide the sky (LevelRenderer.addSkyPass)
+  fog.skyHidden = !!(blindness || darknessEffect)
   const span = Math.min(64, Math.max(4, blocks / 10))
   fog.renderDistanceStart = blocks - span
   fog.renderDistanceEnd = blocks
@@ -301,16 +320,47 @@ function skyFogAt (elevation, skyEnd) {
 
 // The default of the visual/block_light_tint attribute (#ffd88c)
 const BLOCK_LIGHT_TINT = [1, 0xd8 / 255, 0x8c / 255]
+// The default of the visual/night_vision_color attribute (#999999)
+const NIGHT_VISION_COLOR = [0.6, 0.6, 0.6]
+
+// LightmapRenderStateExtractor.calculateDarknessScale: the darkness effect's pulse, by the camera player's age
+// in ticks (`ticks`) and the effect's blend (Darkness Effects at 100%)
+function darknessScale ({ blend = 1, ticks = 0 }) {
+  return Math.max(0, Math.cos(ticks * Math.PI * 0.025) * 0.45 * blend)
+}
+
+// What the camera player's effects do to the lightmap, as fields of the environment: `effects` as
+// Viewer.setEnvironment takes them ({ nightVision, blindness, darkness: { duration, infinite } }), `ticks`
+// the player's age for the darkness's pulse
+function effectsLight (effects = {}, ticks = 0) {
+  const light = {}
+  if (effects.nightVision) light.nightVision = nightVisionScale(effects.nightVision)
+  // (MobEffectInstance.getBlendFactor: the darkness fades in and out over a second or so)
+  if (effects.darkness) light.darkness = { blend: effects.darkness.infinite ? 1 : Math.min(1, effects.darkness.duration / 22), ticks }
+  return light
+}
+
+// GameRenderer.getNightVisionScale: whole, flickering in its last ten seconds
+function nightVisionScale ({ duration, infinite }) {
+  return infinite || duration > 200 ? 1 : 0.7 + Math.sin(duration * Math.PI * 0.2) * 0.3
+}
 
 // lightmap.fsh: the colour a surface with the given block and sky light (0..1) is multiplied by
-function lightmapColor (blockLevel, skyLevel, env, { blockFactor = 1.4, brightness = 0.5, blockLightTint = env.blockLightTint ?? BLOCK_LIGHT_TINT } = {}) {
+//   env.nightVision: the night vision in the lightmap (LightmapRenderStateExtractor: the effect's scale, or
+//   under water with conduit power the eyes' adaptation); env.darkness: the darkness effect's blend and the
+//   moment of its pulse (darknessLight)
+function lightmapColor (blockLevel, skyLevel, env, { blockFactor = 1.4, brightness = 0.5 - (env.darkness?.blend ?? 0), blockLightTint = env.blockLightTint ?? BLOCK_LIGHT_TINT } = {}) {
+  brightness = Math.max(0, brightness)
   const curve = (level) => level / (4 - 3 * level)
   const blockBrightness = curve(blockLevel) * blockFactor
   const skyBrightness = curve(skyLevel) * env.skyLightFactor
   const parabolic = (2 * blockLevel - 1) * (2 * blockLevel - 1)
+  const nightVision = env.nightVision ?? 0
+  const darkness = env.darkness ? darknessScale(env.darkness) : 0
   const color = [0, 1, 2].map((i) => {
     const blockColor = lerp(0.9 * parabolic, blockLightTint[i], 1)
-    return Math.min(1, Math.max(0, env.ambientColor[i] + env.skyLightColor[i] * skyBrightness + blockColor * blockBrightness))
+    const ambient = Math.max(env.ambientColor[i], (env.nightVisionColor ?? NIGHT_VISION_COLOR)[i] * nightVision)
+    return Math.min(1, Math.max(0, ambient + env.skyLightColor[i] * skyBrightness + blockColor * blockBrightness - darkness))
   })
   const max = Math.max(color[0], color[1], color[2])
   if (max <= 0) return color
@@ -363,4 +413,4 @@ vec3 mcLightmap(vec2 light) {
 // What the scene looked like before this module existed: constant daylight
 const DAYLIGHT = { skyColor: parseColor('#78a7ff'), fogColor: parseColor('#c0d8ff'), skyLightFactor: 1, skyLightColor: [1, 1, 1], ambientColor: parseColor('#0a0a0a'), sunAngle: 0, moonAngle: 180, starAngle: 0, starBrightness: 0, cloudColor: [1, 1, 1], cloudAlpha: 0.8, cloudHeight: 192.33, sunriseColor: [0, 0, 0, 0], rain: 0, thunder: 0 }
 
-module.exports = { cubicBezier, moonPhaseAt, parseColor, parseArgb, computeFog, skyFogAt, sampleTrack, applyModifier, blendToGray, computeEnvironment, lightmapColor, lightmapPixels, LIGHTMAP_GLSL, DAYLIGHT, BLOCK_LIGHT_TINT }
+module.exports = { cubicBezier, moonPhaseAt, parseColor, parseArgb, computeFog, skyFogAt, sampleTrack, applyModifier, blendToGray, computeEnvironment, lightmapColor, lightmapPixels, LIGHTMAP_GLSL, DAYLIGHT, BLOCK_LIGHT_TINT, nightVisionScale, darknessScale, effectsLight }

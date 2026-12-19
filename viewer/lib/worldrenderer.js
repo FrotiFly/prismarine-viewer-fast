@@ -437,7 +437,7 @@ class WorldRenderer {
 
   // Apply an environment from computeEnvironment() to the world's lightmap
   setEnvironment (env) {
-    const key = [env.skyLightFactor, ...env.skyLightColor, ...env.ambientColor, ...(env.blockLightTint ?? [])].join(',')
+    const key = [env.skyLightFactor, ...env.skyLightColor, ...env.ambientColor, ...(env.blockLightTint ?? []), env.nightVision ?? 0, env.darkness?.blend ?? 0, env.darkness?.ticks ?? 0].join(',')
     if (key === this.lightmapKey) return
     this.lightmapKey = key
     this.lightmap.image.data.set(lightmapPixels(env))

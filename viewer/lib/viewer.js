@@ -5,7 +5,7 @@ const { Entities } = require('./entities')
 const { Primitives } = require('./primitives')
 const { getVersion } = require('./version')
 const { Vec3 } = require('vec3')
-const { computeEnvironment, computeFog, lightmapColor, DAYLIGHT } = require('./environment')
+const { computeEnvironment, computeFog, lightmapColor, DAYLIGHT, effectsLight } = require('./environment')
 const { installShading, fogUniforms, setEntityLights } = require('./shading')
 const { Sky } = require('./sky')
 const { Precipitation } = require('./precipitation')
@@ -69,14 +69,16 @@ class Viewer {
   // `hold`: with `animationTicks`, the moment everything that moves is held at: { age, attack, hurt, walk, ... }
   // (Entities.hold) and { lid, bell, pot, book } (BlockEntities.hold).
   // `biome`: the biome the camera is in, for a viewer without a world of its own to ask (the browser page).
-  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, hold, biome } = {}) {
+  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, hold, biome, effects = {} } = {}) {
     this.environmentInputs = timeline ? { timeline, dimension, ticks, rain, thunder } : null
     this.cameraBiome = biome ?? this.biomeAtCamera()
-    const env = timeline ? computeEnvironment({ ...this.environmentInputs, biome: this.biomeColors?.[this.cameraBiome] }) : { ...DAYLIGHT, rain, thunder }
+    // (and what the camera player's effects do to the light: night vision, darkness)
+    const env = { ...(timeline ? computeEnvironment({ ...this.environmentInputs, biome: this.biomeColors?.[this.cameraBiome] }) : { ...DAYLIGHT, rain, thunder }), ...effectsLight(effects, gameTime) }
     this.environment = env
     // Options.updateEntityViewScale: render distance over 8 chunks, between 1 and 2.5 (Entity Distance at 100%)
     if (fogDistance) this.entities.viewScale = Math.min(2.5, Math.max(1, fogDistance / 16 / 8))
-    this.fogSettings = fogDistance ? { renderDistance: fogDistance / 16, flat, waterVision, minY: this.world.minY } : null
+    const fogEffects = { nightVision: env.nightVision, blindness: effects.blindness, darkness: env.darkness }
+    this.fogSettings = fogDistance ? { renderDistance: fogDistance / 16, flat, waterVision, minY: this.world.minY, effects: fogEffects } : null
     this.world.setEnvironment(env)
     this.world.setSmoothLighting(smoothLighting)
     // (the dimension's shades of faces, and the lights entities are lit by: Lighting.updateLevel)

@@ -333,7 +333,8 @@ class Sky {
     this.group.position.copy(camera.position)
     // The dimension's sky (its type's skybox): the overworld's, the end's, or none, where what shows is
     // the colour the frame is cleared to, the fog's (LevelRenderer.addSkyPass)
-    const skybox = env.skybox ?? 'overworld'
+    // (none either while the camera player is blind or in darkness: the fog's colour, as with none)
+    const skybox = fog?.skyHidden ? 'none' : env.skybox ?? 'overworld'
     for (const part of this.overworldSky) part.visible = skybox === 'overworld'
     this.endSky.visible = skybox === 'end' && !!this.endSky.material.map
     if (skybox === 'none') {
@@ -343,7 +344,8 @@ class Sky {
       this.domeUniforms.mcDarkDisc.value = 0
     }
     if (skybox !== 'overworld') {
-      this.updateClouds(camera, env, clouds, gameTime)
+      // (the clouds too are lost in a blind camera's fog)
+      this.updateClouds(camera, env, clouds && !fog?.skyHidden, gameTime)
       return
     }
     this.domeUniforms.mcSkyColor.value.setRGB(...env.skyColor)

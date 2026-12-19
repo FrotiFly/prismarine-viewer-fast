@@ -76,3 +76,35 @@ describe('colours a dimension leaves to its biomes', () => {
     expect(env.fogColor.map(c => Math.round(c * 255))).toEqual([0x33, 0x08, 0x08])
   })
 })
+
+describe('what the camera player is under', () => {
+  const { lightmapColor, effectsLight, nightVisionScale } = require('../viewer/lib/environment')
+  const { cameraEffects } = require('../lib/webGameData')
+  const dark = { skyLightFactor: 1, skyLightColor: [1, 1, 1], ambientColor: [0.04, 0.04, 0.04] }
+  test('night vision lights the dark as the game\'s lightmap does (#999999 at least), flickering at its end', () => {
+    expect(lightmapColor(0, 0, dark)[0]).toBeLessThan(0.2)
+    expect(lightmapColor(0, 0, { ...dark, ...effectsLight({ nightVision: { infinite: true } }) })[0]).toBeGreaterThan(0.6)
+    expect(nightVisionScale({ duration: 1000 })).toBe(1)
+    expect(nightVisionScale({ duration: 101 })).not.toBe(1)
+  })
+  test('blindness draws the fog in to five blocks, darkens it and hides the sky', () => {
+    const env = computeEnvironment({ dimension: OVERWORLD, ticks: 6000 })
+    const fog = computeFog(env, { renderDistance: 8, effects: { blindness: { infinite: true } } })
+    expect([fog.environmentalStart, fog.environmentalEnd, fog.skyHidden]).toEqual([1.25, 5, true])
+    expect(fog.color).toEqual([0, 0, 0])
+  })
+  test('darkness draws it in to fifteen, and night vision brightens it when there is no darkness', () => {
+    const env = computeEnvironment({ dimension: OVERWORLD, ticks: 6000 })
+    const fog = computeFog(env, { renderDistance: 8, effects: { darkness: { blend: 1 } } })
+    expect([fog.environmentalStart, fog.environmentalEnd]).toEqual([11.25, 15])
+    const dim = { ...env, fogColor: [0.1, 0.1, 0.2], skyColor: [0.1, 0.1, 0.2] }
+    const plain = computeFog(dim, { renderDistance: 8 })
+    const seeing = computeFog(dim, { renderDistance: 8, effects: { nightVision: 1 } })
+    expect(Math.max(...seeing.color)).toBeCloseTo(1)
+    expect(Math.max(...plain.color)).toBeLessThan(1)
+  })
+  test('are read from the bot by the effects\' names', () => {
+    const bot = { registry: { effectsByName: { NightVision: { id: 15 }, Blindness: { id: 14 } } }, entity: { effects: { 15: { id: 15, duration: -1 } } } }
+    expect(cameraEffects(bot)).toEqual({ nightVision: { duration: -1, infinite: true } })
+  })
+})
