@@ -163,8 +163,9 @@ function entitiesNear(bot: Bot, position: Vec3): number {
 /** Join a server and attach the viewer's renderer to the bot, set up as the manifest says. */
 export async function openViewerCamera(port: number, manifest: Manifest, size: { width: number; height: number }, name: string = VIEWER_PLAYER): Promise<ViewerCamera> {
   const bot = await connectBot({ host: "127.0.0.1", port, username: name });
-  if (bot.game.levelType !== "flat") {
-    // A camera tells the renderer whether the world is flat from this; the scene world is.
+  if (bot.game.levelType !== "flat" && bot.game.dimension === "overworld") {
+    // A camera tells the renderer whether the world is flat from this; the scene world is. (Not its nether or
+    // end, where a camera that was there last logs in again.)
     console.warn(`the bot takes the scene world for "${bot.game.levelType}", not flat: a camera would darken the sky below the horizon there`);
   }
   // A spectator hangs where it is put; mineflayer's physics would let it fall.
