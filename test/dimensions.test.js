@@ -68,3 +68,11 @@ describe('the dimension the bot is in', () => {
     expect(botEnvironment({ game: { dimension: 'the_nether' }, time: {} }).dimensionName).toBe('the_nether')
   })
 })
+
+describe('colours a dimension leaves to its biomes', () => {
+  test('are the attributes\' own (black) where the biome gives none: the nether\'s fog is its biome\'s red, not the overworld\'s blue', () => {
+    const env = computeEnvironment({ dimension: NETHER, ticks: 0, biome: { fogColor: '#330808' } })
+    expect(env.skyColor).toEqual([0, 0, 0])
+    expect(env.fogColor.map(c => Math.round(c * 255))).toEqual([0x33, 0x08, 0x08])
+  })
+})

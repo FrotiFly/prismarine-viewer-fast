@@ -168,16 +168,19 @@ function computeEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0
   // (the day's timeline is the overworld's alone: the nether and the end have only the universal timeline,
   // which changes nothing seen: tags/timeline/in_nether.json, in_end.json)
   const tracks = dayTimelineIn(dimension) ? timeline?.tracks ?? {} : {}
-  // (without a dimension, the overworld's clouds)
+  // The attributes' own defaults where neither the dimension nor the biome sets them (EnvironmentAttributes:
+  // black sky and fog, clear clouds); without a dimension at all, the overworld's
   const cloudDefault = dimension ? '#00000000' : '#ccffffff'
+  const skyDefault = dimension ? '#000000' : '#78a7ff'
+  const fogDefault = dimension ? '#000000' : '#c0d8ff'
   const period = timeline?.period_ticks ?? 24000
   const at = (name, base, kind) => {
     const track = tracks[`minecraft:${name}`]
     return track ? applyModifier(base, sampleTrack(track, ticks, period, kind), track.modifier) : base
   }
   let env = {
-    skyColor: parseColor(at('visual/sky_color', attributes['minecraft:visual/sky_color'] ?? '#78a7ff', 'color')),
-    fogColor: parseColor(at('visual/fog_color', attributes['minecraft:visual/fog_color'] ?? '#c0d8ff', 'color')),
+    skyColor: parseColor(at('visual/sky_color', attributes['minecraft:visual/sky_color'] ?? skyDefault, 'color')),
+    fogColor: parseColor(at('visual/fog_color', attributes['minecraft:visual/fog_color'] ?? fogDefault, 'color')),
     skyLightFactor: at('visual/sky_light_factor', attributes['minecraft:visual/sky_light_factor'] ?? 1),
     skyLightColor: parseColor(at('visual/sky_light_color', attributes['minecraft:visual/sky_light_color'] ?? '#ffffff', 'color')),
     blockLightTint: parseColor(attributes['minecraft:visual/block_light_tint'] ?? '#ffd88c'),

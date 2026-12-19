@@ -155,6 +155,27 @@ function celestialBody (halfSize) {
   return { pivot, mesh }
 }
 
+// SkyRenderer.buildEndSky: the quad below the camera, and that quad turned to each other side, its picture
+// sixteen times across
+function endSkyGeometry () {
+  const corners = [[-100, -100, -100, 0, 0], [-100, -100, 100, 0, 16], [100, -100, 100, 16, 16], [100, -100, -100, 16, 0]]
+  const turns = [new THREE.Matrix4(), new THREE.Matrix4().makeRotationX(Math.PI / 2), new THREE.Matrix4().makeRotationX(-Math.PI / 2),
+    new THREE.Matrix4().makeRotationX(Math.PI), new THREE.Matrix4().makeRotationZ(Math.PI / 2), new THREE.Matrix4().makeRotationZ(-Math.PI / 2)]
+  const positions = []
+  const uvs = []
+  for (const turn of turns) {
+    const turned = corners.map(([x, y, z]) => new THREE.Vector3(x, y, z).applyMatrix4(turn))
+    for (const i of [0, 1, 2, 0, 2, 3]) {
+      positions.push(turned[i].x, turned[i].y, turned[i].z)
+      uvs.push(corners[i][3], corners[i][4])
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  return geometry
+}
+
 class Sky {
   constructor (scene) {
     this.scene = scene
@@ -243,7 +264,7 @@ class Sky {
     this.sunrise.visible = false
     // SkyRenderer.buildEndSky and renderEndSky: the end's sky, six faces 100 blocks out, each the end sky's
     // picture sixteen times over in #282828 (and no fog)
-    this.endSky = new THREE.Mesh(new THREE.BoxGeometry(200, 200, 200), new THREE.MeshBasicMaterial({ color: 0x282828, side: THREE.BackSide, depthTest: false, depthWrite: false, fog: false }))
+    this.endSky = new THREE.Mesh(endSkyGeometry(), new THREE.MeshBasicMaterial({ color: 0x282828, side: THREE.DoubleSide, depthTest: false, depthWrite: false, fog: false }))
     this.endSky.renderOrder = -20
     this.endSky.frustumCulled = false
     this.endSky.visible = false
@@ -283,7 +304,8 @@ class Sky {
       texture.magFilter = THREE.NearestFilter
       texture.minFilter = THREE.NearestFilter
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping
-      texture.repeat.set(16, 16)
+      // (its v runs down the picture, as the game's does)
+      texture.flipY = false
       this.endSky.material.map = texture
       this.endSky.material.needsUpdate = true
     })

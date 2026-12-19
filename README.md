@@ -88,7 +88,7 @@ Run the second again after an update of the viewer that says so: it warns of a m
 
 The second needs what the screenshot tests need (a JDK 25, `xvfb-run`; `test/screenshots/README.md`).
 `readGameData(dir)` reads such a folder into the options `mineflayer(bot, options)` and the renderer
-process take (`{ timeline, moon, dimension, biomes, models }`; whatever is missing is left out):
+process take (`{ timeline, moon, dimension, dimensions, biomes, models }`; whatever is missing is left out):
 
 ```js
 const { mineflayer: mineflayerViewer, readGameData } = require('prismarine-viewer')
@@ -166,9 +166,11 @@ Options:
 * the game's own data, as the headless renderer (`lib/renderProcess.js`) takes it, all optional: `models`
   (the models file's path: the page fetches it from `models.json` beside itself, compressed, before it
   connects), `timeline` and `moon` (the day and moon timelines), `dimension` (the dimension type),
-  `biomes` (the biome files by name). With them the page draws entities, block entities and items with
-  the game's models, and the time of day, weather, sky, fog and biome colours the bot is in; without them,
-  the built-in shapes in constant daylight (`lib/webGameData.js`, `lib/pageGameData.js`)
+  `dimensions` (every dimension type by name: the page then draws the one the bot is in, with the nether's
+  and the end's own sky, fog and light), `biomes` (the biome files by name). With them the page draws
+  entities, block entities and items with the game's models, and the time of day, weather, sky, fog and
+  biome colours the bot is in; without them, the built-in shapes in constant daylight (`lib/webGameData.js`,
+  `lib/pageGameData.js`)
 
 Players are rendered with their skin, wide or slim, and cape when the server sends skin data (online-mode servers).
 
@@ -192,9 +194,11 @@ Options:
 * the game's own data, as the headless renderer (`lib/renderProcess.js`) takes it, all optional: `models`
   (the models file's path: the page fetches it from `models.json` beside itself, compressed, before it
   connects), `timeline` and `moon` (the day and moon timelines), `dimension` (the dimension type),
-  `biomes` (the biome files by name). With them the page draws entities, block entities and items with
-  the game's models, and the time of day, weather, sky, fog and biome colours the bot is in; without them,
-  the built-in shapes in constant daylight (`lib/webGameData.js`, `lib/pageGameData.js`)
+  `dimensions` (every dimension type by name: the page then draws the one the bot is in, with the nether's
+  and the end's own sky, fog and light), `biomes` (the biome files by name). With them the page draws
+  entities, block entities and items with the game's models, and the time of day, weather, sky, fog and
+  biome colours the bot is in; without them, the built-in shapes in constant daylight (`lib/webGameData.js`,
+  `lib/pageGameData.js`)
 
 [example](https://github.com/PrismarineJS/prismarine-viewer/blob/master/examples/standalone.js)
 
@@ -256,7 +260,9 @@ limits are measured from the game's own variation between two screenshots half a
 `viewer.setEnvironment({ timeline, dimension, ticks, rain, thunder, fogDistance, moonPhase, gameTime })`
 sets the sky, the light and the weather for a moment. `timeline` and `dimension` are the game's own data
 files (`data/minecraft/timeline/day.json` and `data/minecraft/dimension_type/<name>.json`, Minecraft 1.21.11
-and later); they are not shipped here. `moonPhase` is a phase name (`moonPhaseAt(moonTimeline, worldAge)` from
+and later); they are not shipped here. The dimension type decides the sky (the overworld's, none in the
+nether, the end's), the fog's distances, the sky light, the shades of faces and the light on entities, and
+whether the day's timeline applies at all (only in the overworld). `moonPhase` is a phase name (`moonPhaseAt(moonTimeline, worldAge)` from
 `viewer/lib/environment.js` gives it from `timeline/moon.json`) and `gameTime` the world's age in ticks, which
 moves the clouds and the rain. Without a timeline the scene stays at constant daylight. `fogDistance` is the
 render distance in blocks. More options, for matching a particular client: `flat` (a superflat world),
