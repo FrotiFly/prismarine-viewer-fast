@@ -12,8 +12,8 @@
 //     entity's space.
 // Parts of living entities carry how they follow the head (`ly`, `lp`: radians per radian of head yaw
 // and pitch), the rotation a walk adds at eight phases of its cycle (`w`), what a swing of the arm adds at
-// twelve (`a`: place and rotation) and whether they sway as idle arms do (`b`). A player's model is posed
-// by humanoid.js instead. What an entity wears and holds is put on it by wearing.js, from the same file.
+// moments through it (`a`: place and rotation; the file has twenty-four) and whether they sway as idle
+// arms do (`b`). A player's model is posed by humanoid.js instead. What an entity wears and holds is put on it by wearing.js, from the same file.
 //
 // Without the file (loadGameModels never called) nothing here is used and the viewer draws its older
 // built-in shapes.
@@ -399,10 +399,20 @@ function gameEntityMesh (key, version, { skin, cape } = {}) {
   if (cape && entry.cape) layers = [...layers, { ...entry.cape, tex: cape }]
   const turned = buildLayers(layers, version, model, owned, ownedGeometries)
   // What these renderers draw is turned to the camera (they pose it by the camera's orientation, which
-  // was none when the file was written): faceGameModel turns the mesh each frame instead.
+  // was none when the file was written): faceGameModel turns them each frame instead.
   model.facesCamera = CAMERA_FACING_RENDERERS.has(entry.renderer)
-  if (!model.facesCamera) turned.rotation.y = Math.PI
-  mesh.add(turned)
+  if (!model.facesCamera) {
+    turned.rotation.y = Math.PI
+    mesh.add(turned)
+  } else {
+    // (turned about where the renderer has lifted it to before it turns it: the file has the lift in it)
+    const lift = CAMERA_FACING_RENDERERS.get(entry.renderer)
+    model.facing = new THREE.Group()
+    model.facing.position.y = lift
+    turned.position.y = -lift
+    model.facing.add(turned)
+    mesh.add(model.facing)
+  }
   mesh.gameModel = model
   if (cape && entry.cape) model.cape = { posed: model.posed[model.posed.length - 1], rest: new THREE.Matrix4().fromArray(entry.cape.m) }
   mesh.dispose = () => {
@@ -412,12 +422,13 @@ function gameEntityMesh (key, version, { skin, cape } = {}) {
   return mesh
 }
 
-// The game's renderers of flat things that always face the viewer (thrown items, experience orbs)
-const CAMERA_FACING_RENDERERS = new Set(['ThrownItemRenderer', 'ExperienceOrbRenderer', 'DragonFireballRenderer'])
+// The game's renderers of flat things that always face the viewer (thrown items, experience orbs), and how high
+// each lifts what it draws before turning it to the camera (ExperienceOrbRenderer: translate(0, 0.1, 0))
+const CAMERA_FACING_RENDERERS = new Map([['ThrownItemRenderer', 0], ['ExperienceOrbRenderer', 0.1], ['DragonFireballRenderer', 0]])
 
 // Turn a camera-facing game model to a camera (a no-op for any other)
 function faceGameModel (mesh, camera) {
-  if (mesh.gameModel.facesCamera) mesh.quaternion.copy(camera.quaternion)
+  if (mesh.gameModel.facesCamera) mesh.gameModel.facing.quaternion.copy(camera.quaternion)
 }
 
 // The age, in ticks, the file's poses are of (ModelDumper's REST_AGE), and of everything in a still picture
@@ -452,12 +463,19 @@ function poseGameModel (mesh, state = {}) {
     }
     if (part.attack) {
       // (a swing ends where it started: past the last of its moments is none at all)
-      const at = Math.min(1, Math.max(0, model.attackTime)) * part.attack.length
-      const from = Math.floor(at)
+      // (through the moments the file has, a cubic through four of them: the swing's curves bend between them)
+      const count = part.attack.length
+      const at = Math.min(1, Math.max(0, model.attackTime)) * count
+      const from = Math.min(count - 1, Math.floor(at))
+      const w = at - from
       const add = (index) => {
-        const step = part.attack[from] ? part.attack[from][index] : 0
-        const next = part.attack[from + 1] ? part.attack[from + 1][index] : 0
-        return step + (next - step) * (at - from)
+        const sample = (k) => k <= 0 || k >= count ? 0 : (part.attack[k] ? part.attack[k][index] : 0)
+        const p1 = sample(from)
+        const p2 = sample(from + 1)
+        // (beyond the ends, the line through the last two)
+        const p0 = from - 1 < 0 ? 2 * p1 - p2 : sample(from - 1)
+        const p3 = from + 2 > count ? 2 * p2 - p1 : sample(from + 2)
+        return 0.5 * (2 * p1 + (p2 - p0) * w + (2 * p0 - 5 * p1 + 4 * p2 - p3) * w * w + (3 * p1 - p0 - 3 * p2 + p3) * w * w * w)
       }
       part.group.position.set((part.place[0] + add(0)) / 16, (part.place[1] + add(1)) / 16, (part.place[2] + add(2)) / 16)
       for (let axis = 0; axis < 3; axis++) rotation[axis] += add(3 + axis)

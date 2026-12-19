@@ -368,6 +368,21 @@ function shivers (name, meta, piglinsZombify) {
   return zombieArmMobs.has(name) && !!meta.drowned_conversion
 }
 
+// PhantomModel.setupAnim: a phantom's wings beat, and its tail with them, by a time of its own
+// (PhantomRenderer: Phantom.getUniqueFlapTickOffset, its id times three, and its age)
+function phantomFlapTime (id, age) {
+  return (Number(id) || 0) * 3 + age
+}
+
+function flapPhantom (mesh, flapTime) {
+  const anim = flapTime * 7.448451 * Math.PI / 180
+  const wing = Math.cos(anim) * 16 * Math.PI / 180
+  const tail = -(5 + Math.cos(anim * 2) * 5) * Math.PI / 180
+  for (const [name, axis, angle] of [['left_wing_base', 'z', wing], ['left_wing_tip', 'z', wing], ['right_wing_base', 'z', -wing], ['right_wing_tip', 'z', -wing], ['tail_base', 'x', tail], ['tail_tip', 'x', tail]]) {
+    for (const group of mesh.gameModel.parts[name] ?? []) group.rotation[axis] = angle
+  }
+}
+
 const ORB_STEPS = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3]
 function orbIcon (value) {
   const step = ORB_STEPS.findIndex(least => value >= least)
@@ -441,6 +456,8 @@ class Entities {
     moment.headPitch = -(record.pitch ?? 0)
     moment.crouching = isCrouching(record.meta) && (player || record.name === 'mannequin')
     poseLiving(mesh, moment)
+    // (held, at its age alone: Hold.java)
+    if (record.name === 'phantom' && mesh.gameModel) flapPhantom(mesh, phantomFlapTime(this.stillItems ? 0 : record.id, moment.age))
     if (mesh.gameModel && !mesh.gameModel.facesCamera) {
       // (the game's degrees, to the body's yaw, which the viewer has the other way round)
       const shake = shivers(record.name, record.meta ?? {}, this.piglinsZombify) ? Math.cos(Math.floor(moment.age) * 3.25) * Math.PI * 0.4 * Math.PI / 180 : 0
@@ -538,7 +555,7 @@ class Entities {
     if (entity.delete) delete this.items[entity.id]
     if (entity.name && entity.name !== 'item') {
       const { name, width, height, username, skin, skinModel, cape, defaultSkin } = entity
-      this.known[entity.id] = { name, width, height, username, skin, skinModel, cape, defaultSkin, meta: {}, nameTag: username === undefined ? null : { text: [{ text: username }] } }
+      this.known[entity.id] = { id: entity.id, name, width, height, username, skin, skinModel, cape, defaultSkin, meta: {}, nameTag: username === undefined ? null : { text: [{ text: username }] } }
     }
     const record = this.known[entity.id]
     if (record) {
@@ -646,4 +663,4 @@ class Entities {
   }
 }
 
-module.exports = { Entities, gameModelKey, hangingPosition, drawDistance }
+module.exports = { Entities, gameModelKey, hangingPosition, drawDistance, phantomFlapTime, flapPhantom }

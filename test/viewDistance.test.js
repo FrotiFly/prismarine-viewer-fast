@@ -79,3 +79,17 @@ describe('what lies about', () => {
     expect(flat.map(([, , z]) => z)).toEqual([-3 / 32, 0, 3 / 32])
   })
 })
+
+describe('a phantom\'s wings (PhantomModel.setupAnim)', () => {
+  const { phantomFlapTime, flapPhantom } = require('../viewer/lib/entities')
+  const THREE = require('three')
+  test('beat by its id times three and its age, the tail with them', () => {
+    expect(phantomFlapTime(7, 1.5)).toBe(22.5)
+    const parts = {}
+    for (const name of ['left_wing_base', 'left_wing_tip', 'right_wing_base', 'right_wing_tip', 'tail_base', 'tail_tip']) parts[name] = [new THREE.Group()]
+    flapPhantom({ gameModel: { parts } }, 0)
+    expect(parts.left_wing_base[0].rotation.z).toBeCloseTo(16 * Math.PI / 180)
+    expect(parts.right_wing_tip[0].rotation.z).toBeCloseTo(-16 * Math.PI / 180)
+    expect(parts.tail_base[0].rotation.x).toBeCloseTo(-10 * Math.PI / 180)
+  })
+})
