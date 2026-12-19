@@ -8,13 +8,13 @@
    "ssim": 0.9978
   },
   "underwater/inside-east": {
-   "meanDeltaE": 0.8973,
+   "meanDeltaE": 0.8971,
    "badFraction": 0.0253,
    "worstPatch": 0.1989,
    "ssim": 0.9942
   },
   "underwater/inside-night": {
-   "meanDeltaE": 1.0132,
+   "meanDeltaE": 1.0131,
    "badFraction": 0.0194,
    "worstPatch": 0.2,
    "ssim": 0.9886
@@ -34,13 +34,13 @@
    "ssim": 0.9978
   },
   "underwater/inside-east": {
-   "meanDeltaE": 0.8973,
+   "meanDeltaE": 0.8971,
    "badFraction": 0.0253,
    "worstPatch": 0.1989,
    "ssim": 0.9942
   },
   "underwater/inside-night": {
-   "meanDeltaE": 1.0132,
+   "meanDeltaE": 1.0131,
    "badFraction": 0.0194,
    "worstPatch": 0.2,
    "ssim": 0.9886
