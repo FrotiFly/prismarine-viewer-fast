@@ -4,9 +4,13 @@
 const QUOTE = 34
 const BACKSLASH = 92
 
-// (copied out first: a decoder takes no memory that threads share)
+// (copied out only when backed by SharedArrayBuffer: TextDecoder rejects shared memory)
 const decoder = new TextDecoder()
-const textOf = (bytes, start, end) => decoder.decode(new Uint8Array(bytes.subarray(start, end)))
+const hasShared = typeof SharedArrayBuffer !== 'undefined'
+const textOf = (bytes, start, end) => {
+  const view = bytes.subarray(start, end)
+  return decoder.decode(hasShared && bytes.buffer instanceof SharedArrayBuffer ? new Uint8Array(view) : view)
+}
 
 // Where the value of each entry of the object is in the text: [key, start, end...]. `bytes`: UTF-8.
 function entriesOf (bytes) {

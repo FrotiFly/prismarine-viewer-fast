@@ -116,7 +116,7 @@ function run () {
   }
   for (const [key, [x, y, z, serial]] of ready) {
     dirtySections.delete(key)
-    const geometry = getSectionGeometry(x, y, z, world, blocksStates, near)
+    const geometry = getSectionGeometry(x, y, z, world, blocksStates, near, true)
     if (geometry.indices.length === 0) postMessage({ type: 'geometry', key, serial, open: geometry.open, geometry: null })
     else {
       postMessage({ type: 'geometry', key, serial, open: geometry.open, geometry }, ['positions', 'colors', 'lights', 'uvs', 'tiles', 'animations', 'indices'].filter(name => geometry[name]).map(name => geometry[name].buffer))

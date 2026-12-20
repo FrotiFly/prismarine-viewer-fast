@@ -387,13 +387,15 @@ class Viewer {
   updateFog () {
     const env = this.environment
     if (!this.fogSettings) {
-      this.scene.background = new THREE.Color(...env.skyColor)
+      if (!this.scene.background || !this.scene.background.isColor) this.scene.background = new THREE.Color()
+      this.scene.background.setRGB(...env.skyColor)
       this.scene.fog = null
       this.fog = null
       return
     }
     const position = this.camera.position
-    const forward = this.camera.getWorldDirection(new THREE.Vector3())
+    if (!this._fogForward) this._fogForward = new THREE.Vector3()
+    const forward = this.camera.getWorldDirection(this._fogForward)
     const light = this.lightSource ? this.lightSource.lightAt(position) : null
     // (not known yet: as it was a moment ago)
     if (light) this.skyAtCamera = light.sky

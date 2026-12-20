@@ -52,7 +52,7 @@ function swappedLightX (x) {
 const WATER_PLANTS = new Set(['kelp', 'kelp_plant', 'seagrass', 'tall_seagrass', 'bubble_column'])
 
 // How many sections' block states are kept unpacked (16 KB each)
-const UNPACKED_SECTIONS = 192
+const UNPACKED_SECTIONS = 128
 
 // The 4096 values of a packed section (prismarine-chunk's BitArrayNoSpan: as many whole values to each 64-bit
 // word, kept as two halves, low first, as fit in it), through its palette if it has one, into `out`
@@ -88,17 +88,35 @@ class World {
     this.lightInfoCache = {}
     this.columnTops = {}
     this.lightScratch = new Vec3(0, 0, 0)
+    this.posScratch = new Vec3(0, 0, 0)
+  }
+
+  deleteColumnTops (x, z) {
+    for (let dx = 0; dx < 16; dx++) {
+      for (let dz = 0; dz < 16; dz++) delete this.columnTops[`${x + dx},${z + dz}`]
+    }
   }
 
   addColumn (x, z, json) {
+    const key = columnKey(x, z)
+    const old = this.columns[key]
+    if (old && old.sections) {
+      for (const section of old.sections) if (section) this.unpacked.delete(section)
+      this.deleteColumnTops(x, z)
+    }
     const chunk = this.Chunk.fromJson(json)
-    this.columns[columnKey(x, z)] = chunk
-    this.columnTops = {}
+    this.columns[key] = chunk
     return chunk
   }
 
   removeColumn (x, z) {
-    delete this.columns[columnKey(x, z)]
+    const key = columnKey(x, z)
+    const old = this.columns[key]
+    if (old && old.sections) {
+      for (const section of old.sections) if (section) this.unpacked.delete(section)
+      this.deleteColumnTops(x, z)
+    }
+    delete this.columns[key]
   }
 
   // A block entity's data has changed (the server's ClientboundBlockEntityDataPacket): `data` its NBT
@@ -208,7 +226,7 @@ class World {
 
   lightPos (x, y, z) {
     const lx = x & 15
-    return new Vec3(this.lightByteOrderSwapped ? swappedLightX(lx) : lx, y, z & 15)
+    return this.lightScratch.set(this.lightByteOrderSwapped ? swappedLightX(lx) : lx, y, z & 15)
   }
 
   // The first y above every section of a column that has sky light stored
@@ -336,7 +354,7 @@ class World {
     const column = this.columnAt(x, z)
     const minY = column?.minY ?? 0
     if (!column || y < minY || y >= minY + (column.worldHeight ?? 256)) return undefined
-    return column.getBlockStateId(new Vec3(x & 15, y, z & 15))
+    return column.getBlockStateId(this.posScratch.set(x & 15, y, z & 15))
   }
 
   // Whether replacing one block state by another can change the light around it: only when what the

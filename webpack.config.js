@@ -2,7 +2,15 @@
 const webpack = require('webpack')
 const path = require('path')
 const fs = require('fs')
+const MinimizerPlugin = require('minimizer-webpack-plugin')
 // const BundleAnalyzerPlugin = require('webpack-bundle-analyzer').BundleAnalyzerPlugin
+
+const terserMinimizer = [
+  new MinimizerPlugin({
+    test: /\.[cm]?js(\?.*)?$/i,
+    minify: MinimizerPlugin.terserMinify
+  })
+]
 
 // Minify the index.js by removing unused minecraft data. Since the worker only needs to do meshing,
 // we can remove all the other data unrelated to meshing.
@@ -13,6 +21,9 @@ const allowedWorkerFiles = ['blocks', 'blockCollisionShapes', 'tints', 'blockSta
 const indexConfig = {
   entry: './lib/index.js',
   mode: 'production',
+  optimization: {
+    minimizer: terserMinimizer
+  },
   output: {
     path: path.resolve(__dirname, './public'),
     filename: './index.js'
@@ -98,6 +109,9 @@ class GameDataFiles {
 const workerConfig = {
   entry: './viewer/lib/worker.js',
   mode: 'production',
+  optimization: {
+    minimizer: terserMinimizer
+  },
   output: {
     path: path.join(__dirname, '/public'),
     filename: './worker.js'

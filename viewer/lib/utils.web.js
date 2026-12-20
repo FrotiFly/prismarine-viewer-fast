@@ -12,19 +12,33 @@ function loadTexture (texture, cb) {
   textureCache[texture].then(cb)
 }
 
-const pixelCache = {}
+const pixelInFlight = {}
+function readImageData (image) {
+  const canvas = document.createElement('canvas')
+  canvas.width = image.width
+  canvas.height = image.height
+  const ctx = canvas.getContext('2d')
+  ctx.drawImage(image, 0, 0)
+  const data = ctx.getImageData(0, 0, image.width, image.height)
+  canvas.width = 0
+  canvas.height = 0
+  return data
+}
 function loadPixels (texture, cb) {
-  if (!pixelCache[texture]) {
-    // (null for a picture there is not)
-    pixelCache[texture] = new Promise(resolve => new THREE.TextureLoader().load(texture, ({ image }) => {
-      const canvas = document.createElement('canvas')
-      canvas.width = image.width
-      canvas.height = image.height
-      canvas.getContext('2d').drawImage(image, 0, 0)
-      resolve(canvas.getContext('2d').getImageData(0, 0, image.width, image.height))
-    }, undefined, () => resolve(null)))
+  if (!pixelInFlight[texture]) {
+    if (textureCache[texture]) {
+      pixelInFlight[texture] = textureCache[texture].then(({ image }) => readImageData(image), () => null)
+    } else {
+      pixelInFlight[texture] = new Promise(resolve => new THREE.TextureLoader().load(texture, ({ image }) => {
+        resolve(readImageData(image))
+      }, undefined, () => resolve(null)))
+    }
   }
-  pixelCache[texture].then(cb)
+  const promise = pixelInFlight[texture]
+  promise.then((data) => {
+    cb(data)
+    if (pixelInFlight[texture] === promise) delete pixelInFlight[texture]
+  })
 }
 
 function loadJSON (url, callback) {

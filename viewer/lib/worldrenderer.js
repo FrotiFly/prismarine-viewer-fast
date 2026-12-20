@@ -95,6 +95,7 @@ function mod (x, n) {
 // A buffer attribute's arrays are the GPU's once uploaded (BufferAttribute.onUpload). Their memory is given back
 // here and now, where it can be: the collector comes for such arrays late, some hundred megabytes of them on.
 function letGo () {
+  if (!this.array) return
   if (this.array.buffer.transfer) this.array.buffer.transfer(0)
   this.array = null
 }
@@ -104,30 +105,51 @@ const ALL_WAYS = 127
 // Faces that are blended are drawn the farthest first, as the game sorts a section's (VertexSorting.byDistance, by
 // the middle of each): the near side of a honey block covers what is inside it, not the other way about.
 // blendedFaces: the indices of a section's blended faces, six each, with the middle of each face.
-function blendedFaces ({ indices, opaqueCount, positions }) {
+function blendedFaces ({ indices, opaqueCount, positions }, posScale = 1) {
   const faces = (indices.length - opaqueCount) / 6
   if (faces < 2) return null
   const middles = new Float32Array(faces * 3)
+  const w = posScale / 6
   for (let face = 0; face < faces; face++) {
     for (let corner = 0; corner < 6; corner++) {
       const vertex = indices[opaqueCount + face * 6 + corner] * 3
-      for (let axis = 0; axis < 3; axis++) middles[face * 3 + axis] += positions[vertex + axis] / 6
+      for (let axis = 0; axis < 3; axis++) middles[face * 3 + axis] += positions[vertex + axis] * w
     }
   }
   return { indices: indices.slice(opaqueCount), middles }
 }
 
+let sortAway = new Float32Array(0)
+const sortIndexList = []
+
 function sortBlended (mesh, x, y, z) {
   const { blended, opaqueCount } = mesh.geometry.userData
   const { indices, middles } = blended
-  const [dx, dy, dz] = [x - mesh.position.x, y - mesh.position.y, z - mesh.position.z]
-  const away = new Float32Array(middles.length / 3)
-  for (let face = 0; face < away.length; face++) away[face] = (middles[face * 3] - dx) ** 2 + (middles[face * 3 + 1] - dy) ** 2 + (middles[face * 3 + 2] - dz) ** 2
-  const order = Array.from(away.keys()).sort((a, b) => away[b] - away[a])
+  const count = middles.length / 3
+  if (sortAway.length < count) {
+    sortAway = new Float32Array(count)
+  }
+  const dx = x - mesh.position.x
+  const dy = y - mesh.position.y
+  const dz = z - mesh.position.z
+  for (let face = 0; face < count; face++) {
+    const f3 = face * 3
+    const fx = middles[f3] - dx
+    const fy = middles[f3 + 1] - dy
+    const fz = middles[f3 + 2] - dz
+    sortAway[face] = fx * fx + fy * fy + fz * fz
+  }
+  // reuse JS array for sorting without Array.from allocations
+  sortIndexList.length = count
+  for (let i = 0; i < count; i++) sortIndexList[i] = i
+  sortIndexList.sort((a, b) => sortAway[b] - sortAway[a])
   const index = mesh.geometry.index
-  order.forEach((face, i) => {
-    for (let corner = 0; corner < 6; corner++) index.array[opaqueCount + i * 6 + corner] = indices[face * 6 + corner]
-  })
+  const indexArray = index.array
+  for (let i = 0; i < count; i++) {
+    const src = sortIndexList[i] * 6
+    const dst = opaqueCount + i * 6
+    for (let corner = 0; corner < 6; corner++) indexArray[dst + corner] = indices[src + corner]
+  }
   index.updateRange.offset = opaqueCount
   index.updateRange.count = indices.length
   index.needsUpdate = true
@@ -142,13 +164,14 @@ function showWays (geometry, shown) {
   geometry.clearGroups()
   let start = 0
   let at = 0
-  ways.forEach((length, i) => {
+  for (let i = 0; i < ways.length; i++) {
+    const length = ways[i]
     if (!(shown & (1 << order[i])) && length > 0) {
       if (at > start) geometry.addGroup(start, at - start, 0)
       start = at + length
     }
     at += length
-  })
+  }
   if (at > start) geometry.addGroup(start, at - start, 0)
   if (count > opaqueCount) geometry.addGroup(opaqueCount, count - opaqueCount, 1)
 }
@@ -191,6 +214,13 @@ class WorldRenderer {
     this.eye = new THREE.Vector3() // where the camera is (faceTheCamera)
     this.sightChanged = true
     this.sightFrom = null
+    this.faceCameraDirty = true
+    this.lastFaceBlockX = NaN
+    this.lastFaceBlockY = NaN
+    this.lastFaceBlockZ = NaN
+    this.faceBlockId = 0
+    this.geometryVersion = 0
+    this.hasAnimated = false
     // the world as far as the workers tell of it, for a viewer that has none to ask
     this.asked = new AskedWorld(question => this.workers[0].postMessage({ type: 'question', question }))
     // Infinity: new geometry goes into the scene as it arrives. A number: at most that many vertices
@@ -231,7 +261,9 @@ class WorldRenderer {
       mcLightmap: { value: this.lightmap },
       mcAtlasSize: { value: new THREE.Vector2(1024, 1024) },
       // the atlas's mipmap levels besides its own (setMipmapLevels)
-      mcMaxLod: { value: 0 }
+      mcMaxLod: { value: 0 },
+      // 1 when light attribute is packed Uint8Array (0..120 + 128 translucent bit), 0 for legacy Float32Array
+      mcLightPacked: { value: 0 }
     }
     this.mipmapLevels = DEFAULT_MIPMAP_LEVELS
     this.material.defaultAttributeValues = this.blendMaterial.defaultAttributeValues = { animation: [1, 0] }
@@ -243,9 +275,9 @@ class WorldRenderer {
       Object.assign(shader.uniforms, this.uniforms)
       attachFogUniforms(shader)
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', 'attribute float tile;\nattribute vec2 animation;\nattribute vec2 light;\nvarying vec2 vMcLight;\nvarying float vMcTranslucent;\nvarying vec2 vMcCell;\nuniform vec2 mcAtlasSize;\nuniform float time;\n#include <common>')
-        // (a vertex of a blended texture carries its block light plus 2, see models.js)
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMcTranslucent = step(1.5, light.x);\nvMcLight = vec2(light.x - 2.0 * vMcTranslucent, light.y);\n' + TERRAIN_FRAME)
+        .replace('#include <common>', 'attribute float tile;\nattribute vec2 animation;\nattribute vec2 light;\nvarying vec2 vMcLight;\nvarying float vMcTranslucent;\nvarying vec2 vMcCell;\nuniform vec2 mcAtlasSize;\nuniform float time;\nuniform float mcLightPacked;\n#include <common>')
+        // (a vertex of a blended texture carries its block light plus 2, or +128 when packed as Uint8Array, see models.js)
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nif (mcLightPacked > 0.5) {\n  vMcTranslucent = step(127.5, light.x);\n  vMcLight = vec2((light.x - 128.0 * vMcTranslucent) / 120.0, light.y / 120.0);\n} else {\n  vMcTranslucent = step(1.5, light.x);\n  vMcLight = vec2(light.x - 2.0 * vMcTranslucent, light.y);\n}\n' + TERRAIN_FRAME)
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', 'varying vec2 vMcLight;\nvarying float vMcTranslucent;\nvarying vec2 vMcCell;\nuniform sampler2D mcLightmap;\nuniform vec2 mcAtlasSize;\nuniform float mcMaxLod;\n#include <common>')
         .replace('#include <map_fragment>', TERRAIN_SAMPLING)
@@ -292,7 +324,14 @@ class WorldRenderer {
     const orderOf = (item) => item.material === this.blendMaterial ? BLENDED_TERRAIN : item.renderOrder
     // (the sections of terrain by how far they are, not by how deep into the picture: two side by side are as deep
     // as each other, and of those the one behind the other's glass has to come first)
-    const away = (item) => item.object.position.distanceToSquared(this.eye)
+    const ex = this.eye
+    const away = (item) => {
+      const p = item.object.position
+      const dx = p.x - ex.x
+      const dy = p.y - ex.y
+      const dz = p.z - ex.z
+      return dx * dx + dy * dy + dz * dz
+    }
     return (a, b) => a.groupOrder - b.groupOrder || orderOf(a) - orderOf(b) ||
       (a.material === this.blendMaterial && b.material === this.blendMaterial ? away(b) - away(a) : b.z - a.z) || a.id - b.id
   }
@@ -389,8 +428,20 @@ class WorldRenderer {
   // where each of their corners is, which for terrain is most of the work of a frame.
   faceTheCamera ({ x, y, z }) {
     this.eye.set(x, y, z)
+    const bx = Math.floor(x)
+    const by = Math.floor(y)
+    const bz = Math.floor(z)
+    const blockChanged = bx !== this.lastFaceBlockX || by !== this.lastFaceBlockY || bz !== this.lastFaceBlockZ
+    if (!this.faceCameraDirty && !blockChanged) return
+    this.faceCameraDirty = false
+    if (blockChanged) {
+      this.lastFaceBlockX = bx
+      this.lastFaceBlockY = by
+      this.lastFaceBlockZ = bz
+      this.faceBlockId++
+    }
     // (the game sorts the sections around the camera again as it moves by a block, others as it moves by a section)
-    const block = `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`
+    const block = this.faceBlockId
     const section = `${x >> 4},${y >> 4},${z >> 4}`
     for (const key in this.sectionMeshs) {
       const mesh = this.sectionMeshs[key]
@@ -482,6 +533,7 @@ class WorldRenderer {
     this.active = false
     for (const mesh of Object.values(this.sectionMeshs)) {
       this.scene.remove(mesh)
+      dispose3(mesh)
     }
     this.sectionMeshs = {}
     this.heldGeometry.clear()
@@ -489,6 +541,9 @@ class WorldRenderer {
     this.asked.forget()
     this.openSections.clear()
     this.sightChanged = true
+    this.faceCameraDirty = true
+    this.hasAnimated = false
+    this.geometryVersion++
     this.dirtyQueues = null
     this.blockEntities.clear()
     for (const worker of this.workers) {
@@ -663,23 +718,30 @@ class WorldRenderer {
     if (!data.geometry || !this.loadedChunks[chunkCoords[0] + ',' + chunkCoords[2]]) return
 
     const geometry = new THREE.BufferGeometry()
-    const attribute = (array, size) => {
-      const made = new THREE.BufferAttribute(array, size)
+    const attribute = (array, size, normalized = false) => {
+      const made = new THREE.BufferAttribute(array, size, normalized)
       if (!this.keepGeometry) made.onUpload(letGo)
       return made
     }
+    if (data.geometry.lights instanceof Uint8Array) this.uniforms.mcLightPacked.value = 1
     geometry.setAttribute('position', attribute(data.geometry.positions, 3))
-    geometry.setAttribute('color', attribute(data.geometry.colors, 3))
-    geometry.setAttribute('light', attribute(data.geometry.lights, 2))
-    geometry.setAttribute('uv', attribute(data.geometry.uvs, 2))
+    geometry.setAttribute('color', attribute(data.geometry.colors, 3, data.geometry.colors instanceof Uint8Array))
+    geometry.setAttribute('light', attribute(data.geometry.lights, 2, false))
+    geometry.setAttribute('uv', attribute(data.geometry.uvs, 2, data.geometry.uvs instanceof Uint16Array))
     geometry.setAttribute('tile', attribute(data.geometry.tiles, 1))
     // (a section with nothing animated in it has none: defaultAttributeValues)
-    if (data.geometry.animations) geometry.setAttribute('animation', attribute(data.geometry.animations, 2))
+    if (data.geometry.animations) {
+      geometry.setAttribute('animation', attribute(data.geometry.animations, 2))
+      this.hasAnimated = true
+    }
     // (blended faces are put in another order as the camera moves)
-    const blended = blendedFaces(data.geometry)
+    const posPacked = data.geometry.positions instanceof Int16Array
+    const posScale = posPacked ? 1 / 1024 : 1
+    const blended = blendedFaces(data.geometry, posScale)
     geometry.setIndex(blended ? new THREE.BufferAttribute(data.geometry.indices, 1) : attribute(data.geometry.indices, 1))
     const [x, y, z, radius] = data.geometry.bounds
-    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, y, z), radius)
+    const boundScale = posPacked ? 1024 : 1
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(x * boundScale, y * boundScale, z * boundScale), radius * boundScale)
     const { ways, order, box, indices, opaqueCount, sx, sy, sz } = data.geometry
     // (which faces of it are drawn is the camera's to say: faceTheCamera)
     geometry.userData = { ways, order, box: [sx + box[0], sy + box[1], sz + box[2], sx + box[3], sy + box[4], sz + box[5]], opaqueCount, count: indices.length, shown: -1, blended, sortedFrom: null }
@@ -687,11 +749,14 @@ class WorldRenderer {
 
     mesh = new THREE.Mesh(geometry, [this.material, this.blendMaterial])
     mesh.position.set(data.geometry.sx, data.geometry.sy, data.geometry.sz)
+    if (posPacked) mesh.scale.setScalar(posScale)
     // (it never moves)
     mesh.matrixAutoUpdate = false
     mesh.updateMatrix()
     this.sectionMeshs[data.key] = mesh
     this.sightChanged = true
+    this.faceCameraDirty = true
+    this.geometryVersion++
     this.scene.add(mesh)
   }
 
@@ -764,6 +829,8 @@ class WorldRenderer {
         this.heldGeometry.delete(key)
         this.openSections.delete(key)
         this.sightChanged = true
+        this.faceCameraDirty = true
+        this.geometryVersion++
         const mesh = this.sectionMeshs[key]
         if (mesh) {
           this.scene.remove(mesh)

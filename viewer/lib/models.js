@@ -201,15 +201,21 @@ function renderLiquid (world, view, at, bx, by, bz, textures, fluid, waterTint, 
     return neighbor
   }
   // One face: four corners [x, y, z, u, v] in the game's order (counter-clockwise seen from its front)
+  const uvScratch = new Array(8)
   const addFace = (corners, shade, light, texture, back) => {
     out.single.push(!back)
     out.blend.push(kind === 'water')
-    const frames = framesInTile(world, texture.frames || 1, corners.flatMap(corner => [corner[3], corner[4]]))
-    // (the mesh's quads are two triangles over corners 0 1 2 and 2 1 3)
-    for (const corner of [corners[0], corners[1], corners[3], corners[2]]) {
-      out.vertex(corner[0], corner[1], corner[2], base[0] * shade, base[1] * shade, base[2] * shade, light[0] + flag, light[1],
-        corner[3], corner[4], frames, texture.frametime || 1, texture.framestep || 0)
+    for (let i = 0; i < 4; i++) {
+      uvScratch[i * 2] = corners[i][3]
+      uvScratch[i * 2 + 1] = corners[i][4]
     }
+    const frames = framesInTile(world, texture.frames || 1, uvScratch)
+    // (the mesh's quads are two triangles over corners 0 1 2 and 2 1 3)
+    const c0 = corners[0]; const c1 = corners[1]; const c2 = corners[2]; const c3 = corners[3]
+    out.vertex(c0[0], c0[1], c0[2], base[0] * shade, base[1] * shade, base[2] * shade, light[0] + flag, light[1], c0[3], c0[4], frames, texture.frametime || 1, texture.framestep || 0)
+    out.vertex(c1[0], c1[1], c1[2], base[0] * shade, base[1] * shade, base[2] * shade, light[0] + flag, light[1], c1[3], c1[4], frames, texture.frametime || 1, texture.framestep || 0)
+    out.vertex(c3[0], c3[1], c3[2], base[0] * shade, base[1] * shade, base[2] * shade, light[0] + flag, light[1], c3[3], c3[4], frames, texture.frametime || 1, texture.framestep || 0)
+    out.vertex(c2[0], c2[1], c2[2], base[0] * shade, base[1] * shade, base[2] * shade, light[0] + flag, light[1], c2[3], c2[4], frames, texture.frametime || 1, texture.framestep || 0)
   }
   // TextureAtlasSprite.getU and getV: a place across a tile, held a hair inside it (see insetUv)
   const uOf = (texture, across) => texture.u + insetUv(across) * texture.su
@@ -758,33 +764,49 @@ function wholeSixteenths (light) {
 
 // The textures water is drawn with (its model's: particle is the still one; flow and overlay where the
 // prepared states have them), from the block states
+const waterTextureCache = new WeakMap()
 function waterTexture (blocksStates) {
+  if (waterTextureCache.has(blocksStates)) return waterTextureCache.get(blocksStates)
   const state = blocksStates.water
   const variant = state && state.variants && Object.values(state.variants)[0]
   const model = variant && (variant instanceof Array ? variant[0] : variant).model
-  return model && model.textures && model.textures.particle ? model.textures : undefined
+  const result = model && model.textures && model.textures.particle ? model.textures : undefined
+  waterTextureCache.set(blocksStates, result)
+  return result
 }
 
 // Vertices as they are made, in arrays that grow and are used again for the next section
 class Vertices {
   constructor () {
     this.room = 0
+    this.indices = WAYS.map(() => [])
+    this.blendIndices = []
+    this.single = []
+    this.blend = []
     this.grow(4096)
     this.clear()
   }
 
   clear () {
+    if (this.room > 16384) this.resetSize(4096)
     this.count = 0
-    this.indices = WAYS.map(() => [])
-    this.blendIndices = []
-    this.single = []
-    this.blend = []
+    for (let i = 0; i < this.indices.length; i++) this.indices[i].length = 0
+    this.blendIndices.length = 0
+    this.single.length = 0
+    this.blend.length = 0
     this.animated = false
+  }
+
+  resetSize (room) {
+    for (const [name, size] of Object.entries(ATTRIBUTES)) {
+      this[name] = new ATTR_TYPES[name](room * size)
+    }
+    this.room = room
   }
 
   grow (room) {
     for (const [name, size] of Object.entries(ATTRIBUTES)) {
-      const bigger = new Float32Array(room * size)
+      const bigger = new ATTR_TYPES[name](room * size)
       if (this[name]) bigger.set(this[name])
       this[name] = bigger
     }
@@ -799,11 +821,13 @@ class Vertices {
     this.positions[at3] = x
     this.positions[at3 + 1] = y
     this.positions[at3 + 2] = z
-    this.colors[at3] = r
-    this.colors[at3 + 1] = g
-    this.colors[at3 + 2] = b
-    this.lights[at2] = blockLight
-    this.lights[at2 + 1] = skyLight
+    this.colors[at3] = r >= 1 ? 255 : r <= 0 ? 0 : (r * 255 + 0.5) | 0
+    this.colors[at3 + 1] = g >= 1 ? 255 : g <= 0 ? 0 : (g * 255 + 0.5) | 0
+    this.colors[at3 + 2] = b >= 1 ? 255 : b <= 0 ? 0 : (b * 255 + 0.5) | 0
+    const translucentBit = blockLight >= 1.5 ? 128 : 0
+    const bl = translucentBit ? blockLight - 2 : blockLight
+    this.lights[at2] = translucentBit | (bl >= 1 ? 120 : bl <= 0 ? 0 : (bl * 120 + 0.5) | 0)
+    this.lights[at2 + 1] = skyLight >= 1 ? 120 : skyLight <= 0 ? 0 : (skyLight * 120 + 0.5) | 0
     this.uvs[at2] = u
     this.uvs[at2 + 1] = v
     this.tiles[at] = frames
@@ -814,6 +838,7 @@ class Vertices {
 }
 
 const ATTRIBUTES = { positions: 3, colors: 3, lights: 2, uvs: 2, tiles: 1, animations: 2 }
+const ATTR_TYPES = { positions: Float32Array, colors: Uint8Array, lights: Uint8Array, uvs: Float32Array, tiles: Float32Array, animations: Float32Array }
 const solids = new Vertices()
 const liquids = new Vertices()
 const sectionView = new SectionView()
@@ -849,19 +874,19 @@ function shutsOutView (world, block, blocksStates) {
  * point (WAYS) in the order they are in, ways: how many opaque indices are of each, open: between which of its sides one can see through it
  * (visibility.js openSides; only where world.hideUnseen asks for it) }.
  */
-function getSectionGeometry (sx, sy, sz, world, blocksStates, near) {
+function getSectionGeometry (sx, sy, sz, world, blocksStates, near, packPositions = false) {
   solids.clear()
   liquids.clear()
   if (!world.sectionShows || world.sectionShows(sx, sy, sz, block => drawn(block, blocksStates).slots.length > 0)) {
     meshSection(sx, sy, sz, world, blocksStates)
-    const geometry = finish(sx, sy, sz, near)
+    const geometry = finish(sx, sy, sz, near, packPositions)
     if (world.hideUnseen) {
       const { blocks } = sectionView
       geometry.open = openSides(i => shutsOutView(world, blocks[index(i & 15, i >> 8, (i >> 4) & 15)], blocksStates))
     }
     return geometry
   }
-  return finish(sx, sy, sz)
+  return finish(sx, sy, sz, near, packPositions)
 }
 
 // HalfTransparentBlock.skipRendering (and PowderSnowBlock's): no face is drawn between two blocks of the kind
@@ -958,7 +983,7 @@ function wayOrder (towards) {
 }
 
 // The vertices made for a section as the arrays it is drawn from: solids, then liquids
-function finish (sx, sy, sz, near) {
+function finish (sx, sy, sz, near, packPositions = false) {
   const { indices, blendIndices } = solids
   for (let i = 0; i < liquids.count / 4; i++) {
     const first = solids.count + i * 4
@@ -982,12 +1007,28 @@ function finish (sx, sy, sz, near) {
   geometry.animations = null // (nothing in the section moves)
   for (const [name, size] of Object.entries(ATTRIBUTES)) {
     if (name === 'animations' && !solids.animated && !liquids.animated) continue
-    const array = new Float32Array(count * size)
+    const array = new ATTR_TYPES[name](count * size)
     array.set(solids[name].subarray(0, solids.count * size))
     array.set(liquids[name].subarray(0, liquids.count * size), solids.count * size)
     geometry[name] = array
   }
   Object.assign(geometry, boundsOf(geometry.positions))
+  if (packPositions && count > 0) {
+    const src = geometry.positions
+    const packed = new Int16Array(src.length)
+    for (let i = 0; i < src.length; i++) {
+      const q = Math.round(src[i] * 1024)
+      packed[i] = q > 32767 ? 32767 : q < -32767 ? -32767 : q
+    }
+    geometry.positions = packed
+    const srcUv = geometry.uvs
+    const packedUv = new Uint16Array(srcUv.length)
+    for (let i = 0; i < srcUv.length; i++) {
+      const v = srcUv[i]
+      packedUv[i] = v >= 1 ? 65535 : v <= 0 ? 0 : (v * 65535 + 0.5) | 0
+    }
+    geometry.uvs = packedUv
+  }
   return geometry
 }
 

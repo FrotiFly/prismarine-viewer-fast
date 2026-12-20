@@ -4,6 +4,9 @@
   "description": "Web based viewer",
   "main": "index.js",
   "scripts": {
+    "dev": "MALLOC_ARENA_MAX=2 node --max-semi-space-size=8 --optimize-for-size examples/standalone.js",
+    "build": "node viewer/prerender.js && webpack",
+    "start": "MALLOC_ARENA_MAX=2 node --max-semi-space-size=8 --optimize-for-size examples/standalone.js",
     "jestTest": "jest --verbose --runInBand --forceExit",
     "unitTest": "jest -c jest.unit.config.js --forceExit",
     "test": "npm run test",
