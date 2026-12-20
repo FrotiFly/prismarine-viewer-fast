@@ -182,7 +182,9 @@ self.onmessage = ({ data }) => {
         const light = world.lightAt(x, y, z)
         return light ? Math.max(light.block, light.sky - (data.skyDarken ?? 0)) : 15
       }
-      postMessage({ type: 'ambient', spawns: animateAround(ambientBlockAt, [data.x, data.y, data.z], data.ticks, { tintAt, biomeParticlesAt, brightnessAt }) })
+      // (and where the topmost block of a column is, for lightning rods)
+      const topAt = (x, z) => world.precipitationAt(x, z)?.top ?? null
+      postMessage({ type: 'ambient', spawns: animateAround(ambientBlockAt, [data.x, data.y, data.z], data.ticks, { tintAt, biomeParticlesAt, brightnessAt, thundering: data.thundering, gameTime: data.gameTime ?? 0, topAt }) })
     }
   } else if (data.type === 'question') {
     // from a viewer with no world of its own (askedWorld.js)

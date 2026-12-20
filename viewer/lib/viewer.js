@@ -19,7 +19,7 @@ function gaussian () {
 }
 const { installShading, fogUniforms, setEntityLights } = require('./shading')
 const { EntityOutline } = require('./outline')
-const { animateGlint, gameData, gameEntity } = require('./gameModels')
+const { animateGlint, gameData, gameEntity, buildLayers } = require('./gameModels')
 const { Sky } = require('./sky')
 const { Precipitation } = require('./precipitation')
 
@@ -183,7 +183,15 @@ class Viewer {
     this.particlesAt = now
     if (ticks > 0) {
       // (what blocks give off, but at Minimal, where none of it is shown; a lit campfire's smoke, always)
-      if (this.particleOption !== 'minimal') this.world.askAmbient?.(this.camera.position, ticks, Math.floor(15 - (this.environment?.skyLightLevel ?? 15)))
+      if (this.particleOption !== 'minimal') {
+        // (Level.isThundering: thunder over 0.9; the world's age, as last told, and the ticks since)
+        this.ambientTicks = (this.ambientTicks ?? 0) + ticks
+        this.world.askAmbient?.(this.camera.position, ticks, {
+          skyDarken: Math.floor(15 - (this.environment?.skyLightLevel ?? 15)),
+          thundering: (this.environment?.thunder ?? 0) > 0.9,
+          gameTime: (this.skyState?.gameTime ?? 0) + this.ambientTicks
+        })
+      }
       const add = (kind, x, y, z, xd, yd, zd, options) => this.particles.addParticle(kind, x, y, z, xd, yd, zd, options)
       for (let i = 0; i < ticks; i++) this.rainSplashes()
       for (let i = 0; i < ticks; i++) this.effectSwirls()
@@ -198,6 +206,58 @@ class Viewer {
       }
     }
     this.particles.draw(this.camera)
+  }
+
+  // An elder guardian's face before the camera for a second and a half (ElderGuardianParticle, drawn by
+  // ElderGuardianParticleGroup): its model as it is made, fully lit, tilting up past the eyes, fading in and out
+  elderGuardian () {
+    const entry = gameEntity('elder_guardian')
+    if (!entry || !this.assetsVersion) return
+    const model = { parts: {}, moving: [], posed: [] }
+    const owned = []
+    const geometries = []
+    const layers = entry.layers.filter((layer) => layer.root).map((layer) => ({ ...layer, rt: 'entity_translucent' }))
+    const identity = new THREE.Matrix4().toArray()
+    const mesh = buildLayers(layers, this.assetsVersion, model, owned, geometries, layers.map(() => identity))
+    const holder = new THREE.Group()
+    holder.matrixAutoUpdate = false
+    holder.add(mesh)
+    holder.renderOrder = 3
+    holder.dispose = () => {
+      for (const material of owned) material.dispose()
+      for (const geometry of geometries) geometry.dispose()
+    }
+    this.scene.add(holder)
+    ;(this.faces ??= []).push({ holder, owned, age: 0, startedAt: performance.now() })
+  }
+
+  // Place the elder guardians' faces before the camera, at their age (the world's ticks, held while it is frozen)
+  placeFaces () {
+    if (!this.faces?.length) return
+    const now = performance.now()
+    const { rate = 20, frozen = false } = this.ticking ?? {}
+    this.faces = this.faces.filter((face) => {
+      if (!frozen) face.age += (now - (face.at ?? face.startedAt)) * rate / 1000
+      face.at = now
+      if (face.age >= 30) {
+        this.scene.remove(face.holder)
+        face.holder.dispose()
+        return false
+      }
+      const ageScale = face.age / 30
+      for (const material of face.owned) {
+        material.transparent = true
+        material.opacity = 0.05 + 0.5 * Math.sin(ageScale * Math.PI)
+        material.color.setRGB(1, 1, 1)
+      }
+      const s = 0.42553192
+      face.holder.matrix.compose(this.camera.position, this.camera.quaternion, new THREE.Vector3(1, 1, 1))
+        .multiply(new THREE.Matrix4().makeRotationX((60 - 150 * ageScale) * Math.PI / 180))
+        .multiply(new THREE.Matrix4().makeScale(s, -s, -s))
+        .multiply(new THREE.Matrix4().makeTranslation(0, -0.56, 3.5))
+      face.holder.matrixWorldNeedsUpdate = true
+      return true
+    })
   }
 
   // Where an entity is and how big, as the game's particles about it take it: { x, y, z, width, height } or null
@@ -568,6 +628,7 @@ class Viewer {
     emitter.on('particle', (particle) => this.particles?.serverParticles(particle))
     emitter.on('blockBreak', ({ pos, stateId }) => this.particles?.destroyBlock(pos, stateId))
     emitter.on('entityEvent', ({ id, name, event, item, yaw, pitch, explosions }) => this.particles?.entityEvent(event, name, () => this.entityBox(id), { item, yaw, pitch, explosions }))
+    emitter.on('elderGuardian', () => this.elderGuardian())
     emitter.on('tickingState', ({ rate = 20, frozen = false } = {}) => { this.ticking = { rate, frozen } })
 
     emitter.on('loadChunk', ({ x, z, chunk }) => {
@@ -625,6 +686,7 @@ class Viewer {
     this.world.faceTheCamera(this.camera.position)
     this.entities.animate(this.camera)
     this.animateParticles()
+    this.placeFaces()
     this.world.blockEntities.animate((x, y, z) => this.nearestPlayer(x, y, z))
     // (the glint runs with the time the game has run, times its speed, 0.5 by default; a still picture holds it)
     animateGlint(this.entities.stillItems ? 0 : performance.now() * 0.5 * 8)

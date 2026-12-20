@@ -163,6 +163,8 @@ Options:
 * `firstPerson` is the view first person ? default: `false`
 * `port` the port for the webserver, default: `3000`
 * `prefix` a path the server's routes sit under; `host` the interface it listens on (all by default)
+* `lookUpProfiles` look up the skins of players' heads that name a player without their skin, from Mojang's
+  API and session server, as the game does online; default: `false` (the default skin for the id or name)
 * the game's own data, as the headless renderer (`lib/renderProcess.js`) takes it, all optional: `models`
   (the models file's path: the page fetches it from `models.json` beside itself, compressed, before it
   connects), `timeline` and `moon` (the day and moon timelines), `dimension` (the dimension type),
@@ -413,26 +415,27 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   rain, splashes, bubbles, dust, end rods, campfire smoke, drips of water, lava, honey and tears, falling
   leaves, a totem's sparks, a sword's sweep, bits of blocks and of items); a broken block's bits; what
   entities throw out (sparks of a critical hit, a death's puffs, hearts of love and taming, villagers' moods,
-  a totem's sparks, the swirls of the effects one is under, bits of what is eaten or breaks, a snowball's or
-  an egg's burst, fireworks as their rockets' explosions have them, and the sparks a rocket leaves); what
-  blocks give off on their own about the player (torches, fire, lit furnaces and candles, campfires, lava, end
-  rods, nether portals, falling leaves, water and lava dripping through ceilings, specks in water, redstone
-  dust and lit ore, enchanting tables' glyphs, brewing stands, ender chests, spore blossoms, crying obsidian,
-  wet sponges, respawn anchors, mycelium, dust off blocks about to fall, firefly bushes in the dark, bubble
-  columns, end portals and gateways, powered repeaters and levers, active sculk sensors, dried ghasts, wither
-  roses, stalactites and full beehives dripping) and the nether's biomes fill the air with (ash, spores); and
-  rain splashing where it lands. They tick at the world's tick rate, and not at all while it is frozen
-  (`/tick`), as the client's do.
+  a totem's sparks, the swirls of the effects one is under, bits of what is eaten or breaks, an elder
+  guardian's face before the camera of one it curses, a snowball's or an egg's burst, fireworks as their
+  rockets' explosions have them, and the sparks a rocket leaves); what blocks give off on their own about the
+  player (torches, fire, lit furnaces and candles, campfires, lava, end rods, nether portals, falling leaves,
+  water and lava dripping through ceilings, specks in water, redstone dust and lit ore, enchanting tables'
+  glyphs, brewing stands, ender chests, spore blossoms, crying obsidian, wet sponges, respawn anchors,
+  mycelium, dust off blocks about to fall, firefly bushes in the dark, bubble columns, end portals and
+  gateways, powered repeaters and levers, active sculk sensors, dried ghasts, wither roses, stalactites and
+  full beehives dripping, lightning rods sparking in a storm) and the nether's biomes fill the air with (ash,
+  spores); and rain splashing where it lands. They tick at the world's tick rate, and not at all while it is
+  frozen (`/tick`), as the client's do.
 
 Players without skin data wear the game's default skin for their UUID (`DefaultPlayerSkin`), at the game's
 15/16 scale, their heads nodding with their pitch.
 
 Known to differ from the game: characters the game takes from GNU Unifont (written in a font of the
-machine's); the skin a player's head has once the game has looked its profile up online; an elder guardian's
-face (a particle drawn as its model); and a lightning rod's sparks in a storm. Particles go where the game's
-own random puts them, so unit tests hold them, not the screenshot tests (whose world is frozen, where the
-client makes and moves none). prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order;
-the viewer detects and corrects that.
+machine's), and the skin a player's head has once the game has looked its profile up online, unless the viewer
+is told to as well (`lookUpProfiles`). Particles go where the game's own random puts them, so unit tests hold
+them, not the screenshot tests (whose world is frozen, where the client makes and moves none).
+prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order; the viewer detects and corrects
+that.
 
 ## Rendering beside a bot without slowing it
 

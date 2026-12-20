@@ -56,7 +56,7 @@ const LEAF_FALLS = {
  * The particles one block gives off this tick (its animateTick, and its fluid's). `blockAt(x, y, z)`: { name,
  * props, full (a whole-block collision box), air } or null; `add(kind, x, y, z, xd, yd, zd, data)`.
  */
-function animateBlock (blockAt, x, y, z, add, tintAt = () => null, known, brightnessAt = () => 0) {
+function animateBlock (blockAt, x, y, z, add, { tintAt = () => null, known, brightnessAt = () => 0, thundering = false, gameTime = 0, topAt = () => null } = {}) {
   const block = known ?? blockAt(x, y, z)
   if (!block) return
   const { name, props } = block
@@ -119,6 +119,17 @@ function animateBlock (blockAt, x, y, z, add, tintAt = () => null, known, bright
   } else if (name === 'firefly_bush') {
     // FireflyBushBlock: fireflies about it where it is dark enough (LevelReader.getMaxLocalRawBrightness)
     if (brightnessAt(x, y, z) <= 13 && random.nextDouble() <= 0.7) add('firefly', x + random.nextDouble() * 10 - 5, y + random.nextDouble() * 5, z + random.nextDouble() * 10 - 5, 0, 0, 0)
+  } else if (name === 'lightning_rod' || /^(|exposed_|weathered_|oxidized_|waxed_|waxed_exposed_|waxed_weathered_|waxed_oxidized_)lightning_rod$/.test(name)) {
+    // LightningRodBlock: in a storm, the topmost of its column sparks along its length now and then, more as the
+    // world's age comes round to 200 (ParticleUtils.spawnParticlesAlongAxis)
+    if (!thundering || !(random.nextInt(200) <= gameTime % 200) || topAt(x, z) !== y + 1) return
+    const axis = props.facing === 'east' || props.facing === 'west' ? 0 : props.facing === 'north' || props.facing === 'south' ? 2 : 1
+    const between = () => random.nextDouble() * 2 - 1
+    for (let i = 0; i < 1 + random.nextInt(2); i++) {
+      const at = [0, 1, 2].map((a) => (a === 1 ? y : a === 0 ? x : z) + 0.5 + between() * (a === axis ? 0.5 : 0.125))
+      const speed = [0, 1, 2].map((a) => a === axis ? between() : 0)
+      add('electric_spark', ...at, ...speed)
+    }
   } else if (name === 'end_gateway') {
     // EndGatewayBlock: a mote for each face open (TheEndGatewayBlockEntity.getParticleAmount: not against a whole
     // block nor another gateway), drawn in across it
@@ -409,7 +420,7 @@ function animateFire (blockAt, x, y, z, add) {
  * A tick's particles around a place (ClientLevel.animateTick, for the player's block: `at`), for `ticks` ticks:
  * [[kind, x, y, z, xd, yd, zd, data?], ...]. `blockAt` as for animateBlock.
  */
-function animateAround (blockAt, at, ticks = 1, { tintAt, biomeParticlesAt = () => null, brightnessAt } = {}) {
+function animateAround (blockAt, at, ticks = 1, { tintAt, biomeParticlesAt = () => null, brightnessAt, thundering, gameTime = 0, topAt } = {}) {
   const found = []
   const add = (kind, x, y, z, xd, yd, zd, data) => found.push(data === undefined ? [kind, x, y, z, xd, yd, zd] : [kind, x, y, z, xd, yd, zd, data])
   const [cx, cy, cz] = at.map(Math.floor)
@@ -419,7 +430,7 @@ function animateAround (blockAt, at, ticks = 1, { tintAt, biomeParticlesAt = () 
         const [x, y, z] = [cx + random.nextInt(r) - random.nextInt(r), cy + random.nextInt(r) - random.nextInt(r), cz + random.nextInt(r) - random.nextInt(r)]
         const block = blockAt(x, y, z)
         if (!block) continue
-        animateBlock(blockAt, x, y, z, add, tintAt, block, brightnessAt)
+        animateBlock(blockAt, x, y, z, add, { tintAt, known: block, brightnessAt, thundering, gameTime: gameTime + tick, topAt })
         animateFluid(blockAt, x, y, z, block, add)
         // (the biome's own, where the block is not a whole one: ash, spores)
         if (!block.full) {

@@ -4,7 +4,7 @@ const { Vec3 } = require('vec3')
 const EventEmitter = require('events')
 const { isBlockEntity, holdsData } = require('./blockEntities')
 const { componentRuns, textColor } = require('./nameTag')
-const { defaultSkin } = require('./headSkin')
+const { defaultSkin, uuidString } = require('./headSkin')
 const { plain } = require('./plainNbt')
 const { bannerPatterns, DYE_ORDER } = require('./bannerPatterns')
 
@@ -131,6 +131,58 @@ function gameLook (e) {
 
 const itemName = (slot) => slot ? (typeof slot === 'string' ? slot : slot.name) : null
 
+// Profiles looked up as the game looks up a player head's (ResolvableProfile.resolveProfile: by id from Mojang's
+// session server, by name first from its API), where a WorldView is told to (lookUpProfiles): key -> the textures
+// properties, null for none, or the lookup on its way
+const knownProfiles = new Map()
+
+// The key a profile is looked up by: its id, else its name; none for one that needs no looking up (its texture
+// or its textures are given)
+function profileKey (profile) {
+  if (!profile || typeof profile !== 'object' || profile.texture !== undefined || profile.properties?.length > 0) return null
+  const id = uuidString(profile.id)
+  if (id) return 'id:' + id
+  return typeof profile.name === 'string' && profile.name !== '' ? 'name:' + profile.name.toLowerCase() : null
+}
+
+// A profile with its textures where they have been looked up
+function withKnownProfile (profile) {
+  const found = knownProfiles.get(profileKey(profile))
+  return found && !found.then ? { ...profile, properties: found } : profile
+}
+
+/**
+ * Look a profile up (once per id or name; `get(url)` -> the response's JSON or null): resolves to the profile with
+ * its textures, or as it was where there is none or the lookup fails.
+ */
+async function lookUpProfile (profile, get = fetchJson) {
+  const key = profileKey(profile)
+  if (!key) return profile
+  if (!knownProfiles.has(key)) {
+    knownProfiles.set(key, (async () => {
+      try {
+        let id = uuidString(profile.id)
+        if (!id) id = (await get(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(profile.name)}`))?.id
+        if (!id) return null
+        const found = await get(`https://sessionserver.mojang.com/session/minecraft/profile/${id.replace(/-/g, '')}`)
+        return Array.isArray(found?.properties) ? found.properties.filter((p) => p?.name === 'textures').map(({ name, value }) => ({ name, value })) : null
+      } catch (err) {
+        return null
+      }
+    })().then((properties) => {
+      knownProfiles.set(key, properties?.length > 0 ? properties : null)
+      return knownProfiles.get(key)
+    }))
+  }
+  const properties = await knownProfiles.get(key)
+  return properties ? { ...profile, properties } : profile
+}
+
+async function fetchJson (url) {
+  const response = await fetch(url)
+  return response.ok ? response.json() : null
+}
+
 // A world_particles packet as ParticleEngine.serverParticles takes it, in the packet's layout since 1.20.5
 // ({ particle: { type, data } }) or before it ({ particleId, data })
 function serverParticle (bot, packet) {
@@ -167,6 +219,7 @@ function looksOf (component) {
       ...(profile.properties?.length > 0 ? { properties: profile.properties.map(({ name, value }) => ({ name, value })) } : {}),
       ...(profile.skinPatch?.body !== undefined ? { texture: profile.skinPatch.body } : {})
     }
+    found.profile = withKnownProfile(found.profile)
   }
   const layers = component('banner_patterns')?.layers
   const base = component('base_color')
@@ -338,9 +391,12 @@ class WorldView extends EventEmitter {
   //                          re-sending the whole column ('lightUpdate')
   // and for one that sees the bot from outside:
   //   self: true           - send the bot itself too, as the entity it is
+  // and, as the game does, online:
+  //   lookUpProfiles: true - look up the skins of players' heads that name a player but not their skin (Mojang's
+  //                          API and session server), and send the heads again with them
   constructor (world, viewDistance, position = new Vec3(0, 0, 0), emitter = null, options = {}) {
     super()
-    this.options = { blockEntities: true, relight: true, lightPackets: false, self: false, ...options }
+    this.options = { blockEntities: true, relight: true, lightPackets: false, self: false, lookUpProfiles: false, ...options }
     this.world = world
     this.viewDistance = checkedViewDistance(viewDistance)
     this.loadedChunks = {}
@@ -369,7 +425,10 @@ class WorldView extends EventEmitter {
   listenToBot (bot) {
     const worldView = this
     const hidden = (e) => e === bot.entity && !worldView.options.self
-    const send = (entity) => worldView.emitter.emit('entity', entity)
+    const send = (entity) => {
+      worldView.emitter.emit('entity', entity)
+      if (entity.equipment) worldView._lookUpWorn(bot, entity)
+    }
     // (and every entity's outline colour, which its team gives it)
     const sendNames = () => {
       for (const e of Object.values(bot.entities)) {
@@ -454,12 +513,14 @@ class WorldView extends EventEmitter {
         if (isBlockEntity(newBlock.name)) {
           const properties = newBlock.getProperties ? newBlock.getProperties() : {}
           worldView.emitter.emit('blockEntity', { pos: newBlock.position, name: newBlock.name, properties, ...(newBlock.entity && holdsData(newBlock.name) ? { data: newBlock.entity } : {}) })
+          if (newBlock.entity) worldView._lookUpHead(newBlock.position, newBlock.entity)
         }
       },
       // what a block entity holds has come or changed (ClientboundBlockEntityDataPacket: a sign's text)
       blockEntityData: function (block) {
         if (!block?.position || !block.entity || !holdsData(block.name)) return
         worldView.emitter.emit('blockEntityData', { pos: block.position, data: block.entity })
+        worldView._lookUpHead(block.position, block.entity)
       }
     }
 
@@ -557,6 +618,11 @@ class WorldView extends EventEmitter {
         set_ticking_state: (packet) => {
           rememberTicking(bot, packet)
           worldView.emitter.emit('tickingState', bot.viewerTicking)
+        },
+        // the bot cursed by an elder guardian (ClientboundGameEventPacket.GUARDIAN_ELDER_EFFECT): its face before
+        // the camera (viewer.js elderGuardian)
+        game_state_change: ({ reason }) => {
+          if (reason === 10 || reason === 'guardian_elder_effect') worldView.emitter.emit('elderGuardian', {})
         },
         login: (packet) => worldView.seedFrom(bot, packet),
         respawn: (packet) => worldView.seedFrom(bot, packet)
@@ -728,8 +794,42 @@ class WorldView extends EventEmitter {
         this.emitter.emit('loadChunk', { x: pos.x, z: pos.z, chunk })
         this.loadedChunks[key] = true
         if (this.options.blockEntities) this._emitBlockEntities(pos, column)
+        this._lookUpHeads(pos, column)
       }
     }
+  }
+
+  // The heads in a loaded column whose skins are to be looked up (lookUpProfiles)
+  _lookUpHeads (pos, column) {
+    if (!this.options.lookUpProfiles) return
+    for (const [key, nbt] of Object.entries(column.blockEntities ?? {})) {
+      const data = plain(nbt)
+      if (!profileKey(data?.profile)) continue
+      const [x, y, z] = key.split(',').map(Number)
+      const at = typeof data.x === 'number' ? { x: data.x, y: data.y, z: data.z } : { x: pos.x + (x & 15), y, z: pos.z + (z & 15) }
+      this._lookUpHead(at, nbt)
+    }
+  }
+
+  // A head's data again once its profile's skin has been looked up (lookUpProfiles)
+  _lookUpHead (pos, nbt) {
+    if (!this.options.lookUpProfiles) return
+    const data = plain(nbt)
+    if (!profileKey(data?.profile)) return
+    lookUpProfile(data.profile).then((profile) => {
+      if (profile.properties) this.emitter.emit('blockEntityData', { pos: { x: pos.x, y: pos.y, z: pos.z }, data: { ...data, profile } })
+    })
+  }
+
+  // An entity again once the skins of the heads it wears or holds have been looked up (lookUpProfiles)
+  _lookUpWorn (bot, description) {
+    if (!this.options.lookUpProfiles || !Array.isArray(description?.equipment)) return
+    const waiting = description.equipment.filter((item) => profileKey(item?.profile)).map((item) => lookUpProfile(item.profile))
+    if (waiting.length === 0) return
+    Promise.all(waiting).then((found) => {
+      const e = bot.entities[description.id]
+      if (e && found.some((profile) => profile.properties)) this.emitter.emit('entity', { id: e.id, equipment: e === bot.entity ? ownEquipment(bot) : entityEquipment(bot.registry, e) })
+    })
   }
 
   _emitBlockEntities (pos, column) {
@@ -806,4 +906,4 @@ class WorldView extends EventEmitter {
   }
 }
 
-module.exports = { shownItem, droppedItem, entityLook, bedFacing, swingPace, serverParticle, rememberTicking, entityNameTag, defaultSkin, WorldView, lightSections }
+module.exports = { shownItem, droppedItem, entityLook, bedFacing, swingPace, serverParticle, rememberTicking, lookUpProfile, withKnownProfile, knownProfiles, entityNameTag, defaultSkin, WorldView, lightSections }

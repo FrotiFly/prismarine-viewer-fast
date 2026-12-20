@@ -231,3 +231,34 @@ describe('the swirls of the effects an entity is under (LivingEntity.tickEffects
     expect(meta.effect_ambience).toBe(true)
   })
 })
+
+describe('looking up the skin of a player head (ResolvableProfile.resolveProfile, lookUpProfiles)', () => {
+  const { lookUpProfile, withKnownProfile, knownProfiles } = require('../viewer/lib/worldView')
+  const textures = [{ name: 'textures', value: 'eyJ0ZXh0dXJlcyI6e319' }]
+
+  test('by name, through the id it is known by, once for each name', async () => {
+    knownProfiles.clear()
+    const asked = []
+    const get = async (url) => {
+      asked.push(url)
+      if (url.includes('/users/profiles/minecraft/Someone')) return { id: '0123456789abcdef0123456789abcdef', name: 'Someone' }
+      if (url.endsWith('/session/minecraft/profile/0123456789abcdef0123456789abcdef')) return { id: '0123456789abcdef0123456789abcdef', properties: [...textures, { name: 'other', value: 'x' }] }
+      return null
+    }
+    expect(await lookUpProfile({ name: 'Someone' }, get)).toEqual({ name: 'Someone', properties: textures })
+    expect(await lookUpProfile({ name: 'someone' }, get)).toEqual({ name: 'someone', properties: textures })
+    expect(asked.length).toBe(2)
+    // (and what an item's look says from then on)
+    expect(withKnownProfile({ name: 'Someone' })).toEqual({ name: 'Someone', properties: textures })
+  })
+
+  test('a profile that gives its skin is not looked up; one nobody has stays as it was', async () => {
+    knownProfiles.clear()
+    let asked = 0
+    const get = async () => { asked++; return null }
+    expect(await lookUpProfile({ name: 'Someone', texture: 'entity/player/wide/steve' }, get)).toEqual({ name: 'Someone', texture: 'entity/player/wide/steve' })
+    expect(asked).toBe(0)
+    expect(await lookUpProfile({ name: 'Nobody' }, get)).toEqual({ name: 'Nobody' })
+    expect(asked).toBe(1)
+  })
+})

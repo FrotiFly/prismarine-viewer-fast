@@ -128,7 +128,7 @@ describe('fireflies about a firefly bush (FireflyBushBlock)', () => {
     const bush = { name: 'firefly_bush', props: {} }
     const count = (brightness) => {
       const spawns = []
-      for (let i = 0; i < 200; i++) animateBlock(world({ '0,64,0': bush }), 0, 64, 0, (...spawn) => spawns.push(spawn), undefined, undefined, () => brightness)
+      for (let i = 0; i < 200; i++) animateBlock(world({ '0,64,0': bush }), 0, 64, 0, (...spawn) => spawns.push(spawn), { brightnessAt: () => brightness })
       return spawns.length
     }
     expect(count(15)).toBe(0)
@@ -151,5 +151,21 @@ describe('a stalactite dripping (PointedDripstoneBlock.animateTick)', () => {
     expect(lava.length / 2000).toBeCloseTo(0.12, 1)
     expect(lava.every(([kind, , y]) => kind === 'dripping_dripstone_lava' && Math.abs(y - 64.25) < 1e-9)).toBe(true)
     expect(count({ name: 'air', props: {}, air: true, shapes: [] }).length / 2000).toBeCloseTo(0.02, 1)
+  })
+})
+
+describe('a lightning rod in a storm (LightningRodBlock)', () => {
+  test('sparks along its length when topmost in its column and thundering, never otherwise', () => {
+    const rod = { name: 'lightning_rod', props: { facing: 'up' } }
+    const count = (context) => {
+      const spawns = []
+      for (let i = 0; i < 400; i++) animateBlock(world({ '0,64,0': rod }), 0, 64, 0, (...spawn) => spawns.push(spawn), context)
+      return spawns
+    }
+    expect(count({ thundering: false, gameTime: 199, topAt: () => 65 })).toEqual([])
+    expect(count({ thundering: true, gameTime: 199, topAt: () => 70 })).toEqual([])
+    const sparks = count({ thundering: true, gameTime: 199, topAt: () => 65 })
+    expect(sparks.length).toBeGreaterThan(400)
+    expect(sparks.every(([kind, x, , z, xa, , za]) => kind === 'electric_spark' && Math.abs(x - 0.5) <= 0.125 && Math.abs(z - 0.5) <= 0.125 && xa === 0 && za === 0)).toBe(true)
   })
 })
