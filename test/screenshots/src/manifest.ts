@@ -162,6 +162,8 @@ export const CLIENT_OPTIONS: Record<string, string> = {
   entityDistanceScaling: "1.0", // Fast: 0.75, which hides distant entities sooner
   chunkSectionFadeInTime: "0.0", // new sections appear at once instead of fading in
   vignette: "false",
+  glintSpeed: "0.0", // the glint of enchanted things held still (the viewer holds it for a still picture)
+  glintStrength: "0.75", // the default
   // --- running unattended ---
   enableVsync: "false",
   maxFps: "60",

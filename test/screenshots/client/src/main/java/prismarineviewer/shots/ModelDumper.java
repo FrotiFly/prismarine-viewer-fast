@@ -130,6 +130,8 @@ public final class ModelDumper {
     private final IdentityHashMap<ModelPart.Cube, Integer> cubeIndex = new IdentityHashMap<>();
     private final JsonArray cubes = new JsonArray();
     private final List<String> problems = new ArrayList<>();
+    /** Where each sprite met in a model lies in its atlas ({@code atlas}: [u0, v0, u1, v1]): the glint runs over these. */
+    private final JsonObject atlas = new JsonObject();
     /** Whether submitEntity keeps the items an entity holds under their own pose (see Capture.rawItems). */
     private boolean rawItems;
 
@@ -228,6 +230,8 @@ public final class ModelDumper {
         file.add("blocks", blocks);
         if (request.has("items") && request.get("items").getAsBoolean()) {
             file.add("items", dumper.items(request.has("itemStates") ? request.getAsJsonArray("itemStates") : new JsonArray()));
+            file.add("foil", foil());
+            file.add("atlas", dumper.atlas);
         }
         file.addProperty("format", FORMAT);
         if (request.has("poses")) {
@@ -961,6 +965,17 @@ public final class ModelDumper {
         return out;
     }
 
+    /** The items that glint as they are, unenchanted (ItemStack.hasFoil of each one's own stack: an enchanted book, a nether star). */
+    private static JsonArray foil() {
+        JsonArray out = new JsonArray();
+        for (net.minecraft.world.item.Item item : BuiltInRegistries.ITEM) {
+            if (new net.minecraft.world.item.ItemStack(item).hasFoil()) {
+                out.add(BuiltInRegistries.ITEM.getKey(item).getPath());
+            }
+        }
+        return out;
+    }
+
     /** The colour each dye tints a picture with (DyeColor.getTextureDiffuseColor: banner patterns), by its name. */
     private static JsonObject dyeColours() {
         JsonObject out = new JsonObject();
@@ -1476,6 +1491,9 @@ public final class ModelDumper {
                     out[at + 11] = 1.0F;
                 }
                 layer.quads.computeIfAbsent(spriteTexture(sprite), key -> new ArrayList<>()).add(out);
+                if (!ModelDumper.this.atlas.has(spriteTexture(sprite))) {
+                    ModelDumper.this.atlas.add(spriteTexture(sprite), numbers(new float[]{sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1()}));
+                }
             }
         }
 

@@ -220,4 +220,55 @@ const banners: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners];
+/** Enchanted armour, wings and what is held: glinting, glinting by nature or made to unenchanted, and enchanted but told not to. */
+const enchanted: Scene = {
+  name: "enchanted",
+  tags: ["entities", "worn", "glint", ...LATE],
+  build(builder) {
+    builder.fill([-8, -1, -6], [8, -1, 8], "smooth_stone");
+    const item = (id: string, components = ""): string => `{id:"minecraft:${id}",count:1${components === "" ? "" : `,components:{${components}}`}}`;
+    const enchantedWith = '"minecraft:enchantments":{"minecraft:protection":2}';
+    const stand = "ShowArms:1b,NoBasePlate:1b";
+    builder.summon("armor_stand", [-3.5, 0, 0.5], 180, `${stand},equipment:{head:${item("diamond_helmet", enchantedWith)},chest:${item("diamond_chestplate", enchantedWith)},legs:${item("diamond_leggings", enchantedWith)},feet:${item("diamond_boots", enchantedWith)}}`);
+    builder.summon("armor_stand", [-1, 0, 0.5], 180, `${stand},equipment:{head:${item("leather_helmet", `${enchantedWith},"minecraft:dyed_color":3361970`)},chest:${item("elytra", enchantedWith)},feet:${item("iron_boots", '"minecraft:enchantment_glint_override":true')},offhand:${item("enchanted_book")}}`);
+    builder.summon("zombie", [1.5, 0, 0.5], 180, `NoAI:1b,PersistenceRequired:1b,Silent:1b,equipment:{mainhand:${item("diamond_sword", '"minecraft:enchantments":{"minecraft:sharpness":3}')},head:${item("golden_helmet", `${enchantedWith},"minecraft:enchantment_glint_override":false`)},chest:${item("iron_chestplate", enchantedWith)},legs:${item("chainmail_leggings", enchantedWith)}}`);
+    builder.summon("armor_stand", [4, 0, 0.5], 150, `${stand},equipment:{head:${item("turtle_helmet", enchantedWith)},chest:${item("netherite_chestplate", `${enchantedWith},"minecraft:trim":{material:"minecraft:gold",pattern:"minecraft:sentry"}`)}}`);
+    // (an elytra's wings open to their rest over its wearer's first ticks, ElytraAnimationState: let them)
+    const settled = { tick: 20 };
+    builder.view("front", [0.2, 1.6, -4.5], [0.2, 1, 0.5], settled);
+    builder.view("near", [-2.2, 1.4, -1.8], [-2.2, 1.1, 0.5], settled);
+    builder.view("behind", [-0.5, 1.8, 4], [-0.5, 1, 0.5], settled);
+    builder.view("near-held", [1.2, 1.3, -1.4], [1.2, 1.1, 0.5], settled);
+    builder.view("night", [0.2, 1.6, -4.5], [0.2, 1, 0.5], { time: 18000, ...settled });
+  },
+};
+
+/** Enchanted things dropped and in frames, and one that glints by nature. */
+const enchantedItems: Scene = {
+  name: "enchanted-items",
+  tags: ["entities", "objects", "glint", ...LATE],
+  build(builder) {
+    builder.fill([-6, -1, -4], [6, -1, 4], "smooth_stone");
+    builder.fill([-6, 0, 3], [6, 2, 3], "oak_planks");
+    const enchanted = 'components:{"minecraft:enchantments":{"minecraft:efficiency":1}}';
+    const dropped = (id: string, x: number, components = ""): void => {
+      builder.summonRaw("item", [x + 0.5, 0, -0.5], `{Item:{id:"minecraft:${id}",count:1${components === "" ? "" : `,${components}`}},Age:-32768,PickupDelay:32767,NoGravity:1b,Motion:[0d,0d,0d]}`);
+    };
+    dropped("diamond_pickaxe", -3, enchanted);
+    dropped("enchanted_golden_apple", -1);
+    dropped("iron_sword", 1, enchanted);
+    dropped("experience_bottle", 3);
+    const frame = (x: number, item: string): void => {
+      builder.summonRaw("item_frame", [x, 1, 2], `{Facing:2b,Fixed:1b,Invulnerable:1b,Item:${item}}`);
+    };
+    frame(-3, `{id:"minecraft:diamond_pickaxe",count:1,${enchanted}}`);
+    frame(-1, '{id:"minecraft:enchanted_book",count:1}');
+    frame(1, '{id:"minecraft:bow",count:1,components:{"minecraft:enchantment_glint_override":true}}');
+    frame(3, `{id:"minecraft:golden_sword",count:1,${enchanted}}`);
+    builder.view("front", [0, 1.6, -4], [0, 0.8, 1]);
+    builder.view("near-dropped", [-1.5, 1, -2.2], [-1.5, 0.2, -0.5]);
+    builder.view("near-framed", [-1, 1.3, 0.2], [-1, 1.3, 2]);
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners, enchanted, enchantedItems];
