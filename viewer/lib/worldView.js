@@ -91,7 +91,8 @@ function shownItem (item, registry) {
 // 4 chest, 5 head): items as shownItem has them. Undefined for an entity with nothing on.
 function entityEquipment (registry, entity) {
   if (!entity.equipment || !entity.equipment.some(Boolean)) return undefined
-  return Array.from({ length: 6 }, (_, slot) => shownItem(entity.equipment[slot], registry))
+  // (the hands, the four armour slots, and an animal's body and saddle: EquipmentSlot BODY and SADDLE)
+  return Array.from({ length: 8 }, (_, slot) => shownItem(entity.equipment[slot], registry))
 }
 
 /**
@@ -255,7 +256,7 @@ class WorldView extends EventEmitter {
         worldView.emitter.emit('entity', { id: e.id, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw })
       },
       entityEquip: function (e) {
-        if (e !== bot.entity) send({ id: e.id, equipment: Array.from({ length: 6 }, (_, slot) => shownItem(e.equipment[slot], bot.registry)) })
+        if (e !== bot.entity) send({ id: e.id, equipment: Array.from({ length: 8 }, (_, slot) => shownItem(e.equipment[slot], bot.registry)) })
       },
       entityAttach: function (e) {
         worldView.emitter.emit('entity', { id: e.id, riding: isRiding(bot, e), vehicle: isRiding(bot, e) ? e.vehicle.id : null })

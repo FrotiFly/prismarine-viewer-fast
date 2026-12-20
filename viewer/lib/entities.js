@@ -4,7 +4,7 @@ const TWEEN = require('@tweenjs/tween.js')
 const Entity = require('./entity/Entity')
 const { getItemMesh, animateItem } = require('./entity/Item')
 const { dispose3 } = require('./dispose')
-const { gameEntity, hasGameModel, gameModelFar, gameModelBox, variantNames, gameEntityMesh, poseGameModel, showSkinParts, hangCape, rotateGameModelPart, faceGameModel, REST_AGE, withTexture, texturePath } = require('./gameModels')
+const { gameEntity, hasGameModel, gameModelFar, gameModelBox, variantNames, gameEntityMesh, poseGameModel, showSkinParts, hangCape, rotateGameModelPart, faceGameModel, REST_AGE, withTexture, texturePath, saddle } = require('./gameModels')
 const { flameMesh, faceFlames } = require('./entity/flame')
 const { leashMesh, placeLeash, turnedOffset } = require('./entity/leash')
 const { wearArmour, holdItems, thrustSpear, swingOf, undress, itemName } = require('./wearing')
@@ -183,6 +183,8 @@ const isCrouching = (meta = {}) => meta.pose === undefined ? isSneaking(meta) : 
 function applyLook (mesh, entity) {
   const meta = entity.meta ?? {}
   dress(mesh, entity)
+  // (a saddle, in its slot: EquipmentSlot.SADDLE)
+  saddle(mesh, entity.name, !!entity.equipment?.[7], entity.version)
   if (entity.name === 'tropical_fish' && typeof meta.type_variant === 'number') {
     // the body takes the variant's base colour, the pattern its pattern's (TropicalFishRenderer, TropicalFishPatternLayer)
     const colours = [(meta.type_variant >> 16) & 255, (meta.type_variant >>> 24) & 255].map(dye => hexRgb(DYE_COLOURS[dye] ?? DYE_COLOURS[0]))

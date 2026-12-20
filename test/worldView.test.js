@@ -100,7 +100,7 @@ describe('what WorldView tells of entities and blocks', () => {
   it('an entity with what it holds, how it stands and its name', () => {
     const { told } = watched()
     expect(told).toHaveLength(1)
-    expect(told[0]).toMatchObject({ id: 2, equipment: ['iron_sword', null, null, null, null, null], meta: { shared_flags: 2 }, nameTag: { text: [{ text: 'Ada' }] } })
+    expect(told[0]).toMatchObject({ id: 2, equipment: ['iron_sword', null, null, null, null, null, null, null], meta: { shared_flags: 2 }, nameTag: { text: [{ text: 'Ada' }] } })
   })
 
   it('swings of either hand, being hurt, dying, and what blocks do', () => {

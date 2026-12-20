@@ -397,8 +397,8 @@ function gameEntityMesh (key, version, { skin, cape } = {}) {
   // The file's poses are for an entity with a yaw of 0, which the game draws turned half round
   // (LivingEntityRenderer.setupRotations: 180 degrees less the body's yaw); the viewer turns an entity
   // by pi less the game's yaw, so half a turn is taken back here.
-  // (armour is not part of who wears it: wearing.js puts on what the entity has on)
-  let layers = entry.layers.filter(layer => !/^armor/.test(layer.rt))
+  // (armour is not part of who wears it: wearing.js puts on what the entity has on; nor a saddle: saddle())
+  let layers = entry.layers.filter(layer => !/^armor/.test(layer.rt) && !isSaddleLayer(layer))
   if (skin) layers = layers.map((layer, index) => index === 0 ? { ...layer, tex: skinPicture(skin) } : layer)
   if (cape && entry.cape) layers = [...layers, { ...entry.cape, tex: cape }]
   const turned = buildLayers(layers, version, model, owned, ownedGeometries)
@@ -424,6 +424,36 @@ function gameEntityMesh (key, version, { skin, cape } = {}) {
     for (const geometry of ownedGeometries) geometry.dispose()
   }
   return mesh
+}
+
+// A layer of an animal's saddle (SimpleEquipmentLayer: the saddle's picture for that kind of wearer)
+function isSaddleLayer (layer) {
+  return /\/equipment\/[a-z_]*saddle\//.test(layer.tex ?? '')
+}
+
+// Put a saddle on an entity's mesh, or take it off: its layers from the file's saddled entry of the type
+// (`<type>#saddled`), built into the mesh beside its own and posed with them
+function saddle (mesh, type, saddled, version) {
+  const model = mesh.gameModel
+  if (!model || !!model.saddle === saddled) return
+  if (!saddled) {
+    model.saddle.parent?.remove(model.saddle)
+    for (const material of model.saddleOwned) material.dispose()
+    for (const geometry of model.saddleGeometries) geometry.dispose()
+    model.moving = model.moving.filter((part) => !part.saddle)
+    delete model.saddle
+    return
+  }
+  const entry = data?.entities[`${type}#saddled`]
+  const layers = entry?.layers.filter(isSaddleLayer) ?? []
+  if (layers.length === 0) return
+  model.saddleOwned = []
+  model.saddleGeometries = []
+  const before = model.moving.length
+  model.saddle = buildLayers(layers, version, model, model.saddleOwned, model.saddleGeometries)
+  for (const part of model.moving.slice(before)) part.saddle = true
+  model.saddle.rotation.y = Math.PI
+  mesh.add(model.saddle)
 }
 
 // The game's renderers of flat things that always face the viewer (thrown items, experience orbs), and how high
@@ -607,6 +637,7 @@ module.exports = {
   gameBlockMesh,
   blockStateKey,
   texturePath,
+  saddle,
   withTexture,
   texturesPending,
   REST_AGE,
