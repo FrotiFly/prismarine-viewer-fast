@@ -455,9 +455,11 @@ function inAtlas (group, [u0, v0, u1, v1], ownedGeometries) {
 // layers to draw after its own, under the same poses
 function glintLayers (layers) {
   const atlas = data?.atlas ?? {}
-  return layers.map((layer) => {
-    // (a model drawn from a sprite, a shield's, has its glint over the sprite's place in its atlas)
-    if (layer.root) return { ...layer, rt: 'entity_glint', tint: undefined, atlasRect: atlas[layer.tex] }
+  const firstModel = layers.findIndex((layer) => layer.root)
+  return layers.map((layer, index) => {
+    // (a model drawn from a sprite, a shield's, has its glint over the sprite's place in its atlas; once,
+    // over its base, not again over each pattern laid on it: ShieldSpecialRenderer)
+    if (layer.root) return index === firstModel ? { ...layer, rt: 'entity_glint', tint: undefined, atlasRect: atlas[layer.tex] } : null
     if (!layer.quads) return null
     const quads = {}
     for (const [texture, list] of Object.entries(layer.quads)) {
@@ -475,16 +477,19 @@ function glintLayers (layers) {
   })
 }
 
-// `glint`: whether it glints (glintLayers)
-function gameItemMesh (name, display, version, glint = false) {
+// `glint`: whether it glints (glintLayers); `patterned`: { patterns, base } of a banner or a shield
+// (patternLayers)
+function gameItemMesh (name, display, version, glint = false, patterned) {
   const shown = gameItemDisplay(name, display)
   if (!shown || !shown.layers) return null
   const owned = []
   const ownedGeometries = []
-  const shine = glint ? glintLayers(shown.layers) : []
+  const { layers: own, from } = patterned ? patternLayers(shown.layers, patterned.patterns, patterned.base) : { layers: shown.layers, from: shown.layers.map((_, index) => index) }
+  const ownPoses = shown.poses && from.map((index) => shown.poses[index])
+  const shine = glint ? glintLayers(own) : []
   // (each glint after the layers, under the pose of the layer it lies on)
-  const layers = [...shown.layers, ...shine.filter(Boolean)]
-  const poses = shown.poses ? [...shown.poses, ...shine.map((layer, index) => layer && shown.poses[index]).filter((pose, index) => shine[index])] : undefined
+  const layers = [...own, ...shine.filter(Boolean)]
+  const poses = ownPoses ? [...ownPoses, ...shine.map((layer, index) => layer && ownPoses[index]).filter((pose, index) => shine[index])] : undefined
   const mesh = buildLayers(layers, version, { parts: {}, moving: [] }, owned, ownedGeometries, poses)
   mesh.dispose = () => {
     for (const material of owned) material.dispose()
@@ -798,17 +803,42 @@ function hasGameBlockModel (name, properties) {
 function bannerPatternLayers (layers, blockData) {
   const patterns = plain(blockData)?.patterns
   if (!Array.isArray(patterns) || patterns.length === 0) return layers
-  const base = layers.find((layer) => /\/banner\/base\.png$/.test(layer.tex ?? ''))
-  if (!base) return layers
-  const extra = []
-  for (const { pattern, color } of patterns.slice(0, 16)) {
-    const id = typeof pattern === 'string' ? (pattern.includes(':') ? pattern : `minecraft:${pattern}`) : undefined
-    const asset = id ? data.bannerPatterns?.[id] : /^(minecraft:)?([a-z0-9_/.-]+)$/.exec(pattern?.asset_id ?? '')?.[2]
-    const dye = data.dyeColours?.[color ?? 'white']
-    if (!asset || dye === undefined) continue
-    extra.push({ ...base, tex: `minecraft:textures/entity/banner/${asset}.png`, tint: dye | 0xff000000 })
+  return patternLayers(layers, patterns.map(({ pattern, color }) => typeof pattern === 'string' ? { pattern, color } : { asset: pattern?.asset_id, color })).layers
+}
+
+// The picture of a banner pattern, by its id ('minecraft:stripe_top'), its number in the server's registry
+// (whose order is that of the ids: the models file's, sorted), or its asset itself
+function patternAsset ({ pattern, id, asset }) {
+  if (asset !== undefined) return /^(minecraft:)?([a-z0-9_/.-]+)$/.exec(asset)?.[2]
+  if (typeof id === 'number') {
+    if (!data.patternOrder) data.patternOrder = Object.keys(data.bannerPatterns ?? {}).sort()
+    return data.bannerPatterns?.[data.patternOrder[id]]
   }
-  return [...layers, ...extra]
+  if (typeof pattern === 'string') return data.bannerPatterns?.[pattern.includes(':') ? pattern : `minecraft:${pattern}`]
+  return undefined
+}
+
+/**
+ * A banner's or a shield's layers with its patterns (BannerRenderer.submitPatterns: each of the first 16 the
+ * base pattern's layer again, in its own picture, banner/ or shield/ as the base pattern's, tinted by its dye,
+ * DyeColor.getTextureDiffuseColor), and the base pattern in the colour `base` where given (a shield's base
+ * colour). Returns { layers, from }: `from[i]` the layer each came from (for its pose).
+ */
+function patternLayers (layers, patterns = [], base) {
+  const at = layers.findIndex((layer) => /\/(banner|shield)\/base\.png$/.test(layer.tex ?? ''))
+  const from = layers.map((_, index) => index)
+  if (at < 0) return { layers, from }
+  const folder = /\/(banner|shield)\/base\.png$/.exec(layers[at].tex)[1]
+  const tint = (dye) => data.dyeColours?.[dye ?? 'white']
+  const result = layers.slice()
+  if (base !== undefined && tint(base) !== undefined) result[at] = { ...layers[at], tint: tint(base) | 0xff000000 }
+  for (const layer of patterns.slice(0, 16)) {
+    const asset = patternAsset(layer)
+    if (!asset || tint(layer.color) === undefined) continue
+    result.push({ ...layers[at], tex: `minecraft:textures/entity/${folder}/${asset}.png`, tint: tint(layer.color) | 0xff000000 })
+    from.push(at)
+  }
+  return { layers: result, from }
 }
 
 // `blockData`: its block entity's NBT, where what it holds changes how it looks (a banner's patterns)

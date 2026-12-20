@@ -203,7 +203,7 @@ function cluster (pivot, made, count, seed) {
 }
 
 // `glint`: whether it glints (a sprite's glint is drawn where the file says where its picture is in the atlas)
-function getItemMesh (itemName, version, fallback, display = 'ground', { dye, count, seed, glint = false } = {}) {
+function getItemMesh (itemName, version, fallback, display = 'ground', { dye, count, seed, glint = false, patterned } = {}) {
   const group = new THREE.Object3D()
   const pivot = new THREE.Object3D()
   group.add(pivot)
@@ -239,7 +239,7 @@ function getItemMesh (itemName, version, fallback, display = 'ground', { dye, co
 
   // The game's own model of the item (a block, a chest, a bed: anything that is not a sprite), posed
   // as the game poses it for this display
-  const model = gameItemMesh(itemName, display, version, glint)
+  const model = gameItemMesh(itemName, display, version, glint, patterned)
   if (model) {
     attach(pivot, model)
     rest()

@@ -375,7 +375,8 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   their heads at its head end).
 - **Banners** with their patterns (up to 16, each its own picture in its dye's colour, as `BannerRenderer`
   draws them; the patterns as a banner's data has had them since 1.20.5), the flag swaying by the world's age
-  and where the banner stands.
+  and where the banner stands; and the patterns on shields and banners held, framed and dropped, a shield on
+  its patterned base in its base colour (`ShieldSpecialRenderer`).
 - **Animals' gear**: saddles, horse and wolf armour (dyed leather too), llamas' carpets, happy ghasts'
   harnesses, as their own layers (`SimpleEquipmentLayer`), the wearer shrunk where its model shrinks it; tamed
   wolves' collars in their colour and their tails as the game holds them; pets told to sit, sitting.
@@ -397,11 +398,11 @@ Players without skin data wear the game's default skin for their UUID (`DefaultP
 
 Known to differ from the game: a glider turned to where it flies rather than where it looks, a cape's flutter,
 a spear's charge; the haste or fatigue of a swing; characters the game takes from GNU Unifont (written in a
-font of the machine's); what a block entity's own data adds besides a sign's text and a banner's patterns (the
-patterns on shields, banner patterns as worlds before 1.20.5 kept them, the skin on a player's head, the items
-on a campfire), thunder flashes and lightning, particles (rain splashes among them), and the weighted blend of
-smooth light on faces that cover part of a block's side. prismarine-chunk (seen in 1.41.0) loads light arrays
-in the wrong byte order; the viewer detects and corrects that.
+font of the machine's); what a block entity's own data adds besides a sign's text and a banner's patterns
+(banner patterns as worlds before 1.20.5 kept them, the skin on a player's head, the items on a campfire),
+thunder flashes and lightning, particles (rain splashes among them), and the weighted blend of smooth light on
+faces that cover part of a block's side. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong
+byte order; the viewer detects and corrects that.
 
 ## Rendering beside a bot without slowing it
 

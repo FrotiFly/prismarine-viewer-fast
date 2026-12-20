@@ -56,7 +56,8 @@ function droppedItem (registry, entity) {
   if (!slot) return {}
   const id = slot.itemId ?? slot.blockId
   const glint = slotGlint(slot)
-  return { itemName: registry.items[id]?.name, itemCount: slot.itemCount ?? 1, itemId: id, ...(glint === undefined ? {} : { itemGlint: glint }) }
+  const patterned = slotPatterns(slot)
+  return { itemName: registry.items[id]?.name, itemCount: slot.itemCount ?? 1, itemId: id, ...(glint === undefined ? {} : { itemGlint: glint }), ...(patterned === undefined ? {} : { itemPatterned: patterned }) }
 }
 
 // The entity metadata that decides how an entity is drawn, by the names minecraft-data gives the keys
@@ -73,6 +74,7 @@ function entityLook (registry, entity) {
   const meta = {}
   let frameItem
   let frameGlint
+  let framePatterned
   for (let index = 0; index < keys.length; index++) {
     const value = entity.metadata[index]
     if (value === undefined) continue
@@ -80,11 +82,38 @@ function entityLook (registry, entity) {
     if (keys[index] === 'item' && (entity.name === 'item_frame' || entity.name === 'glow_item_frame')) {
       const id = value && typeof value === 'object' && value.itemCount !== 0 && value.present !== false ? (value.itemId ?? value.blockId) : undefined
       frameItem = id === undefined || id < 0 ? null : (registry.items[id]?.name ?? null)
-      if (frameItem) frameGlint = slotGlint(value)
+      if (frameItem) {
+        frameGlint = slotGlint(value)
+        framePatterned = slotPatterns(value)
+      }
     }
   }
   if (frameItem === undefined) return { meta }
-  return frameGlint === undefined ? { meta, frameItem } : { meta, frameItem, frameGlint }
+  return { meta, frameItem, ...(frameGlint === undefined ? {} : { frameGlint }), ...(framePatterned === undefined ? {} : { framePatterned }) }
+}
+
+// DyeColor, by number
+const DYES = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black']
+
+// A shield's or a banner's patterns (BannerPatternLayers: each by its number in the server's registry or given
+// whole) and a shield's base colour, from an item's components: { patterns?, base? }
+function patternsOf (component) {
+  const found = {}
+  const layers = component('banner_patterns')?.layers
+  const base = component('base_color')
+  if (typeof base === 'string') found.base = base
+  else if (typeof base === 'number' && DYES[base]) found.base = DYES[base]
+  if (layers?.length > 0) {
+    found.patterns = layers.map(({ pattern, colorId }) => ({ ...(pattern?.data ? { asset: pattern.data.assetId } : { id: pattern?.patternId }), color: DYES[colorId] ?? 'white' }))
+  }
+  return found
+}
+
+// The same of the item in a slot of metadata (a dropped item's, a frame's), or undefined for none
+function slotPatterns (slot) {
+  const components = Array.isArray(slot?.components) ? slot.components : []
+  const found = patternsOf((type) => components.find(one => one.type === type)?.data)
+  return Object.keys(found).length > 0 ? found : undefined
 }
 
 // An item as the viewer draws it on someone (viewer/lib/wearing.js): its name, or with what of its
@@ -102,6 +131,7 @@ function shownItem (item, registry) {
   const material = trim?.material?.materialId ?? trim?.material
   const pattern = trim?.pattern?.patternId ?? trim?.pattern
   if (typeof material === 'number' && typeof pattern === 'number') shown.trim = { material, pattern }
+  Object.assign(shown, patternsOf(component))
   const glint = glintOf(component('enchantment_glint_override'), item.components?.length > 0 ? component('enchantments')?.enchantments : (item.nbt?.value?.Enchantments ?? item.nbt?.value?.ench)?.value?.value)
   if (glint !== undefined) shown.glint = glint
   const projectiles = component('charged_projectiles')?.projectiles

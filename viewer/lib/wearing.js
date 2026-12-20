@@ -18,6 +18,15 @@ const WORN = { 5: 'head', 4: 'chest', 3: 'legs', 2: 'feet' }
 
 const itemName = (item) => typeof item === 'string' ? item : item?.name ?? null
 
+// What a banner's or a shield's patterns are, as patternLayers takes them: a shield with patterns or a base
+// colour is patterned, its base white unless said; a banner's base is its own colour (its model's)
+function patternedOf (item) {
+  if (typeof item !== 'object' || !item) return undefined
+  if (itemName(item) === 'shield' && (item.base !== undefined || item.patterns?.length > 0)) return { patterns: item.patterns ?? [], base: item.base ?? 'white' }
+  if (/banner$/.test(itemName(item)) && item.patterns?.length > 0) return { patterns: item.patterns }
+  return undefined
+}
+
 // Whether an item glints: as WorldView says, else as its kind does (the models file's `foil`: an enchanted
 // book, a nether star)
 function glints (item) {
@@ -145,9 +154,10 @@ function hook (mesh, at) {
 function heldItemKey (item, useTicks) {
   const name = itemName(item)
   if (item.charged && gameItem(`${name}#${item.charged}`)) return `${name}#${item.charged}`
-  if (useTicks === undefined) return name
   let key = name
-  for (const from of useStates(name)) if (from <= useTicks) key = `${name}@${from}`
+  if (useTicks !== undefined) for (const from of useStates(name)) if (from <= useTicks) key = `${name}@${from}`
+  // (a shield with patterns or a base colour is drawn on its patterned base: ShieldSpecialRenderer)
+  if (name === 'shield' && (item.base !== undefined || item.patterns?.length > 0) && gameItem(`${key}#patterned`)) key = `${key}#patterned`
   return key
 }
 
@@ -216,7 +226,7 @@ function hang (mesh, { at, item, key, display, skull, shift }, is, version) {
   if (shift) inner.position.set(...shift)
   pose.add(inner)
   const owned = []
-  const held = skull ? buildLayers([skull], version, { parts: {}, moving: [] }, owned, []) : getItemMesh(key, version, () => new THREE.Object3D(), display, { dye: item.dye, glint: glints(item) })
+  const held = skull ? buildLayers([skull], version, { parts: {}, moving: [] }, owned, []) : getItemMesh(key, version, () => new THREE.Object3D(), display, { dye: item.dye, glint: glints(item), patterned: patternedOf(item) })
   inner.add(held)
   return {
     is,
@@ -270,4 +280,4 @@ function undress (mesh) {
   mesh.hung = undefined
 }
 
-module.exports = { wearArmour, wornLayers, holdItems, heldItemKey, thrustSpear, swingOf, undress, itemName, glints }
+module.exports = { wearArmour, wornLayers, holdItems, heldItemKey, thrustSpear, swingOf, undress, itemName, glints, patternedOf }

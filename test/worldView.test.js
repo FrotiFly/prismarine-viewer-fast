@@ -174,6 +174,18 @@ describe('what WorldView tells of entities and blocks', () => {
     expect(droppedItem(items, { name: 'item', metadata: [0, slot([])] })).toEqual({ itemName: 'iron_sword', itemCount: 1, itemId: 7 })
     expect(entityLook(items, { name: 'item_frame', metadata: [0, slot([{ type: 'enchantment_glint_override', data: true }]), 0] })).toMatchObject({ frameItem: 'iron_sword', frameGlint: true })
     expect(entityLook(items, { name: 'item_frame', metadata: [0, slot([]), 0] })).not.toHaveProperty('frameGlint')
+    // (and their patterns and base colour)
+    const patterned = [{ type: 'base_color', data: 'red' }, { type: 'banner_patterns', data: { layers: [{ pattern: { patternId: 2 }, colorId: 4 }] } }]
+    expect(droppedItem(items, { name: 'item', metadata: [0, slot(patterned)] }).itemPatterned).toEqual({ base: 'red', patterns: [{ id: 2, color: 'yellow' }] })
+    expect(entityLook(items, { name: 'item_frame', metadata: [0, slot(patterned), 0] }).framePatterned).toEqual({ base: 'red', patterns: [{ id: 2, color: 'yellow' }] })
+  })
+
+  test('a shield or banner says its patterns (by their number in the registry, or given whole) and base colour', () => {
+    const components = [
+      { type: 'base_color', data: 'blue' },
+      { type: 'banner_patterns', data: { layers: [{ pattern: { patternId: 7 }, colorId: 0 }, { pattern: { data: { assetId: 'minecraft:creeper', translationKey: 'x' } }, colorId: 15 }] } }
+    ]
+    expect(shownItem({ name: 'shield', components }, registry)).toEqual({ name: 'shield', base: 'blue', patterns: [{ id: 7, color: 'white' }, { asset: 'minecraft:creeper', color: 'black' }] })
   })
 
   test('whether an item glints: enchanted, or told to glint or not; else nothing said', () => {

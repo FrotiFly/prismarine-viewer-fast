@@ -120,6 +120,21 @@ describe('the game\'s own models, read from the file the client wrote', () => {
     expect(Array.from(glint.geometry.getAttribute('uv').array.slice(0, 2))).toEqual([0.5, 0.25])
   })
 
+  test('a held banner and a shield show their patterns too, by id, by number in the registry or given whole', () => {
+    const tints = (mesh) => {
+      const found = []
+      mesh.traverse((part) => { if (part.isMesh && part.material.userData.tint) found.push(part.material.userData.tint.map((value) => Math.round(value * 255))) })
+      return found
+    }
+    gameModels.setGameModels({ ...fixture(), items: { white_banner: { layers: fixture().blockModels[1], fixed: [IDENTITY, IDENTITY] } } })
+    // (number 1 in the sorted registry: minecraft:stripe_top, after minecraft:creeper)
+    const mesh = gameModels.gameItemMesh('white_banner', 'fixed', '26.1', false, { patterns: [{ id: 1, color: 'blue' }, { asset: 'minecraft:creeper' }] })
+    expect(tints(mesh)).toEqual([[255, 255, 255], [0xb0, 0x2e, 0x26], [0x3c, 0x44, 0xaa], [0xf9, 0xff, 0xfe]])
+    // (a base colour tints the base pattern: a shield's)
+    const based = gameModels.gameItemMesh('white_banner', 'fixed', '26.1', false, { patterns: [], base: 'blue' })
+    expect(tints(based)[1]).toEqual([0x3c, 0x44, 0xaa])
+  })
+
   test('a banner shows its patterns over its base, each in its dye, at most 16', () => {
     const layers = (mesh) => mesh.children.map((posed) => posed.children[0].children[0].material.userData)
     expect(layers(gameModels.gameBlockMesh('red_banner', { rotation: '0' }, '26.1'))).toHaveLength(2)
