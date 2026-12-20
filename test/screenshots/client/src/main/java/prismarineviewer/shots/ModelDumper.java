@@ -392,6 +392,21 @@ public final class ModelDumper {
         }
     }
 
+    /** Set a render state to sitting or not, where it has a way to sit; false where it has none. */
+    private static boolean setSitting(EntityRenderState state, boolean sitting) {
+        if (state instanceof net.minecraft.client.renderer.entity.state.ParrotRenderState parrot) {
+            parrot.pose = sitting ? net.minecraft.client.model.animal.parrot.ParrotModel.Pose.SITTING : net.minecraft.client.model.animal.parrot.ParrotModel.Pose.STANDING;
+            return true;
+        }
+        try {
+            java.lang.reflect.Field field = state.getClass().getField("isSitting");
+            field.setBoolean(state, sitting);
+            return true;
+        } catch (ReflectiveOperationException err) {
+            return false;
+        }
+    }
+
     private net.minecraft.world.entity.@Nullable Entity riderStandIn;
 
     /** A zombie to sit on things and things to sit on, for their attachment points. */
@@ -481,6 +496,16 @@ public final class ModelDumper {
                 }
             }
             armed.attackTime = 0;
+        }
+        // the pose it sits in, told to (the state's isSitting: cats, wolves, foxes, pandas; a parrot's SITTING pose)
+        if (setSitting(state, true)) {
+            List<Layer> sitting = this.submitEntity(renderer, state, 0, 0, 0, 0);
+            setSitting(state, false);
+            for (int index = 0; index < rest.size(); index++) {
+                if (rest.get(index).root != null && same(rest, sitting, index)) {
+                    rest.get(index).root.sit(sitting.get(index).root);
+                }
+            }
         }
         if (state instanceof net.minecraft.client.renderer.entity.state.HumanoidRenderState humanoid) {
             // the pose it rides in (HumanoidModel, by the state's isPassenger: no other model has one)
@@ -1089,6 +1114,8 @@ public final class ModelDumper {
         float @Nullable [][] attack;
         /** What riding adds to its pose (place and rotation), as {@code r}. */
         float @Nullable [] ride;
+        /** What sitting adds to its pose (a pet told to sit), as {@code st} ({@code s} is a part's scale). */
+        float @Nullable [] sit;
         int sway;
 
         @SuppressWarnings("unchecked")
@@ -1121,6 +1148,21 @@ public final class ModelDumper {
         }
 
         /** Note what a moment of a swing adds to each part's place and rotation. */
+        void sit(Part other) {
+            float[] delta = new float[6];
+            boolean moves = false;
+            for (int index = 0; index < 6; index++) {
+                delta[index] = other.pose[index] - this.pose[index];
+                moves |= Math.abs(delta[index]) > 1e-5;
+            }
+            if (moves) {
+                this.sit = delta;
+            }
+            for (int index = 0; index < this.children.size() && index < other.children.size(); index++) {
+                this.children.get(index).sit(other.children.get(index));
+            }
+        }
+
         void ride(Part other) {
             float[] delta = new float[6];
             boolean moves = false;
@@ -1207,6 +1249,9 @@ public final class ModelDumper {
             }
             if (this.ride != null) {
                 out.add("r", numbers(this.ride));
+            }
+            if (this.sit != null) {
+                out.add("st", numbers(this.sit));
             }
             if (this.sway != 0) {
                 out.addProperty("b", this.sway);

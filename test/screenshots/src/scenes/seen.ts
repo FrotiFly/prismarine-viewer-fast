@@ -151,4 +151,22 @@ const dressedAnimals: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals];
+/** Pets: tamed, standing and told to sit. */
+const pets: Scene = {
+  name: "pets",
+  tags: ["entities", "mobs", ...LATE],
+  build(builder) {
+    builder.fill([-8, -1, -6], [8, -1, 8], "smooth_stone");
+    const owned = "Owner:[I;1,2,3,4]";
+    builder.summon("wolf", [-4.5, 0, 0.5], 170, `${owned},Sitting:1b,CollarColor:11b`);
+    builder.summon("wolf", [-2, 0, 0.5], 200, owned);
+    builder.summon("cat", [0.5, 0, 0.5], 160, `${owned},Sitting:1b,variant:"minecraft:tabby"`);
+    builder.summon("cat", [3, 0, 0.5], 190, `${owned},variant:"minecraft:tabby"`);
+    builder.summon("parrot", [5.5, 0, 0.5], 180, `${owned},Sitting:1b,Variant:0`);
+    builder.view("front", [0.5, 1.8, -5], [0.5, 0.4, 0.5]);
+    builder.view("near-wolves", [-3.2, 1.2, -2.2], [-3.2, 0.4, 0.5]);
+    builder.view("near-cats", [1.8, 1, -2], [1.8, 0.3, 0.5]);
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets];
