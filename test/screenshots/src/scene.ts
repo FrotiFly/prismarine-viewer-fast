@@ -35,6 +35,8 @@ export interface ViewOptions {
   large?: boolean;
   /** The game's cloud layer on, flat or in boxes (`View.clouds`); off otherwise. */
   clouds?: "fast" | "fancy";
+  /** The game's Mipmap Levels (`View.mipmaps`); none otherwise. */
+  mipmaps?: number;
   /** The moment animations are held at (`View.hold`). */
   hold?: Hold;
   /** Effects the camera is under (`View.effects`). */
@@ -200,6 +202,7 @@ export class SceneBuilder {
       entities: 0,
       tags: [...new Set(tags)],
       ...(options.clouds === undefined ? {} : { clouds: options.clouds }),
+      ...(options.mipmaps === undefined ? {} : { mipmaps: options.mipmaps }),
       ...(options.hold === undefined ? {} : { hold: options.hold }),
       ...(this.scene.dimension === undefined ? {} : { dimension: this.scene.dimension }),
       ...(options.effects === undefined ? {} : { effects: options.effects }),

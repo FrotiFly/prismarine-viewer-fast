@@ -53,6 +53,8 @@ public final class ShotDriver {
     private static int frames;
     private static boolean grabbing;
     private static String waitingFor = "";
+    /** A reload of the textures under way (a change of mipmap levels), until it is done. */
+    private static java.util.concurrent.CompletableFuture<Void> reloading;
 
     private ShotDriver() {
     }
@@ -167,6 +169,19 @@ public final class ShotDriver {
             minecraft.levelRenderer.allChanged();
             return "smooth lighting to change";
         }
+        // Mipmap levels: 0 (the suite's default, options.txt) unless the view asks for more; a change reloads
+        // the textures (as the video settings screen does on closing), which is waited out
+        // (and the loading screen it puts up to fade away)
+        if ((reloading != null && !reloading.isDone()) || minecraft.getOverlay() != null) {
+            return "the textures to reload";
+        }
+        int mipmaps = request.has("mipmaps") ? request.get("mipmaps").getAsInt() : 0;
+        if (minecraft.options.mipmapLevels().get() != mipmaps) {
+            minecraft.options.mipmapLevels().set(mipmaps);
+            minecraft.updateMaxMipLevel(mipmaps);
+            reloading = minecraft.delayTextureReload();
+            return "the mipmap levels to become " + mipmaps;
+        }
         // The cloud layer: "off" (the suite's default, options.txt), "fast" or "fancy" for a view that wants it
         CloudStatus clouds = request.has("clouds") ? cloudStatus(request.get("clouds").getAsString()) : CloudStatus.OFF;
         if (minecraft.options.cloudStatus().get() != clouds) {
@@ -245,6 +260,7 @@ public final class ShotDriver {
         answer.addProperty("smooth", minecraft.options.ambientOcclusion().get());
         // (the clouds the game had: Options.getCloudStatus)
         answer.addProperty("clouds", minecraft.options.getCloudStatus().name().toLowerCase(java.util.Locale.ROOT));
+        answer.addProperty("mipmaps", minecraft.options.mipmapLevels().get());
         answer.addProperty("cloudRange", minecraft.options.cloudRange().get());
         return answer;
     }

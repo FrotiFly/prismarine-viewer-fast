@@ -110,6 +110,7 @@ function heldBy(view: View, manifest: Manifest, age?: number): Record<string, un
     nameTags: view.hold?.names === true,
     smoothLighting: view.smooth,
     clouds: view.clouds ?? manifest.viewer.clouds,
+    mipmaps: view.mipmaps ?? 0,
     waterVision: 1,
   };
 }

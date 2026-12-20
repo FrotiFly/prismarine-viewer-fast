@@ -223,7 +223,7 @@ async function captureReferencesIn(project: "scenes" | "natural", manifest: Mani
       }
       const gameTime = await stage.queryGameTime();
       const out = join(CLIENT_SHOTS, viewFile(view.id));
-      request({ id: view.id, out, width: view.width, height: view.height, x: view.x, y: view.y, z: view.z, yaw: view.yaw, pitch: view.pitch, chunkRadius: 5, smooth: view.smooth, entities: view.entities, clouds: view.clouds ?? "off", ...(view.hold === undefined ? {} : { hold: view.hold }) });
+      request({ id: view.id, out, width: view.width, height: view.height, x: view.x, y: view.y, z: view.z, yaw: view.yaw, pitch: view.pitch, chunkRadius: 5, smooth: view.smooth, entities: view.entities, clouds: view.clouds ?? "off", ...(view.mipmaps === undefined ? {} : { mipmaps: view.mipmaps }), ...(view.hold === undefined ? {} : { hold: view.hold }) });
       const done = await awaitFile<Done>("done.json", SHOT_TIMEOUT_MS, client);
       const problem = checkDone(view, done);
       if (problem !== null) {

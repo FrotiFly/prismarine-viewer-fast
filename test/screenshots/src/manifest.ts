@@ -77,6 +77,8 @@ export interface View {
    * off, as `CLIENT_OPTIONS` has it for every other view.
    */
   clouds?: "fast" | "fancy";
+  /** The game's Mipmap Levels for this view (1 to 4); absent: none, as `CLIENT_OPTIONS` has it. */
+  mipmaps?: number;
   /** The moment animations are held at; absent: everything at rest. */
   hold?: Hold;
   /** The dimension the view is in: absent for the overworld. */

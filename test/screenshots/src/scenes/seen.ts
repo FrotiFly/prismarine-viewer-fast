@@ -344,4 +344,32 @@ const snowline: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners, enchanted, enchantedItems, sleepers, bodies, snowline];
+/**
+ * Textures far off, with the game's mipmaps and without: a field of grass and stone, and rows of leaves (dark
+ * cut-out), glass, rails, flowers and bars going away from the camera (cut-out, kept as thick far off).
+ */
+const farTextures: Scene = {
+  name: "far-textures",
+  tags: ["blocks", "mipmaps", ...LATE],
+  build(builder) {
+    builder.fill([-10, -1, -4], [10, -1, 60], "grass_block");
+    builder.fill([-10, -1, 20], [10, -1, 40], "stone");
+    const row = (x: number, block: string): void => {
+      builder.fill([x, 0, 4], [x, 0, 60], block);
+    };
+    row(-8, "oak_leaves[persistent=true]");
+    row(-6, "birch_leaves[persistent=true]");
+    row(-4, "glass");
+    row(-2, "rail");
+    row(2, "poppy");
+    row(4, "iron_bars");
+    row(6, "short_grass");
+    row(8, "jungle_leaves[persistent=true]");
+    for (const [name, mipmaps] of [["no-mipmaps", undefined], ["mipmaps", 4], ["mipmaps-2", 2]] as const) {
+      builder.view(name, [0.5, 2.2, -2], [0.5, 0.4, 40], mipmaps === undefined ? {} : { mipmaps });
+    }
+    builder.view("mipmaps-low", [0.5, 0.8, -2], [0.5, 0.3, 40], { mipmaps: 4 });
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners, enchanted, enchantedItems, sleepers, bodies, snowline, farTextures];
