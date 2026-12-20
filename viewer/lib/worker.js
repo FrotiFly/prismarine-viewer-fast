@@ -33,6 +33,7 @@ function ambientBlockAt (x, y, z) {
       full: !!box && box[0] === 0 && box[1] === 0 && box[2] === 0 && box[3] === 1 && box[4] === 1 && box[5] === 1,
       air: block.name === 'air' || block.name === 'cave_air' || block.name === 'void_air',
       shapes: block.shapes ?? [],
+      state,
       fluid: block.name === 'water' || block.name === 'lava' || block.name === 'bubble_column' || block.getProperties?.().waterlogged === true
     }
     blocksAround.set(state, found)
@@ -176,7 +177,12 @@ self.onmessage = ({ data }) => {
       // (the biomes' own particles, where any has some)
       const withParticles = world.biomeColors && Object.values(world.biomeColors).some((biome) => biome.particles)
       const biomeParticlesAt = withParticles ? (x, y, z) => world.biomeColors[world.biomeNameAt(x, y, z)]?.particles : undefined
-      postMessage({ type: 'ambient', spawns: animateAround(ambientBlockAt, [data.x, data.y, data.z], data.ticks, tintAt, biomeParticlesAt) })
+      // (the brightest of a place's block light and its sky light less how dark the sky is)
+      const brightnessAt = (x, y, z) => {
+        const light = world.lightAt(x, y, z)
+        return light ? Math.max(light.block, light.sky - (data.skyDarken ?? 0)) : 15
+      }
+      postMessage({ type: 'ambient', spawns: animateAround(ambientBlockAt, [data.x, data.y, data.z], data.ticks, { tintAt, biomeParticlesAt, brightnessAt }) })
     }
   } else if (data.type === 'question') {
     // from a viewer with no world of its own (askedWorld.js)

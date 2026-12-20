@@ -165,6 +165,7 @@ class Viewer {
         fluidAt: (x, y, z) => this.lightSource?.fluidAt?.(x, y, z) ?? null,
         // (the mesher's workers know the block models, wherever the world is)
         particleOf: (stateId, x, y, z) => this.world.asked?.particleOf(stateId, x, y, z) ?? null,
+        entityBox: (id) => this.entityBox(id),
         color: (block, sky) => lightmapColor(block / 15, sky / 15, this.environment)
       })
       this.particles.setOption(this.particleOption)
@@ -182,7 +183,7 @@ class Viewer {
     this.particlesAt = now
     if (ticks > 0) {
       // (what blocks give off, but at Minimal, where none of it is shown; a lit campfire's smoke, always)
-      if (this.particleOption !== 'minimal') this.world.askAmbient?.(this.camera.position, ticks)
+      if (this.particleOption !== 'minimal') this.world.askAmbient?.(this.camera.position, ticks, Math.floor(15 - (this.environment?.skyLightLevel ?? 15)))
       const add = (kind, x, y, z, xd, yd, zd, options) => this.particles.addParticle(kind, x, y, z, xd, yd, zd, options)
       for (let i = 0; i < ticks; i++) this.rainSplashes()
       for (let i = 0; i < ticks; i++) this.effectSwirls()

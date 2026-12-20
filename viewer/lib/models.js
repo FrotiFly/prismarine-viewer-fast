@@ -1056,7 +1056,7 @@ function particleOf (world, blocksStates, stateId, x, y, z) {
   else if (block.name !== 'grass_block') tint = tintOf(world, block, 0, biome, x, z)
   // (and its boxes, which it breaks over: its collision boxes, the whole block for one with none)
   const shapes = block.shapes?.length > 0 ? block.shapes : [[0, 0, 0, 1, 1, 1]]
-  return { sprite: [texture.u, texture.u + texture.su, texture.v, texture.v + texture.sv], tint: [...tint], translucent: isTranslucentTexture(world, texture), shapes }
+  return { name: block.name, sprite: [texture.u, texture.u + texture.su, texture.v, texture.v + texture.sv], tint: [...tint], translucent: isTranslucentTexture(world, texture), shapes }
 }
 
 // The models a block state may be drawn with: { slots, multipart }. A slot is a list of weighted

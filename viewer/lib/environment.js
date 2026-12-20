@@ -183,6 +183,8 @@ function computeEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0
     skyColor: parseColor(at('visual/sky_color', attributes['minecraft:visual/sky_color'] ?? skyDefault, 'color')),
     fogColor: parseColor(at('visual/fog_color', attributes['minecraft:visual/fog_color'] ?? fogDefault, 'color')),
     skyLightFactor: at('visual/sky_light_factor', attributes['minecraft:visual/sky_light_factor'] ?? 1),
+    // (how bright the sky's light counts for the world, 0 to 15: Level.skyDarken is 15 less it)
+    skyLightLevel: at('gameplay/sky_light_level', attributes['minecraft:gameplay/sky_light_level'] ?? 15),
     skyLightColor: parseColor(at('visual/sky_light_color', attributes['minecraft:visual/sky_light_color'] ?? '#ffffff', 'color')),
     blockLightTint: parseColor(attributes['minecraft:visual/block_light_tint'] ?? '#ffd88c'),
     // AtmosphericFogEnvironment's distances (the nether's fog is near), in blocks

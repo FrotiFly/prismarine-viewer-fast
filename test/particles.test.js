@@ -181,3 +181,29 @@ describe('a firework going off (FireworkRocketEntity 17, FireworkParticles.Start
     expect(sparks().filter((p) => p.bCol === 1).length).toBe(70)
   })
 })
+
+describe('particles drawn as quads of their own (ShriekParticle, VibrationSignalParticle)', () => {
+  test('a vibration goes to the block that heard it in the ticks it is given, as two quads', () => {
+    const made = engine()
+    made.spriteSets.vibration = made.spriteSets.flame
+    made.camera.set(0, 70, 0)
+    const vibration = made.create('vibration', 0.5, 70.5, 0.5, 0, 0, 0, { positionType: 'block', position: { x: 4, y: 70, z: 0 }, ticks: 8 })
+    expect(vibration.quads(0).length).toBe(2)
+    for (let i = 0; i < 7; i++) made.tick()
+    expect(vibration.x).toBeCloseTo(4.5, 6)
+    made.tick()
+    made.tick()
+    expect(made.particles.length).toBe(0)
+  })
+
+  test('a shriek waits out its delay, then rises as two tilted quads', () => {
+    const made = engine()
+    made.spriteSets.shriek = made.spriteSets.flame
+    made.camera.set(0, 70, 0)
+    const shriek = made.create('shriek', 0.5, 70, 0.5, 0, 0, 0, 3)
+    expect(shriek.quads(0)).toEqual([])
+    for (let i = 0; i < 4; i++) made.tick()
+    expect(shriek.quads(0).length).toBe(2)
+    expect(shriek.y).toBeGreaterThan(70)
+  })
+})

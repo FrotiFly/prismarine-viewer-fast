@@ -411,8 +411,8 @@ class WorldRenderer {
 
   // Ask for the particles blocks give off around a place over `ticks` ticks (ambient.js): onAmbient(spawns)
   // hears them
-  askAmbient (at, ticks) {
-    this.workers[0]?.postMessage({ type: 'ambient', x: at.x, y: at.y, z: at.z, ticks })
+  askAmbient (at, ticks, skyDarken = 0) {
+    this.workers[0]?.postMessage({ type: 'ambient', x: at.x, y: at.y, z: at.z, ticks, skyDarken })
   }
 
   // A section is back from its worker; not if it has been asked for again since

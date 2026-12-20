@@ -91,8 +91,65 @@ describe('what a biome fills the air with (visual/ambient_particles)', () => {
     const spawns = []
     const air = { name: 'air', props: {}, air: true, full: false, shapes: [] }
     const stone = { name: 'stone', props: {}, full: true, shapes: [[0, 0, 0, 1, 1, 1]] }
-    animateAround(() => air, [0, 64, 0], 1, undefined, () => [['white_ash', 0.5]]).forEach((spawn) => spawns.push(spawn))
+    animateAround(() => air, [0, 64, 0], 1, { biomeParticlesAt: () => [['white_ash', 0.5]] }).forEach((spawn) => spawns.push(spawn))
     expect(spawns.length / 1334).toBeCloseTo(0.5, 1)
-    expect(animateAround(() => stone, [0, 64, 0], 1, undefined, () => [['white_ash', 1]])).toEqual([])
+    expect(animateAround(() => stone, [0, 64, 0], 1, { biomeParticlesAt: () => [['white_ash', 1]] })).toEqual([])
+  })
+})
+
+describe('more of what blocks give off', () => {
+  test('powered redstone dust in its colour along the sides it runs to; unpowered nothing', () => {
+    const spawns = []
+    const add = (...spawn) => spawns.push(spawn)
+    const wire = (power) => ({ name: 'redstone_wire', props: { power, north: 'side', south: 'side', east: 'none', west: 'none' } })
+    for (let i = 0; i < 300; i++) animateBlock(world({ '0,64,0': wire(0) }), 0, 64, 0, add)
+    expect(spawns).toEqual([])
+    for (let i = 0; i < 300; i++) animateBlock(world({ '0,64,0': wire(15) }), 0, 64, 0, add)
+    expect(spawns.length).toBeGreaterThan(20)
+    // (full power: (1, 0.2, 0) as 255ths, cut: 0.7 - 0.5 is a little under 0.2)
+    expect(spawns.every(([kind, , y, , , , , data]) => kind === 'dust' && data.color === 0xff3200 && Math.abs(y - 64.0625) < 1e-9)).toBe(true)
+  })
+
+  test('an enchanting table draws glyphs from a bookshelf two away with air between, none past something solid', () => {
+    const table = { name: 'enchanting_table', props: {} }
+    const shelf = { name: 'bookshelf', props: {}, full: true, shapes: [[0, 0, 0, 1, 1, 1]] }
+    const spawns = []
+    for (let i = 0; i < 400; i++) animateBlock(world({ '0,64,0': table, '2,64,0': shelf }), 0, 64, 0, (...spawn) => spawns.push(spawn))
+    expect(spawns.length).toBeGreaterThan(5)
+    expect(spawns.every(([kind, x, y, z, xd]) => kind === 'enchant' && x === 0.5 && y === 66 && z === 0.5 && xd > 1)).toBe(true)
+    spawns.length = 0
+    for (let i = 0; i < 400; i++) animateBlock(world({ '0,64,0': table, '2,64,0': shelf, '1,64,0': shelf }), 0, 64, 0, (...spawn) => spawns.push(spawn))
+    expect(spawns).toEqual([])
+  })
+})
+
+describe('fireflies about a firefly bush (FireflyBushBlock)', () => {
+  test('where it is dark enough: not under the day sky, often at night', () => {
+    const bush = { name: 'firefly_bush', props: {} }
+    const count = (brightness) => {
+      const spawns = []
+      for (let i = 0; i < 200; i++) animateBlock(world({ '0,64,0': bush }), 0, 64, 0, (...spawn) => spawns.push(spawn), undefined, undefined, () => brightness)
+      return spawns.length
+    }
+    expect(count(15)).toBe(0)
+    expect(count(4) / 200).toBeCloseTo(0.7, 1)
+  })
+})
+
+describe('a stalactite dripping (PointedDripstoneBlock.animateTick)', () => {
+  test('its tip drips lava from above the block it hangs from, one time in eight or so; dry, seldom', () => {
+    const tip = { name: 'pointed_dripstone', props: { vertical_direction: 'down', thickness: 'tip', waterlogged: 'false' } }
+    const middle = { name: 'pointed_dripstone', props: { vertical_direction: 'down', thickness: 'middle', waterlogged: 'false' } }
+    const stone = { name: 'stone', props: {}, full: true, shapes: [[0, 0, 0, 1, 1, 1]] }
+    const count = (above) => {
+      const spawns = []
+      const blocks = { '0,64,0': tip, '0,65,0': middle, '0,66,0': stone, '0,67,0': above }
+      for (let i = 0; i < 2000; i++) animateBlock(world(blocks), 0, 64, 0, (...spawn) => spawns.push(spawn))
+      return spawns
+    }
+    const lava = count({ name: 'lava', props: {}, fluid: true, shapes: [] })
+    expect(lava.length / 2000).toBeCloseTo(0.12, 1)
+    expect(lava.every(([kind, , y]) => kind === 'dripping_dripstone_lava' && Math.abs(y - 64.25) < 1e-9)).toBe(true)
+    expect(count({ name: 'air', props: {}, air: true, shapes: [] }).length / 2000).toBeCloseTo(0.02, 1)
   })
 })

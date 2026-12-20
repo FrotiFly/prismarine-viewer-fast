@@ -3,6 +3,8 @@
 // smoke, fire's smoke, lit furnaces and candles, lava's sparks, end rods, nether portals. Worked out where the
 // world is (the mesher's workers), as [kind, x, y, z, xd, yd, zd, data?] for ParticleEngine.addParticle.
 
+const { modelOffset } = require('./blockRandom')
+
 const random = {
   nextInt: (bound) => Math.floor(Math.random() * bound),
   nextFloat: () => Math.random(),
@@ -38,6 +40,9 @@ const burns = (block) => !!block && BURNS.test(block.name) && !/^(crimson|warped
 
 const lit = (props) => props.lit === true || props.lit === 'true'
 
+// The blocks that fall and dust off their bottoms (FallingBlock's, and BrushableBlock's, the suspicious ones)
+const FALLS = /^(sand|red_sand|gravel|suspicious_sand|suspicious_gravel|.*_concrete_powder|anvil|chipped_anvil|damaged_anvil|dragon_egg)$/
+
 // How often leaves let one fall (the chance a tick each is picked) and which (LeavesBlock's leafParticleChance,
 // TintedParticleLeavesBlock or UntintedParticleLeavesBlock): tinted by the leaves' own colour where none is given
 const LEAF_FALLS = {
@@ -51,7 +56,7 @@ const LEAF_FALLS = {
  * The particles one block gives off this tick (its animateTick, and its fluid's). `blockAt(x, y, z)`: { name,
  * props, full (a whole-block collision box), air } or null; `add(kind, x, y, z, xd, yd, zd, data)`.
  */
-function animateBlock (blockAt, x, y, z, add, tintAt = () => null, known) {
+function animateBlock (blockAt, x, y, z, add, tintAt = () => null, known, brightnessAt = () => 0) {
   const block = known ?? blockAt(x, y, z)
   if (!block) return
   const { name, props } = block
@@ -105,6 +110,127 @@ function animateBlock (blockAt, x, y, z, add, tintAt = () => null, known) {
       if (random.nextFloat() < 0.3) add('smoke', ...at, 0, 0, 0)
       add('small_flame', ...at, 0, 0, 0)
     }
+  } else if (FALLS.test(name)) {
+    // FallingBlock.animateTick: dust now and then off the bottom of one with nothing under it to hold it
+    if (random.nextInt(16) === 0) {
+      const below = blockAt(x, y - 1, z)
+      if (below && (below.air || below.fluid || /^(fire|soul_fire)$/.test(below.name))) add('falling_dust', x + random.nextDouble(), y - 0.05, z + random.nextDouble(), 0, 0, 0, block.state)
+    }
+  } else if (name === 'firefly_bush') {
+    // FireflyBushBlock: fireflies about it where it is dark enough (LevelReader.getMaxLocalRawBrightness)
+    if (brightnessAt(x, y, z) <= 13 && random.nextDouble() <= 0.7) add('firefly', x + random.nextDouble() * 10 - 5, y + random.nextDouble() * 5, z + random.nextDouble() * 10 - 5, 0, 0, 0)
+  } else if (name === 'end_gateway') {
+    // EndGatewayBlock: a mote for each face open (TheEndGatewayBlockEntity.getParticleAmount: not against a whole
+    // block nor another gateway), drawn in across it
+    const open = Object.values(STEP).filter((step) => {
+      const next = blockAt(x + step[0], y + step[1], z + step[2])
+      return !(next?.full || next?.name === 'end_gateway')
+    }).length
+    for (let i = 0; i < open; i++) {
+      let [px, py, pz] = [x + random.nextDouble(), y + random.nextDouble(), z + random.nextDouble()]
+      let [xa, ya, za] = [(random.nextDouble() - 0.5) * 0.5, (random.nextDouble() - 0.5) * 0.5, (random.nextDouble() - 0.5) * 0.5]
+      const flip = random.nextInt(2) * 2 - 1
+      if (random.nextInt(2) === 1) {
+        pz = z + 0.5 + 0.25 * flip
+        za = random.nextFloat() * 2 * flip
+      } else {
+        px = x + 0.5 + 0.25 * flip
+        xa = random.nextFloat() * 2 * flip
+      }
+      add('portal', px, py, pz, xa, ya, za)
+    }
+  } else if (name === 'end_portal') {
+    add('smoke', x + random.nextDouble(), y + 0.8, z + random.nextDouble(), 0, 0, 0)
+  } else if (name === 'bubble_column') {
+    // BubbleColumnBlock: always shown
+    const always = { overrideLimiter: true, alwaysShow: true }
+    if (props.drag === true || props.drag === 'true') add('current_down', x + 0.5, y + 0.8, z, 0, 0, 0, always)
+    else {
+      add('bubble_column_up', x + 0.5, y, z + 0.5, 0, 0.04, 0, always)
+      add('bubble_column_up', x + random.nextFloat(), y + random.nextFloat(), z + random.nextFloat(), 0, 0.04, 0, always)
+    }
+  } else if (name === 'repeater') {
+    if (!(props.powered === true || props.powered === 'true')) return
+    const step = STEP[props.facing] ?? [0, 0, 0]
+    const offset = (random.nextInt(2) === 1 ? Number(props.delay ?? 1) * 2 - 1 : -5) / 16
+    add('dust', x + 0.5 + (random.nextDouble() - 0.5) * 0.2 + offset * step[0], y + 0.4 + (random.nextDouble() - 0.5) * 0.2, z + 0.5 + (random.nextDouble() - 0.5) * 0.2 + offset * step[2], 0, 0, 0, REDSTONE)
+  } else if (name === 'sculk_sensor' || name === 'calibrated_sculk_sensor') {
+    // SculkSensorBlock: active, dust off its sides turning from sculk's cyan to red
+    if (props.sculk_sensor_phase !== 'active') return
+    const side = ['north', 'south', 'west', 'east', 'up', 'down'][random.nextInt(6)]
+    if (side === 'up' || side === 'down') return
+    const step = STEP[side]
+    const along = (axis) => step[axis] === 0 ? 0.5 - random.nextDouble() : step[axis] * 0.6
+    add('dust_color_transition', x + 0.5 + along(0), y + 0.25, z + 0.5 + along(2), 0, random.nextFloat() * 0.04, 0, { fromColor: 0x39d6e0, toColor: 0xff0000, scale: 1 })
+  } else if (name === 'dried_ghast') {
+    // DriedGhastBlock: steam off it dry, happiness wet
+    if (random.nextInt(6) !== 0) return
+    if (props.waterlogged === true || props.waterlogged === 'true') add('happy_villager', x + 0.5 + (random.nextFloat() * 2 - 1) / 3, y + 0.9, z + 0.5 + (random.nextFloat() * 2 - 1) / 3, 0, random.nextFloat(), 0)
+    else add('white_smoke', x + 0.5, y + 0.5, z + 0.5, 0, 0.02, 0)
+  } else if (name === 'lever') {
+    // LeverBlock: on, now and then a small red mote by its handle
+    if (!(props.powered === true || props.powered === 'true') || !(random.nextFloat() < 0.25)) return
+    const back = STEP[OPPOSITE[props.facing]] ?? [0, 0, 0]
+    const connected = props.face === 'ceiling' ? STEP.down : props.face === 'floor' ? STEP.up : STEP[props.facing] ?? [0, 0, 0]
+    const away = connected.map((v) => -v)
+    add('dust', x + 0.5 + 0.1 * back[0] + 0.2 * away[0], y + 0.5 + 0.1 * back[1] + 0.2 * away[1], z + 0.5 + 0.1 * back[2] + 0.2 * away[2], 0, 0, 0, { color: 0xff0000, scale: 0.5 })
+  } else if (name === 'wither_rose') {
+    // (WitherRoseBlock: from the middle of its shape, which is set off as its model is)
+    const [ox, , oz] = modelOffset(name, x, z) ?? [0, 0, 0]
+    for (let i = 0; i < 3; i++) {
+      if (random.nextInt(2) === 1) add('smoke', x + 0.5 + ox + random.nextDouble() / 5, y + (0.5 - random.nextDouble()), z + 0.5 + oz + random.nextDouble() / 5, 0, 0, 0)
+    }
+  } else if (name === 'beehive' || name === 'bee_nest') {
+    // BeehiveBlock: full of honey, now and then a drip under it where there is room
+    if (Number(props.honey_level ?? 0) < 5 || random.nextFloat() < 0.3) return
+    const below = blockAt(x, y - 1, z)
+    if (!below || below.fluid || (below.full && (below.shapes ?? []).length > 0)) return
+    add('dripping_honey', x + random.nextDouble(), y - 0.05, z + random.nextDouble(), 0, 0, 0)
+  } else if (name === 'pointed_dripstone') {
+    animateDripstone(blockAt, x, y, z, props, add)
+  } else if (name === 'brewing_stand') {
+    add('smoke', x + 0.4 + random.nextFloat() * 0.2, y + 0.7 + random.nextFloat() * 0.3, z + 0.4 + random.nextFloat() * 0.2, 0, 0, 0)
+  } else if (name === 'ender_chest') {
+    // EnderChestBlock: three motes drawn into it from the sides
+    for (let i = 0; i < 3; i++) {
+      const flipX = random.nextInt(2) * 2 - 1
+      const flipZ = random.nextInt(2) * 2 - 1
+      add('portal', x + 0.5 + 0.25 * flipX, y + random.nextFloat(), z + 0.5 + 0.25 * flipZ, random.nextFloat() * flipX, (random.nextFloat() - 0.5) * 0.125, random.nextFloat() * flipZ)
+    }
+  } else if (name === 'enchanting_table') {
+    // EnchantingTableBlock: glyphs from each bookshelf two away with nothing between, one time in sixteen
+    for (const [ox, oy, oz] of BOOKSHELF_OFFSETS) {
+      if (random.nextInt(16) !== 0) continue
+      if (blockAt(x + ox, y + oy, z + oz)?.name !== 'bookshelf') continue
+      const between = blockAt(x + Math.trunc(ox / 2), y + oy, z + Math.trunc(oz / 2))
+      if (!between || !(between.air || (!between.full && (between.shapes ?? []).length === 0))) continue
+      add('enchant', x + 0.5, y + 2, z + 0.5, ox + random.nextFloat() - 0.5, oy - random.nextFloat() - 1, oz + random.nextFloat() - 0.5)
+    }
+  } else if (name === 'spore_blossom') {
+    // SporeBlossomBlock: a spore falling from it, and fourteen in the air about it, down to ten blocks below
+    add('falling_spore_blossom', x + random.nextDouble(), y + 0.7, z + random.nextDouble(), 0, 0, 0)
+    for (let i = 0; i < 14; i++) {
+      const px = x + random.nextInt(21) - 10
+      const py = y - random.nextInt(10)
+      const pz = z + random.nextInt(21) - 10
+      if (!blockAt(px, py, pz)?.full) add('spore_blossom_air', px + random.nextDouble(), py + random.nextDouble(), pz + random.nextDouble(), 0, 0, 0)
+    }
+  } else if (name === 'crying_obsidian' || name === 'wet_sponge') {
+    animateWeeping(blockAt, x, y, z, add, name === 'crying_obsidian')
+  } else if (name === 'respawn_anchor') {
+    if (Number(props.charges ?? 0) !== 0) add('reverse_portal', x + 0.5 + (0.5 - random.nextDouble()), y + 1, z + 0.5 + (0.5 - random.nextDouble()), 0, random.nextFloat() * 0.04, 0)
+  } else if (name === 'redstone_ore' || name === 'deepslate_redstone_ore') {
+    // RedStoneOreBlock: lit, red dust on every face open to the air
+    if (!lit(props)) return
+    for (const step of Object.values(STEP)) {
+      if (blockAt(x + step[0], y + step[1], z + step[2])?.full) continue
+      const at = (axis) => step[axis] !== 0 ? 0.5 + 0.5625 * step[axis] : random.nextFloat()
+      add('dust', x + at(0), y + at(1), z + at(2), 0, 0, 0, REDSTONE)
+    }
+  } else if (name === 'redstone_wire') {
+    animateWire(props, x, y, z, add)
+  } else if (name === 'mycelium') {
+    if (random.nextInt(10) === 0) add('mycelium', x + random.nextDouble(), y + 1.1, z + random.nextDouble(), 0, 0, 0)
   } else if (name === 'end_rod') {
     // EndRodBlock: one time in five, along the rod
     const step = STEP[props.facing] ?? [0, 1, 0]
@@ -173,6 +299,91 @@ function animateFluid (blockAt, x, y, z, block, add) {
   if (under && underTop < 1 && !under.fluid) place(y - 1 - 0.05)
 }
 
+// PointedDripstoneBlock.animateTick: the tip of a stalactite drips now and then what is above the block it hangs
+// from (mud: water): water or lava often, nothing (the dimension's default, water here) seldom
+function animateDripstone (blockAt, x, y, z, props, add) {
+  const waterlogged = props.waterlogged === true || props.waterlogged === 'true'
+  if (props.vertical_direction !== 'down' || props.thickness !== 'tip' || waterlogged) return
+  const chance = random.nextFloat()
+  if (chance > 0.12) return
+  let root = y + 1
+  for (let i = 0; i < 11 && blockAt(x, root, z)?.name === 'pointed_dripstone'; i++) root++
+  if (blockAt(x, root, z)?.name === 'pointed_dripstone') return
+  const above = blockAt(x, root + 1, z)
+  const fluid = above?.name === 'mud' ? 'water' : above?.name === 'lava' ? 'lava' : above?.fluid ? 'water' : null
+  if (!(chance < 0.02 || fluid)) return
+  const [ox, , oz] = modelOffset('pointed_dripstone', x, z) ?? [0, 0, 0]
+  add(fluid === 'lava' ? 'dripping_dripstone_lava' : 'dripping_dripstone_water', x + 0.5 + ox, y + 5 / 16 - 1 / 16, z + 0.5 + oz, 0, 0, 0)
+}
+
+// EnchantingTableBlock.BOOKSHELF_OFFSETS: the ring two away, on its level and the one above
+const BOOKSHELF_OFFSETS = []
+for (let oy = 0; oy <= 1; oy++) for (let ox = -2; ox <= 2; ox++) for (let oz = -2; oz <= 2; oz++) if (Math.abs(ox) === 2 || Math.abs(oz) === 2) BOOKSHELF_OFFSETS.push([ox, oy, oz])
+
+// CryingObsidianBlock and WetSpongeBlock: a drop now and then out of a side not covered (a tear, one time in five;
+// water, every time)
+function animateWeeping (blockAt, x, y, z, add, tears) {
+  if (tears && random.nextInt(5) !== 0) return
+  const name = ['down', 'up', 'north', 'south', 'west', 'east'][random.nextInt(6)]
+  if (name === 'up') return
+  const step = STEP[name]
+  if (blockAt(x + step[0], y + step[1], z + step[2])?.full) return
+  if (tears) {
+    const at = (axis) => step[axis] === 0 ? random.nextDouble() : 0.5 + step[axis] * 0.6
+    add('dripping_obsidian_tear', x + at(0), y + at(1), z + at(2), 0, 0, 0)
+    return
+  }
+  let [px, py, pz] = [x, y, z]
+  if (name === 'down') {
+    py -= 0.05
+    px += random.nextDouble()
+    pz += random.nextDouble()
+  } else {
+    py += random.nextDouble() * 0.8
+    if (step[0] !== 0) {
+      pz += random.nextDouble()
+      px += name === 'east' ? 1 : 0.05
+    } else {
+      px += random.nextDouble()
+      pz += name === 'south' ? 1 : 0.05
+    }
+  }
+  add('dripping_water', px, py, pz, 0, 0, 0)
+}
+
+// RedStoneWireBlock.COLORS: its colour by its power
+const WIRE_COLOURS = Array.from({ length: 16 }, (_, i) => {
+  const power = i / 15
+  const r = power * 0.6 + (power > 0 ? 0.4 : 0.3)
+  const g = Math.min(1, Math.max(0, power * power * 0.7 - 0.5))
+  const b = Math.min(1, Math.max(0, power * power * 0.6 - 0.7))
+  // (ARGB.colorFromFloat: each channel's 255ths, cut)
+  return (Math.floor(r * 255) << 16) | (Math.floor(g * 255) << 8) | Math.floor(b * 255)
+})
+
+// RedStoneWireBlock.animateTick: powered, dust along each side it runs to, of its colour
+function animateWire (props, x, y, z, add) {
+  const power = Number(props.power ?? 0)
+  if (power === 0) return
+  const line = (side, along, from, to) => {
+    const span = to - from
+    if (random.nextFloat() >= 0.2 * span) return
+    const at = from + span * random.nextFloat()
+    add('dust', x + 0.5 + 0.4375 * side[0] + at * along[0], y + 0.5 + 0.4375 * side[1] + at * along[1], z + 0.5 + 0.4375 * side[2] + at * along[2], 0, 0, 0, { color: WIRE_COLOURS[power], scale: 1 })
+  }
+  for (const horizontal of ['north', 'south', 'west', 'east']) {
+    const connection = props[horizontal]
+    if (connection === 'up') {
+      line(STEP[horizontal], STEP.up, -0.5, 0.5)
+      line(STEP.down, STEP[horizontal], 0, 0.5)
+    } else if (connection === 'side') {
+      line(STEP.down, STEP[horizontal], 0, 0.5)
+    } else {
+      line(STEP.down, STEP[horizontal], 0, 0.3)
+    }
+  }
+}
+
 // BaseFireBlock.animateTick: on what holds it up or burns, smoke over its upper half; on a wall, smoke on the
 // sides where something burns
 function animateFire (blockAt, x, y, z, add) {
@@ -198,7 +409,7 @@ function animateFire (blockAt, x, y, z, add) {
  * A tick's particles around a place (ClientLevel.animateTick, for the player's block: `at`), for `ticks` ticks:
  * [[kind, x, y, z, xd, yd, zd, data?], ...]. `blockAt` as for animateBlock.
  */
-function animateAround (blockAt, at, ticks = 1, tintAt, biomeParticlesAt = () => null) {
+function animateAround (blockAt, at, ticks = 1, { tintAt, biomeParticlesAt = () => null, brightnessAt } = {}) {
   const found = []
   const add = (kind, x, y, z, xd, yd, zd, data) => found.push(data === undefined ? [kind, x, y, z, xd, yd, zd] : [kind, x, y, z, xd, yd, zd, data])
   const [cx, cy, cz] = at.map(Math.floor)
@@ -208,7 +419,7 @@ function animateAround (blockAt, at, ticks = 1, tintAt, biomeParticlesAt = () =>
         const [x, y, z] = [cx + random.nextInt(r) - random.nextInt(r), cy + random.nextInt(r) - random.nextInt(r), cz + random.nextInt(r) - random.nextInt(r)]
         const block = blockAt(x, y, z)
         if (!block) continue
-        animateBlock(blockAt, x, y, z, add, tintAt, block)
+        animateBlock(blockAt, x, y, z, add, tintAt, block, brightnessAt)
         animateFluid(blockAt, x, y, z, block, add)
         // (the biome's own, where the block is not a whole one: ash, spores)
         if (!block.full) {

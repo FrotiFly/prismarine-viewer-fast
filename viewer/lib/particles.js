@@ -596,6 +596,76 @@ class PortalParticle extends Particle {
   }
 }
 
+// ReversePortalParticle: a mote that drifts away faster and faster, shrinking (a respawn anchor's)
+class ReversePortalParticle extends PortalParticle {
+  constructor (engine, x, y, z, xd, yd, zd, sprite) {
+    super(engine, x, y, z, xd, yd, zd, sprite)
+    this.quadSize *= 1.5
+    this.lifetime = Math.floor(random.nextFloat() * 2) + 60
+  }
+
+  quadSizeAt (partial) {
+    return this.quadSize * (1 - (this.age + partial) / (this.lifetime * 1.5))
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) {
+      this.remove()
+      return
+    }
+    const speed = this.age / this.lifetime
+    this.x += this.xd * speed
+    this.y += this.yd * speed
+    this.z += this.zd * speed
+  }
+}
+
+// FlyTowardsPositionParticle: a glyph drawn from where it was sent from into a place, swooping down at the end,
+// brightening (an enchanting table's, from its bookshelves)
+class FlyTowardsPositionParticle extends Particle {
+  constructor (engine, x, y, z, xd, yd, zd, sprite) {
+    super(engine, x, y, z)
+    this.sprite = sprite
+    this.xd = xd
+    this.yd = yd
+    this.zd = zd
+    this.start = [x, y, z]
+    this.setPos(x + xd, y + yd, z + zd)
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    this.quadSize = 0.1 * (random.nextFloat() * 0.5 + 0.2)
+    const br = random.nextFloat() * 0.6 + 0.4
+    this.setColor(0.9 * br, 0.9 * br, br)
+    this.hasPhysics = false
+    this.lifetime = Math.floor(random.nextFloat() * 10) + 30
+  }
+
+  lightAt (partial) {
+    const [block, sky] = super.lightAt(partial)
+    const brightness = Math.pow(this.age / this.lifetime, 4)
+    return [Math.min(block * 16 + Math.floor(clamp(brightness, 0, 1) * 240), 240) / 16, sky]
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) {
+      this.remove()
+      return
+    }
+    const pos = 1 - this.age / this.lifetime
+    const pp = Math.pow(1 - pos, 4)
+    this.x = this.start[0] + this.xd * pos
+    this.y = this.start[1] + this.yd * pos - pp * 1.2
+    this.z = this.start[2] + this.zd * pos
+  }
+}
+
 // SpellParticle: a swirl of an effect, translucent, that rises and fades in to its alpha
 class SpellParticle extends Particle {
   constructor (engine, x, y, z, xa, ya, za, sprites) {
@@ -1203,6 +1273,651 @@ class ItemBitParticle extends Particle {
   }
 }
 
+// GlowParticle: a mote that glows the more the older it is, through anything, its picture by its age (a glow
+// squid's, wax put on or off, copper scraped, an electric spark)
+class GlowParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprites) {
+    super(engine, x, y, z, [xa, ya, za])
+    this.sprites = sprites
+    this.friction = 0.96
+    this.speedUpWhenYMotionIsBlocked = true
+    this.quadSize *= 0.75
+    this.hasPhysics = false
+    this.setSpriteFromAge(sprites)
+  }
+
+  lightAt (partial) {
+    const [block, sky] = super.lightAt(partial)
+    return [Math.min(block * 16 + Math.floor(clamp((this.age + partial) / this.lifetime, 0, 1) * 240), 240) / 16, sky]
+  }
+
+  tick () {
+    super.tick()
+    this.setSpriteFromAge(this.sprites)
+  }
+}
+
+// A glow particle of a colour, sent at a part of what it is given, for a while (GlowParticle's providers)
+const glow = (colours, factor, life) => (engine, sprites, x, y, z, xa, ya, za) => {
+  const particle = new GlowParticle(engine, x, y, z, 0, 0, 0, sprites)
+  particle.setColor(...colours[random.nextInt(colours.length)])
+  particle.xd = xa * factor[0]
+  particle.yd = ya * factor[1]
+  particle.zd = za * factor[0]
+  particle.lifetime = life()
+  return particle
+}
+
+// SoulParticle: a soul rising, translucent, its picture by its age (sculk's at full block light)
+class SoulParticle extends RisingParticle {
+  constructor (engine, x, y, z, xd, yd, zd, sprites, glowing) {
+    super(engine, x, y, z, xd, yd, zd, sprites.first())
+    this.sprites = sprites
+    this.glowing = glowing
+    this.layer = 'translucent'
+    this.scale(1.5)
+    this.setSpriteFromAge(sprites)
+  }
+
+  lightAt (partial) {
+    const light = super.lightAt(partial)
+    return this.glowing ? [15, light[1]] : light
+  }
+
+  tick () {
+    super.tick()
+    this.setSpriteFromAge(this.sprites)
+  }
+}
+
+// SnowflakeParticle: a flake that falls slowly, slowing more
+class SnowflakeParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprites) {
+    super(engine, x, y, z)
+    this.sprites = sprites
+    this.gravity = 0.225
+    this.friction = 1
+    this.xd = xa + (random.nextFloat() * 2 - 1) * 0.05
+    this.yd = ya + (random.nextFloat() * 2 - 1) * 0.05
+    this.zd = za + (random.nextFloat() * 2 - 1) * 0.05
+    this.quadSize = 0.1 * (random.nextFloat() * random.nextFloat() + 1)
+    this.lifetime = Math.floor(16 / (random.nextFloat() * 0.8 + 0.2)) + 2
+    this.setColor(0.923, 0.964, 0.999)
+    this.setSpriteFromAge(sprites)
+  }
+
+  tick () {
+    super.tick()
+    this.setSpriteFromAge(this.sprites)
+    this.xd *= 0.95
+    this.yd *= 0.9
+    this.zd *= 0.95
+  }
+}
+
+// SquidInkParticle: a blot of ink that spreads, fully lit, through anything, sinking where there is air
+class SquidInkParticle extends SimpleAnimatedParticle {
+  constructor (engine, x, y, z, xa, ya, za, colour, sprites) {
+    super(engine, x, y, z, sprites, 0)
+    this.friction = 0.92
+    this.quadSize = 0.5
+    this.alpha = 1
+    this.setColor(...colour)
+    this.lifetime = Math.floor(this.quadSize * 12 / (random.nextFloat() * 0.8 + 0.2))
+    this.setSpriteFromAge(sprites)
+    this.hasPhysics = false
+    this.xd = xa
+    this.yd = ya
+    this.zd = za
+  }
+
+  tick () {
+    super.tick()
+    if (this.removed) return
+    const [bx, by, bz] = [Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)]
+    if (this.engine.fluidAt(bx, by, bz) === false && (this.engine.shapesAt(bx, by, bz) ?? []).length === 0) this.yd -= 0.0074
+  }
+}
+
+// FallingDustParticle: dust off a block that is about to fall, in its colour, drifting down and spinning
+class FallingDustParticle extends Particle {
+  constructor (engine, x, y, z, colour, sprites) {
+    super(engine, x, y, z)
+    this.sprites = sprites
+    this.setColor(...colour)
+    this.quadSize *= 0.67499995
+    this.lifetime = Math.floor(Math.max(Math.floor(32 / (random.nextFloat() * 0.8 + 0.2)) * 0.9, 1))
+    this.setSpriteFromAge(sprites)
+    this.rotSpeed = (random.nextFloat() - 0.5) * 0.1
+    this.roll = random.nextFloat() * Math.PI * 2
+    this.oRoll = this.roll
+  }
+
+  quadSizeAt (partial) {
+    return this.quadSize * clamp((this.age + partial) / this.lifetime * 32, 0, 1)
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) {
+      this.remove()
+      return
+    }
+    this.setSpriteFromAge(this.sprites)
+    this.oRoll = this.roll
+    this.roll += Math.PI * this.rotSpeed * 2
+    if (this.onGround) this.oRoll = this.roll = 0
+    this.move(this.xd, this.yd, this.zd)
+    this.yd = Math.max(this.yd - 0.003, -0.14)
+  }
+}
+
+// The colours of the dust of blocks that fall (FallingBlock.getDustColor: sand's and gravel's own, concrete powder
+// its dye's map colour), else the block's tint
+const CONCRETE_DUST = [['white', 0xffffff], ['orange', 0xd87f33], ['magenta', 0xb24cd8], ['light_blue', 0x6699d8], ['yellow', 0xe5e533], ['lime', 0x7fcc19],
+  ['pink', 0xf27fa5], ['gray', 0x4c4c4c], ['light_gray', 0x999999], ['cyan', 0x4c7f99], ['purple', 0x7f3fb2], ['blue', 0x334cb2], ['brown', 0x664c33],
+  ['green', 0x667f33], ['red', 0x993333], ['black', 0x191919]]
+const DUST_COLOURS = Object.fromEntries([
+  ['sand', 0xdbd3a0], ['suspicious_sand', 0xdbd3a0], ['red_sand', 0xa95821], ['gravel', 0x807c7b], ['suspicious_gravel', 0x807c7b],
+  ...CONCRETE_DUST.map(([dye, colour]) => [`${dye}_concrete_powder`, colour])
+])
+
+// DustColorTransitionParticle: dust that turns from one colour to another over its life
+class DustColorTransitionParticle extends DustParticle {
+  constructor (engine, x, y, z, xa, ya, za, from, to, scale, sprites) {
+    super(engine, x, y, z, xa, ya, za, [1, 1, 1], scale, sprites)
+    const base = random.nextFloat() * 0.4 + 0.6
+    const vary = (colour) => colour.map((value) => (random.nextFloat() * 0.2 + 0.8) * value * base)
+    this.from = vary(from)
+    this.to = vary(to)
+  }
+
+  quadSizeAt (partial) {
+    // (and its colour, which the game works out as it draws it)
+    const a = (this.age + partial) / (this.lifetime + 1)
+    this.setColor(...this.from.map((value, i) => value + (this.to[i] - value) * a))
+    return super.quadSizeAt(partial)
+  }
+}
+
+// BubblePopParticle: a bubble bursting at the surface, four ticks of its pictures
+class BubblePopParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprites) {
+    super(engine, x, y, z)
+    this.sprites = sprites
+    this.lifetime = 4
+    this.gravity = 0.008
+    this.xd = xa
+    this.yd = ya
+    this.zd = za
+    this.setSpriteFromAge(sprites)
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) {
+      this.remove()
+      return
+    }
+    this.yd -= this.gravity
+    this.move(this.xd, this.yd, this.zd)
+    this.setSpriteFromAge(this.sprites)
+  }
+}
+
+// BubbleColumnUpParticle: a bubble rushing up a column, gone out of the water
+class BubbleColumnUpParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprite) {
+    super(engine, x, y, z)
+    this.sprite = sprite
+    this.gravity = -0.125
+    this.friction = 0.85
+    this.setSize(0.02, 0.02)
+    this.quadSize *= random.nextFloat() * 0.6 + 0.2
+    this.xd = xa * 0.2 + (random.nextFloat() * 2 - 1) * 0.02
+    this.yd = ya * 0.2 + (random.nextFloat() * 2 - 1) * 0.02
+    this.zd = za * 0.2 + (random.nextFloat() * 2 - 1) * 0.02
+    this.lifetime = Math.floor(40 / (random.nextFloat() * 0.8 + 0.2))
+  }
+
+  tick () {
+    super.tick()
+    const fluid = this.engine.fluidAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))
+    if (!this.removed && fluid !== null && fluid?.kind !== 'water') this.remove()
+  }
+}
+
+// WaterCurrentDownParticle: a bubble swirling down a column, gone out of the water or on the bottom
+class WaterCurrentDownParticle extends Particle {
+  constructor (engine, x, y, z, sprite) {
+    super(engine, x, y, z)
+    this.sprite = sprite
+    this.lifetime = Math.floor(random.nextFloat() * 60) + 30
+    this.hasPhysics = false
+    this.yd = -0.05
+    this.setSize(0.02, 0.02)
+    this.quadSize *= random.nextFloat() * 0.6 + 0.2
+    this.gravity = 0.002
+    this.angle = 0
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) {
+      this.remove()
+      return
+    }
+    this.xd = (this.xd + 0.6 * Math.cos(this.angle)) * 0.07
+    this.zd = (this.zd + 0.6 * Math.sin(this.angle)) * 0.07
+    this.move(this.xd, this.yd, this.zd)
+    const fluid = this.engine.fluidAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))
+    if ((fluid !== null && fluid?.kind !== 'water') || this.onGround) this.remove()
+    this.angle += 0.08
+  }
+}
+
+// SculkChargeParticle and SculkChargePopParticle: a charge creeping along sculk, turned to the face it creeps on,
+// at full block light, translucent, its picture by its age
+class SculkChargeParticle extends Particle {
+  constructor (engine, x, y, z, xd, yd, zd, sprites, size) {
+    super(engine, x, y, z, [xd, yd, zd])
+    this.sprites = sprites
+    this.layer = 'translucent'
+    this.friction = 0.96
+    this.scale(size)
+    this.hasPhysics = false
+    this.alpha = 1
+    this.xd = xd
+    this.yd = yd
+    this.zd = zd
+    this.setSpriteFromAge(sprites)
+  }
+
+  lightAt (partial) {
+    return [15, super.lightAt(partial)[1]]
+  }
+
+  tick () {
+    super.tick()
+    this.setSpriteFromAge(this.sprites)
+  }
+}
+
+// GustParticle: a breeze's gust, fully lit, still, its pictures in turn
+class GustParticle extends Particle {
+  constructor (engine, x, y, z, sprites) {
+    super(engine, x, y, z)
+    this.sprites = sprites
+    this.setSpriteFromAge(sprites)
+    this.lifetime = 12 + random.nextInt(4)
+    this.quadSize = 1
+    this.setSize(1, 1)
+  }
+
+  lightAt () {
+    return [15, 15]
+  }
+
+  tick () {
+    if (this.age++ >= this.lifetime) this.remove()
+    else this.setSpriteFromAge(this.sprites)
+  }
+}
+
+// GustSeedParticle: not drawn, it scatters three gusts every so many ticks for a while
+class GustSeedParticle extends Particle {
+  constructor (engine, x, y, z, scale, lifetime, delay) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.spread = scale
+    this.lifetime = lifetime
+    this.delay = delay
+  }
+
+  tick () {
+    if (this.age % (this.delay + 1) === 0) {
+      for (let i = 0; i < 3; i++) {
+        this.engine.addParticle('gust',
+          this.x + (Math.random() - Math.random()) * this.spread, this.y + (Math.random() - Math.random()) * this.spread, this.z + (Math.random() - Math.random()) * this.spread,
+          this.age / this.lifetime, 0, 0)
+      }
+    }
+    if (this.age++ === this.lifetime) this.remove()
+  }
+}
+
+// DragonBreathParticle: purple breath that spreads, and lifts off the ground where it lands
+class DragonBreathParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprites) {
+    super(engine, x, y, z)
+    this.sprites = sprites
+    this.friction = 0.96
+    this.xd = xa
+    this.yd = ya
+    this.zd = za
+    this.setColor(0.7176471 + random.nextFloat() * (0.8745098 - 0.7176471), 0, 0.8235294 + random.nextFloat() * (0.9764706 - 0.8235294))
+    this.quadSize *= 0.75
+    this.lifetime = Math.floor(20 / (random.nextFloat() * 0.8 + 0.2))
+    this.hitGround = false
+    this.hasPhysics = false
+    this.setSpriteFromAge(sprites)
+  }
+
+  quadSizeAt (partial) {
+    return this.quadSize * clamp((this.age + partial) / this.lifetime * 32, 0, 1)
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) {
+      this.remove()
+      return
+    }
+    this.setSpriteFromAge(this.sprites)
+    if (this.onGround) {
+      this.yd = 0
+      this.hitGround = true
+    }
+    if (this.hitGround) this.yd += 0.002
+    this.move(this.xd, this.yd, this.zd)
+    if (this.y === this.yo) {
+      this.xd *= 1.1
+      this.zd *= 1.1
+    }
+    this.xd *= this.friction
+    this.zd *= this.friction
+    if (this.hitGround) this.yd *= this.friction
+  }
+}
+
+// TrailParticle: a fully lit mote that goes to a place over a given time, in a colour a little varied
+class TrailParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, target, colour, sprite) {
+    super(engine, x, y, z, [xa, ya, za])
+    this.sprite = sprite
+    // (ARGB.scaleRGB: each channel by its own random factor, 255ths cut)
+    const channel = (shift) => Math.min(255, Math.floor(((colour >> shift) & 255) * (0.875 + random.nextFloat() * 0.25))) / 255
+    this.setColor(channel(16), channel(8), channel(0))
+    this.quadSize = 0.26
+    this.target = target
+  }
+
+  lightAt () {
+    return [15, 15]
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) {
+      this.remove()
+      return
+    }
+    const alpha = 1 / (this.lifetime - this.age)
+    this.x += (this.target[0] - this.x) * alpha
+    this.y += (this.target[1] - this.y) * alpha
+    this.z += (this.target[2] - this.z) * alpha
+  }
+}
+
+// FireflyParticle: a firefly that wanders, glowing up and fading in and out over its life, gone into a block
+class FireflyParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprite) {
+    super(engine, x, y, z, [xa, ya, za])
+    this.sprite = sprite
+    this.layer = 'translucent'
+    this.speedUpWhenYMotionIsBlocked = true
+    this.friction = 0.96
+    this.quadSize *= 0.75
+    this.xd *= 0.8
+    this.yd *= 0.8
+    this.zd *= 0.8
+  }
+
+  static fade (progress, fadeIn, fadeOut) {
+    if (progress >= 1 - fadeIn) return (1 - progress) / fadeIn
+    return progress <= fadeOut ? progress / fadeOut : 1
+  }
+
+  // (its own block light only, by its fade: the light it is in is not counted)
+  lightAt (partial) {
+    return [Math.floor(255 * FireflyParticle.fade(clamp((this.age + partial) / this.lifetime, 0, 1), 0.1, 0.3)) / 16, 0]
+  }
+
+  tick () {
+    super.tick()
+    const [bx, by, bz] = [Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)]
+    if (this.engine.fluidAt(bx, by, bz) || (this.engine.shapesAt(bx, by, bz) ?? []).length > 0) {
+      this.remove()
+      return
+    }
+    this.alpha = FireflyParticle.fade(clamp(this.age / this.lifetime, 0, 1), 0.3, 0.5)
+    if (random.nextFloat() > 0.95 || this.age === 1) {
+      this.xd = -0.05 + 0.1 * random.nextFloat()
+      this.yd = -0.05 + 0.1 * random.nextFloat()
+      this.zd = -0.05 + 0.1 * random.nextFloat()
+    }
+  }
+}
+
+// WakeParticle: the wake of a fish on a line, rippling through its pictures
+class WakeParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprites) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.sprites = sprites
+    this.setSize(0.01, 0.01)
+    this.lifetime = Math.floor(8 / (random.nextFloat() * 0.8 + 0.2))
+    this.setSpriteFromAge(sprites)
+    this.gravity = 0
+    this.xd = xa
+    this.yd = ya
+    this.zd = za
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    const life = 60 - this.lifetime
+    if (this.lifetime-- <= 0) {
+      this.remove()
+      return
+    }
+    this.yd -= this.gravity
+    this.move(this.xd, this.yd, this.zd)
+    this.xd *= 0.98
+    this.yd *= 0.98
+    this.zd *= 0.98
+    this.setSize(life * 0.001, life * 0.001)
+    this.sprite = this.sprites.get(life % 4, 4)
+  }
+}
+
+// TrialSpawnerDetectionParticle: a flame that rises off a trial spawner that has seen a player, at full block
+// light, turned to the camera only about the upright
+class TrialSpawnerDetectionParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, scale, sprites) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.sprites = sprites
+    this.facing = 'y'
+    this.friction = 0.96
+    this.gravity = -0.1
+    this.speedUpWhenYMotionIsBlocked = true
+    this.xd = xa
+    this.yd = this.yd * 0.9 + ya
+    this.zd = za
+    this.quadSize *= 0.75 * scale
+    this.lifetime = Math.max(Math.floor(8 / (0.5 + random.nextFloat() * 0.5) * scale), 1)
+    this.setSpriteFromAge(sprites)
+  }
+
+  lightAt (partial) {
+    return [15, super.lightAt(partial)[1]]
+  }
+
+  quadSizeAt (partial) {
+    return this.quadSize * clamp((this.age + partial) / this.lifetime * 32, 0, 1)
+  }
+
+  tick () {
+    super.tick()
+    this.setSpriteFromAge(this.sprites)
+  }
+}
+
+// FlyStraightTowardsParticle: drawn straight in from where it was sent from, from one colour to another (an
+// ominous spawn's), at full block light
+class FlyStraightTowardsParticle extends Particle {
+  constructor (engine, x, y, z, xd, yd, zd, from, to, sprite) {
+    super(engine, x, y, z)
+    this.sprite = sprite
+    this.xd = xd
+    this.yd = yd
+    this.zd = zd
+    this.start = [x, y, z]
+    this.setPos(x + xd, y + yd, z + zd)
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    this.quadSize = 0.1 * (random.nextFloat() * 0.5 + 0.2)
+    this.hasPhysics = false
+    this.lifetime = Math.floor(random.nextFloat() * 5) + 25
+    this.from = from
+    this.to = to
+  }
+
+  lightAt (partial) {
+    return [15, super.lightAt(partial)[1]]
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) {
+      this.remove()
+      return
+    }
+    const t = this.age / this.lifetime
+    this.x = this.start[0] + this.xd * (1 - t)
+    this.y = this.start[1] + this.yd * (1 - t)
+    this.z = this.start[2] + this.zd * (1 - t)
+    // (ARGB.srgbLerp: each 8-bit channel, cut)
+    const [a, b] = [rgba(this.from), rgba(this.to)]
+    const lerp8 = (i) => Math.floor(Math.round(a[i] * 255) + t * (Math.round(b[i] * 255) - Math.round(a[i] * 255))) / 255
+    this.setColor(lerp8(0), lerp8(1), lerp8(2))
+    this.alpha = lerp8(3)
+  }
+}
+
+// ShriekParticle: a sculk shrieker's ring rising, after its delay, as two quads tilted up and out, fading
+class ShriekParticle extends Particle {
+  constructor (engine, x, y, z, delay, sprite) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.sprite = sprite
+    this.layer = 'translucent'
+    this.quadSize = 0.85
+    this.delay = delay
+    this.lifetime = 30
+    this.gravity = 0
+    this.xd = 0
+    this.yd = 0.1
+    this.zd = 0
+    this.alpha = 1
+  }
+
+  quadSizeAt (partial) {
+    return this.quadSize * clamp((this.age + partial) / this.lifetime * 0.75, 0, 1)
+  }
+
+  lightAt (partial) {
+    return [15, super.lightAt(partial)[1]]
+  }
+
+  quads (partial) {
+    if (this.delay > 0) return []
+    this.alpha = 1 - clamp((this.age + partial) / this.lifetime, 0, 1)
+    return [
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.0472, 0, 0)),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(1.0472, -Math.PI, 0, 'YXZ'))
+    ]
+  }
+
+  tick () {
+    if (this.delay > 0) this.delay--
+    else super.tick()
+  }
+}
+
+// VibrationSignalParticle: a vibration travelling to what heard it, as two quads along its way, swaying
+class VibrationSignalParticle extends Particle {
+  constructor (engine, x, y, z, targetOf, arrival, sprite) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.sprite = sprite
+    this.layer = 'translucent'
+    this.quadSize = 0.3
+    this.targetOf = targetOf
+    this.lifetime = arrival
+    this.alpha = 1
+    this.rot = this.rotO = this.pitch = this.pitchO = 0
+    const target = targetOf()
+    if (target) this.aim(target)
+    this.rotO = this.rot
+    this.pitchO = this.pitch
+  }
+
+  aim ([tx, ty, tz]) {
+    const dx = this.x - tx
+    const dy = this.y - ty
+    const dz = this.z - tz
+    this.rot = Math.atan2(dx, dz)
+    this.pitch = Math.atan2(dy, Math.sqrt(dx * dx + dz * dz))
+  }
+
+  lightAt (partial) {
+    return [15, super.lightAt(partial)[1]]
+  }
+
+  quads (partial) {
+    const sway = Math.sin((this.age + partial - Math.PI * 2) * 0.05) * 2
+    const rot = this.rotO + (this.rot - this.rotO) * partial
+    const pitch = this.pitchO + (this.pitch - this.pitchO) * partial + Math.PI / 2
+    const y = (angle) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle)
+    const x = (angle) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), angle)
+    return [y(rot).multiply(x(-pitch)).multiply(y(sway)), y(-Math.PI + rot).multiply(x(pitch)).multiply(y(sway))]
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) {
+      this.remove()
+      return
+    }
+    const target = this.targetOf()
+    if (!target) {
+      this.remove()
+      return
+    }
+    const alpha = 1 / (this.lifetime - this.age)
+    this.x += (target[0] - this.x) * alpha
+    this.y += (target[1] - this.y) * alpha
+    this.z += (target[2] - this.z) * alpha
+    this.rotO = this.rot
+    this.pitchO = this.pitch
+    this.aim(target)
+  }
+}
+
 // An int colour (0xRRGGBB, with or without alpha) as [r, g, b, a] 0..1
 const rgba = (value) => [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255, ((value >>> 24) & 255) / 255]
 
@@ -1311,6 +2026,37 @@ const PROVIDERS = {
   },
   note: (engine, sprites, x, y, z, xa) => new NoteParticle(engine, x, y, z, xa, sprites.pick()),
   portal: (engine, sprites, x, y, z, xa, ya, za) => new PortalParticle(engine, x, y, z, xa, ya, za, sprites.pick()),
+  reverse_portal: (engine, sprites, x, y, z, xa, ya, za) => new ReversePortalParticle(engine, x, y, z, xa, ya, za, sprites.pick()),
+  enchant: (engine, sprites, x, y, z, xa, ya, za) => new FlyTowardsPositionParticle(engine, x, y, z, xa, ya, za, sprites.pick()),
+  nautilus: (engine, sprites, x, y, z, xa, ya, za) => new FlyTowardsPositionParticle(engine, x, y, z, xa, ya, za, sprites.pick()),
+  // (a vault's connection to a player: glowing, fading in over its first quarter to 0.6)
+  vault_connection: (engine, sprites, x, y, z, xa, ya, za) => {
+    const particle = new FlyTowardsPositionParticle(engine, x, y, z, xa, ya, za, sprites.pick())
+    particle.layer = 'translucent'
+    particle.lightAt = (partial) => [15, Particle.prototype.lightAt.call(particle, partial)[1]]
+    const size = particle.quadSizeAt.bind(particle)
+    particle.quadSizeAt = (partial) => {
+      particle.alpha = clamp(((particle.age + partial) / particle.lifetime) / 0.25, 0, 1) * 0.6
+      return size(partial)
+    }
+    particle.scale(1.5)
+    return particle
+  },
+  // (ShriekParticleOption: how many ticks before it rises)
+  shriek: (engine, sprites, x, y, z, xa, ya, za, data) => new ShriekParticle(engine, x, y, z, typeof data === 'number' ? data : data?.delay ?? 0, sprites.pick()),
+  // (VibrationParticleOption: where it goes, a block or an entity, and in how many ticks)
+  vibration: (engine, sprites, x, y, z, xa, ya, za, data) => {
+    // (a block's middle, or an entity's eyes)
+    const position = data?.position
+    const entity = data?.positionType === 'entity' ? position?.entityId : undefined
+    const targetOf = typeof entity === 'number'
+      ? () => {
+          const box = engine.world.entityBox?.(entity)
+          return box ? [box.x, box.y + (position.entityEyeHeight ?? 0), box.z] : null
+        }
+      : position && typeof position.x === 'number' ? () => [position.x + 0.5, position.y + 0.5, position.z + 0.5] : () => null
+    return new VibrationSignalParticle(engine, x, y, z, targetOf, data?.ticks ?? 20, sprites.pick())
+  },
   entity_effect: spell('colour'),
   effect: spell('power'),
   instant_effect: spell('power'),
@@ -1339,6 +2085,94 @@ const PROVIDERS = {
   end_rod: (engine, sprites, x, y, z, xa, ya, za) => new EndRodParticle(engine, x, y, z, xa, ya, za, sprites),
   totem_of_undying: (engine, sprites, x, y, z, xa, ya, za) => new TotemParticle(engine, x, y, z, xa, ya, za, sprites),
   firework: (engine, sprites, x, y, z, xa, ya, za) => new FireworkSpark(engine, x, y, z, xa, ya, za, sprites),
+  electric_spark: glow([[1, 0.9, 1]], [0.25, 0.25], () => random.nextInt(2) + 2),
+  scrape: glow([[0.29, 0.58, 0.51], [0.43, 0.77, 0.62]], [0.01, 0.01], () => random.nextInt(30) + 10),
+  wax_off: glow([[1, 0.9, 1]], [0.005, 0.01], () => random.nextInt(30) + 10),
+  wax_on: glow([[0.91, 0.55, 0.08]], [0.005, 0.01], () => random.nextInt(30) + 10),
+  glow: (engine, sprites, x, y, z, xa, ya, za) => {
+    const particle = new GlowParticle(engine, x, y, z, 0.5 - Math.random(), ya, 0.5 - Math.random(), sprites)
+    particle.setColor(...(random.nextBoolean() ? [0.6, 1, 0.8] : [0.08, 0.4, 0.4]))
+    particle.yd *= 0.2
+    if (xa === 0 && za === 0) {
+      particle.xd *= 0.1
+      particle.zd *= 0.1
+    }
+    particle.lifetime = Math.floor(8 / (Math.random() * 0.8 + 0.2))
+    return particle
+  },
+  soul: (engine, sprites, x, y, z, xa, ya, za) => new SoulParticle(engine, x, y, z, xa, ya, za, sprites, false),
+  sculk_soul: (engine, sprites, x, y, z, xa, ya, za) => new SoulParticle(engine, x, y, z, xa, ya, za, sprites, true),
+  snowflake: (engine, sprites, x, y, z, xa, ya, za) => new SnowflakeParticle(engine, x, y, z, xa, ya, za, sprites),
+  // (SculkChargeParticleOptions: the roll, which face of the block it creeps on)
+  sculk_charge: (engine, sprites, x, y, z, xa, ya, za, data) => {
+    const particle = new SculkChargeParticle(engine, x, y, z, xa, ya, za, sprites, 1.5)
+    particle.roll = particle.oRoll = typeof data === 'number' ? data : data?.roll ?? 0
+    particle.lifetime = random.nextInt(12) + 8
+    return particle
+  },
+  sculk_charge_pop: (engine, sprites, x, y, z, xa, ya, za) => {
+    const particle = new SculkChargeParticle(engine, x, y, z, xa, ya, za, sprites, 1)
+    particle.lifetime = random.nextInt(4) + 6
+    return particle
+  },
+  sonic_boom: (engine, sprites, x, y, z, xa) => {
+    const particle = new HugeExplosionParticle(engine, x, y, z, xa, sprites)
+    particle.lifetime = 16
+    particle.quadSize = 1.5
+    particle.setSpriteFromAge(sprites)
+    return particle
+  },
+  gust: (engine, sprites, x, y, z) => new GustParticle(engine, x, y, z, sprites),
+  small_gust: (engine, sprites, x, y, z) => new GustParticle(engine, x, y, z, sprites).scale(0.15),
+  gust_emitter_large: (engine, sprites, x, y, z) => new GustSeedParticle(engine, x, y, z, 3, 7, 0),
+  gust_emitter_small: (engine, sprites, x, y, z) => new GustSeedParticle(engine, x, y, z, 1, 3, 2),
+  // (PowerParticleOption: how far it is flung)
+  dragon_breath: (engine, sprites, x, y, z, xa, ya, za, data) => new DragonBreathParticle(engine, x, y, z, xa, ya, za, sprites).setPower(typeof data === 'number' ? data : data?.power ?? 1),
+  // (TrailParticleOption: where it goes, its colour, and how long it takes)
+  trail: (engine, sprites, x, y, z, xa, ya, za, data) => {
+    const target = data?.target ?? { x, y, z }
+    const particle = new TrailParticle(engine, x, y, z, xa, ya, za, [target.x ?? target[0], target.y ?? target[1], target.z ?? target[2]], data?.color ?? 0xffffff, sprites.pick())
+    particle.lifetime = data?.duration ?? 20
+    return particle
+  },
+  firefly: (engine, sprites, x, y, z, xa, ya, za) => {
+    const particle = new FireflyParticle(engine, x, y, z, 0.5 - Math.random(), random.nextBoolean() ? ya : -ya, 0.5 - Math.random(), sprites.pick())
+    particle.lifetime = 200 + random.nextInt(101)
+    particle.scale(1.5)
+    particle.alpha = 0
+    return particle
+  },
+  fishing: (engine, sprites, x, y, z, xa, ya, za) => new WakeParticle(engine, x, y, z, xa, ya, za, sprites),
+  dust_plume: (engine, sprites, x, y, z, xa, ya, za) => {
+    const particle = new AshSmokeParticle(engine, x, y, z, [0.7, 0.6, 0.7], xa, ya + 0.15, za, 1, sprites, 0.5, 7, 0.5, false)
+    const shift = random.nextFloat() * 0.2
+    particle.setColor(0xba / 255 - shift, 0xb1 / 255 - shift, 0xc2 / 255 - shift)
+    const tick = particle.tick.bind(particle)
+    particle.tick = () => {
+      particle.gravity *= 0.88
+      particle.friction *= 0.92
+      tick()
+    }
+    return particle
+  },
+  trial_spawner_detected_player: (engine, sprites, x, y, z, xa, ya, za) => new TrialSpawnerDetectionParticle(engine, x, y, z, xa, ya, za, 1.5, sprites),
+  trial_spawner_detected_player_ominous: (engine, sprites, x, y, z, xa, ya, za) => new TrialSpawnerDetectionParticle(engine, x, y, z, xa, ya, za, 1.5, sprites),
+  ominous_spawning: (engine, sprites, x, y, z, xa, ya, za) => new FlyStraightTowardsParticle(engine, x, y, z, xa, ya, za, -12210434, -1, sprites.pick()).scale(3 + random.nextFloat() * 2),
+  pause_mob_growth: (engine, sprites, x, y, z, xa, ya, za) => growthParticle(engine, x, y, z, xa, ya, za, sprites.pick(), false),
+  reset_mob_growth: (engine, sprites, x, y, z, xa, ya, za) => growthParticle(engine, x, y, z, xa, ya, za, sprites.pick(), true),
+  spit: (engine, sprites, x, y, z, xa, ya, za) => {
+    const particle = new ExplodeParticle(engine, x, y, z, xa, ya, za, sprites)
+    particle.gravity = 0.5
+    return particle
+  },
+  // (DustColorTransitionOptions: from one colour to another, and a scale)
+  dust_color_transition: (engine, sprites, x, y, z, xa, ya, za, data) => new DustColorTransitionParticle(engine, x, y, z, xa, ya, za,
+    rgba(data?.fromColor ?? 0xffffff).slice(0, 3), rgba(data?.toColor ?? 0xffffff).slice(0, 3), clamp(data?.scale ?? 1, 0.01, 4), sprites),
+  bubble_pop: (engine, sprites, x, y, z, xa, ya, za) => new BubblePopParticle(engine, x, y, z, xa, ya, za, sprites),
+  bubble_column_up: (engine, sprites, x, y, z, xa, ya, za) => new BubbleColumnUpParticle(engine, x, y, z, xa, ya, za, sprites.pick()),
+  current_down: (engine, sprites, x, y, z) => new WaterCurrentDownParticle(engine, x, y, z, sprites.pick()),
+  squid_ink: (engine, sprites, x, y, z, xa, ya, za) => new SquidInkParticle(engine, x, y, z, xa, ya, za, [0, 0, 0], sprites),
+  glow_squid_ink: (engine, sprites, x, y, z, xa, ya, za) => new SquidInkParticle(engine, x, y, z, xa, ya, za, [0.2, 0.8, 0.6], sprites),
   // (ColorParticleOption: the explosion's first colour)
   flash: (engine, sprites, x, y, z, xa, ya, za, data) => {
     const particle = new FireworkFlash(engine, x, y, z, sprites.pick())
@@ -1381,6 +2215,19 @@ const ANIMALS = /^(cow|mooshroom|pig|sheep|chicken|horse|donkey|mule|skeleton_ho
 const TAMED = /^(wolf|cat|parrot|horse|donkey|mule|skeleton_horse|zombie_horse|llama|trader_llama|camel|camel_husk|nautilus|zombie_nautilus)$/
 const VILLAGER_MOODS = { 12: 'heart', 13: 'angry_villager', 14: 'happy_villager', 42: 'splash' }
 
+// SimpleVerticalParticle: a mote drifting up or down (a mob's growth reset or paused)
+function growthParticle (engine, x, y, z, xa, ya, za, sprite, upwards) {
+  const particle = new Particle(engine, x, y, z, [xa, ya, za])
+  particle.sprite = sprite
+  particle.xd = xa
+  particle.zd = za
+  particle.yd = ya + (upwards ? 0.03 : -0.03)
+  particle.gravity = 0
+  particle.quadSize *= random.nextFloat() * 0.6 + 0.5
+  particle.lifetime = 8
+  return particle
+}
+
 // The kinds that are bits of a block (BlockParticleOption: the state, `data`), drawn once its look is known
 const BLOCK_PROVIDERS = {
   block: (engine, bits, x, y, z, xa, ya, za) => new TerrainParticle(engine, x, y, z, xa, ya, za, bits),
@@ -1390,6 +2237,13 @@ const BLOCK_PROVIDERS = {
     particle.xd = particle.yd = particle.zd = 0
     particle.lifetime = random.nextInt(10) + 1
     return particle
+  },
+  // (FallingDustParticle: the pictures are its own, the colour the block's dust's)
+  falling_dust: (engine, bits, x, y, z) => {
+    const sprites = engine.spriteSets.falling_dust
+    if (!sprites) return null
+    const colour = DUST_COLOURS[bits.name] !== undefined ? rgba(DUST_COLOURS[bits.name]).slice(0, 3) : bits.tint
+    return new FallingDustParticle(engine, x, y, z, colour, sprites)
   },
   dust_pillar: (engine, bits, x, y, z, xa, ya, za) => {
     const particle = new TerrainParticle(engine, x, y, z, xa, ya, za, bits)
@@ -1748,7 +2602,7 @@ class ParticleEngine {
       let made = null
       this.withBits(data, x, y, z, (bits) => {
         made = BLOCK_PROVIDERS[kind](this, bits, x, y, z, xd, yd, zd)
-        this.add(made)
+        if (made) this.add(made)
       })
       return made
     }
@@ -1833,7 +2687,23 @@ class ParticleEngine {
     if (mesh.material.uniforms.map.value !== atlas) mesh.material.uniforms.map.value = atlas
     mesh.visible = list.length > 0 && !!atlas
     if (!mesh.visible) return
-    const count = list.length * 4
+    // (each particle's quads: one turned to the camera, or those it turns itself, fixed in the world)
+    const quads = []
+    const partialTick = this.partial
+    for (const particle of list) {
+      const own = particle.quads?.(partialTick)
+      if (own) {
+        for (const turn of own) quads.push([particle, turn])
+        continue
+      }
+      const turn = camera.quaternion.clone()
+      // (FacingCameraMode.LOOKAT_Y: turned only about the upright)
+      if (particle.facing === 'y') turn.set(0, turn.y, 0, turn.w).normalize()
+      const roll = particle.oRoll + (particle.roll - particle.oRoll) * partialTick
+      if (roll !== 0) turn.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), roll))
+      quads.push([particle, turn])
+    }
+    const count = quads.length * 4
     const geometry = mesh.geometry
     if (!geometry.getAttribute('position') || geometry.getAttribute('position').count < count) {
       const room = Math.max(64, count * 2)
@@ -1848,13 +2718,9 @@ class ParticleEngine {
     const uvs = geometry.getAttribute('uv').array
     const colors = geometry.getAttribute('color').array
     const partial = this.partial
-    const turn = new THREE.Quaternion()
     const corner = new THREE.Vector3()
     const CORNERS = [[1, -1, 1, 3], [1, 1, 1, 2], [-1, 1, 0, 2], [-1, -1, 0, 3]]
-    list.forEach((particle, index) => {
-      turn.copy(camera.quaternion)
-      const roll = particle.oRoll + (particle.roll - particle.oRoll) * partial
-      if (roll !== 0) turn.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), roll))
+    quads.forEach(([particle, turn], index) => {
       const x = particle.xo + (particle.x - particle.xo) * partial
       const y = particle.yo + (particle.y - particle.yo) * partial
       const z = particle.zo + (particle.z - particle.zo) * partial
@@ -1870,7 +2736,7 @@ class ParticleEngine {
         colors.set([particle.rCol * light[0], particle.gCol * light[1], particle.bCol * light[2], particle.alpha], at * 4)
       })
     })
-    geometry.setDrawRange(0, list.length * 6)
+    geometry.setDrawRange(0, quads.length * 6)
     for (const name of ['position', 'uv', 'color']) geometry.getAttribute(name).needsUpdate = true
   }
 
