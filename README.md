@@ -396,9 +396,8 @@ font of the machine's); what a block entity's own data adds besides a sign's tex
 patterns on shields, banner patterns as worlds before 1.20.5 kept them, the skin on a player's head, the items
 on a campfire), thunder flashes and lightning, particles (rain splashes among them), mipmaps (the game's
 default has them; the comparison is made without), the weighted blend of smooth light on faces that cover part
-of a block's side, the sun or moon below the horizon seen from high above it (the viewer's is not drawn), and
-the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order;
-the viewer detects and corrects that.
+of a block's side, and the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays
+in the wrong byte order; the viewer detects and corrects that.
 
 ## Rendering beside a bot without slowing it
 

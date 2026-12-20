@@ -349,7 +349,7 @@ class WorldRenderer {
     for (const [key, sides] of this.openSections) open.set(sides, index(key) * 6)
     const visible = sectionsInSight(open, ...size, at[0] - low[0], at[1] - low[1], at[2] - low[2])
     for (const [key, mesh] of meshes) mesh.visible = visible[index(key)] === 1 && near(key)
-    this.setPlugs(plugs(visible, ...size), low)
+    this.setPlugs(plugs(visible, ...size, (y) => range === undefined || Math.abs(y + low[1] - at[1]) <= range), low)
   }
 
   // The plugs behind what is in sight (visibility.js), from the corner of a box of sections: as dark as the

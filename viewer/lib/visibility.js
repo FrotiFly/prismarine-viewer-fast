@@ -116,21 +116,23 @@ const PLUG_DEPTH = 0.05
  * sight), so nobody ever sees a plug - but for where the GPU leaves a pixel uncovered along the edge of a
  * block, as it does now and then: what shows there is whatever is drawn behind, through all the rock, and with
  * what is out of sight left out that would be the sky, a bright speck in a dark cave. It is the plug instead.
- * Returns the corners of two triangles for each, in blocks from the box's corner.
+ * Returns the corners of two triangles for each, in blocks from the box's corner. `drawn(y)`: whether the
+ * box's layer of sections y is drawn at all (the render distance up and down): none stands in or faces one
+ * that is not, where the game shows what is beyond.
  */
-function plugs (visible, nx, ny, nz) {
+function plugs (visible, nx, ny, nz, drawn = () => true) {
   const positions = []
   const size = [nx, ny, nz]
   const steps = [1, nx * nz, nx]
   for (let y = 0, at = 0; y < ny; y++) {
     for (let z = 0; z < nz; z++) {
       for (let x = 0; x < nx; x++, at++) {
-        if (!visible[at]) continue
+        if (!visible[at] || !drawn(y)) continue
         const place = [x, y, z]
         for (let axis = 0; axis < 3; axis++) {
           for (const way of [-1, 1]) {
             const beyond = place[axis] + way
-            if (beyond < 0 || beyond >= size[axis] || visible[at + way * steps[axis]]) continue
+            if (beyond < 0 || beyond >= size[axis] || visible[at + way * steps[axis]] || (axis === 1 && !drawn(beyond))) continue
             const [u, v] = [(axis + 1) % 3, (axis + 2) % 3]
             for (const [du, dv] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
               const corner = [0, 0, 0]

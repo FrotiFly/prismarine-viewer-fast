@@ -58,6 +58,15 @@ describe('which sections are in sight', () => {
     expect(plugs([1, 1, 1, 1], 4, 1, 1)).toEqual([]) // nothing at the edge of the world
   })
 
+  test('no plug stands in, or faces, a layer of sections too far up or down to be drawn', () => {
+    // a column of four, the top one out of sight: a plug under it, unless it is beyond the render distance
+    expect(plugs([1, 1, 1, 0], 1, 4, 1)).toHaveLength(6 * 3)
+    expect(plugs([1, 1, 1, 0], 1, 4, 1, (y) => y < 3)).toEqual([])
+    // the bottom two too far down: those in sight there have none, and the top one's out-of-sight neighbour
+    // above still has its plug
+    expect(plugs([0, 1, 1, 0], 1, 4, 1, (y) => y >= 2)).toHaveLength(6 * 3)
+  })
+
   // Against the plain truth: lines drawn from all over the camera's section through random walls
   test('nothing that a line of sight reaches is ever left out', () => {
     let seed = 7
