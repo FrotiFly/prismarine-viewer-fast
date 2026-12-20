@@ -800,7 +800,12 @@ public final class ModelDumper {
         List<String> lines = new ArrayList<>();
         var armPoses = net.minecraft.client.model.HumanoidModel.ArmPose.values();
         java.util.Random random = new java.util.Random(26012);
-        for (int index = 0; index < 400; index++) {
+        // (and 100 more, swimming and gliding, from a random of their own: the first 400 stay as they were)
+        java.util.Random swimming = new java.util.Random(26013);
+        for (int index = 0; index < 500; index++) {
+            if (index == 400) {
+                random = swimming;
+            }
             boolean slim = index % 4 == 3;
             DumpPlayer player = new DumpPlayer(this.level, slim);
             var renderer = this.minecraft.getEntityRenderDispatcher().getRenderer(player);
@@ -826,6 +831,15 @@ public final class ModelDumper {
             state.mainArm = mixed && random.nextInt(5) == 0 ? net.minecraft.world.entity.HumanoidArm.LEFT : net.minecraft.world.entity.HumanoidArm.RIGHT;
             state.ticksUsingItem = state.isUsingItem ? random.nextInt(30) : 0;
             state.maxCrossbowChargeDuration = 25;
+            if (index >= 400) {
+                // (swimming part way or wholly, gliding at times, at a speed that slows the walk)
+                state.swimAmount = random.nextInt(3) == 0 ? 1.0F : random.nextInt(101) / 100.0F;
+                state.isFallFlying = random.nextInt(4) == 0;
+                state.speedValue = state.isFallFlying ? 1.0F + random.nextInt(40) / 10.0F : 1.0F;
+                given.addProperty("swimAmount", state.swimAmount);
+                given.addProperty("fallFlying", state.isFallFlying);
+                given.addProperty("speedValue", state.speedValue);
+            }
             given.addProperty("slim", slim);
             given.addProperty("age", state.ageInTicks);
             given.addProperty("yaw", yaw);

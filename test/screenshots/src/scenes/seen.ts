@@ -271,4 +271,55 @@ const enchantedItems: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners, enchanted, enchantedItems];
+/** Sleepers in beds facing each way: a villager, a young one, a skeleton and a zombie. */
+const sleepers: Scene = {
+  name: "sleepers",
+  tags: ["entities", "mobs", "sleeping", ...LATE],
+  build(builder) {
+    builder.fill([-8, -1, -5], [8, -1, 5], "smooth_stone");
+    const steps: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
+    const sleeper = (type: string, head: [number, number], facing: string, nbt = ""): void => {
+      const [dx, dz] = steps[facing] ?? [0, 0];
+      builder.set([head[0], 0, head[1]], `red_bed[part=head,facing=${facing}]`);
+      builder.set([head[0] - dx, 0, head[1] - dz], `red_bed[part=foot,facing=${facing}]`);
+      const [x, y, z] = builder.at([head[0], 0, head[1]]);
+      // (LivingEntity.setPosToBed: on the head's block, 0.6875 up)
+      builder.summon(type, [head[0] + 0.5, 0.6875, head[1] + 0.5], 0, `NoAI:1b,PersistenceRequired:1b,Silent:1b,sleeping_pos:[I;${x},${y},${z}]${nbt}`);
+    };
+    sleeper("villager", [-5, 0], "north", ',VillagerData:{type:"minecraft:plains",profession:"minecraft:farmer",level:1}');
+    sleeper("villager", [-2, 1], "south", ",Age:-24000");
+    sleeper("skeleton", [2, 0], "east", ',equipment:{head:{id:"minecraft:iron_helmet",count:1}}');
+    sleeper("zombie", [4, 0], "west", ',equipment:{head:{id:"minecraft:iron_helmet",count:1}}');
+    builder.view("front", [-0.5, 3, -6], [-0.5, 0.5, 0.5]);
+    builder.view("above", [-0.5, 7, 0.6], [-0.5, 0.5, 0.5]);
+    builder.view("near-villagers", [-3.5, 2, -2.5], [-3.5, 0.6, 0.5]);
+    builder.view("near-others", [3, 2, -2.5], [3, 0.6, 0.5]);
+    builder.view("night", [-0.5, 3, -6], [-0.5, 0.5, 0.5], { time: 18000 });
+  },
+};
+
+/** Bodies that do not stand: mannequins swimming on land and in water, gliding, and asleep with no bed. */
+const bodies: Scene = {
+  name: "bodies",
+  tags: ["entities", "players", "poses", ...LATE],
+  build(builder) {
+    builder.fill([-9, -1, -5], [10, -1, 6], "smooth_stone");
+    builder.fill([6, -1, -1], [9, -1, 2], "water");
+    const still = "NoGravity:1b,Invulnerable:1b";
+    builder.summonRaw("mannequin", [-5.5, 0, 0.5], `{${still},pose:"swimming",Rotation:[160f,0f]}`);
+    builder.summonRaw("mannequin", [-2.5, 0, 0.5], `{${still},pose:"fall_flying",Rotation:[200f,0f]}`);
+    builder.summonRaw("mannequin", [0.5, 2, 0.5], `{${still},pose:"fall_flying",FallFlying:1b,Rotation:[180f,25f],equipment:{chest:{id:"minecraft:elytra",count:1}}}`);
+    builder.summonRaw("mannequin", [3.5, 0, 0.5], `{${still},pose:"sleeping",Rotation:[120f,0f]}`);
+    builder.summonRaw("mannequin", [7.5, -0.6, 0.5], `{${still},pose:"swimming",Rotation:[150f,-30f]}`);
+    // (the swim comes on over ten ticks, and gliding tips the body over as many)
+    const settled = { tick: 20 };
+    builder.view("front", [0.5, 2.5, -6], [0.5, 0.6, 0.5], settled);
+    builder.view("near-swimmers", [-4, 1.6, -2.5], [-4, 0.2, 0.5], settled);
+    builder.view("near-glider", [0.5, 2.6, -2.2], [0.5, 2.2, 0.5], settled);
+    builder.view("near-sleeper", [3.5, 1.8, -1.8], [3.5, 0.2, 0.5], settled);
+    builder.view("in-water", [7.5, 1.4, -2.5], [7.5, -0.4, 0.5], settled);
+    builder.view("side", [-8, 2, 0.5], [0, 0.6, 0.5], settled);
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners, enchanted, enchantedItems, sleepers, bodies];
