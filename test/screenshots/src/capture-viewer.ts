@@ -258,6 +258,8 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
         ...(moon === undefined ? {} : { moonPhase: environment.moonPhaseAt(moon, gameTime) }),
         clouds: view.clouds ?? manifest.viewer.clouds,
         mipmaps: view.mipmaps ?? 0,
+        // (the client's Particles option: Minimal)
+        particles: "minimal",
         animationTicks: manifest.viewer.animationTicks,
         // the client mod holds the rain and the snow at tick 0 as well
         weatherTicks: 0,

@@ -111,6 +111,8 @@ function heldBy(view: View, manifest: Manifest, age?: number): Record<string, un
     smoothLighting: view.smooth,
     clouds: view.clouds ?? manifest.viewer.clouds,
     mipmaps: view.mipmaps ?? 0,
+    // (the client's Particles option: Minimal)
+    particles: "minimal",
     waterVision: 1,
   };
 }

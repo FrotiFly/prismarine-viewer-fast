@@ -17,6 +17,10 @@ export async function connectBot(options: ConnectOptions): Promise<Bot> {
   bot._client.once("login", (packet: { worldState?: { hashedSeed?: unknown } }) => {
     (bot as Bot & { viewerBiomeSeed?: unknown }).viewerBiomeSeed = packet.worldState?.hashedSeed;
   });
+  // (and whether the world is frozen, and how fast it ticks, which only the join brings: what particles go by)
+  bot._client.on("set_ticking_state", (packet: { tick_rate?: number; is_frozen?: boolean }) => {
+    (bot as Bot & { viewerTicking?: unknown }).viewerTicking = { rate: packet.tick_rate ?? 20, frozen: !!packet.is_frozen };
+  });
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error(`${options.username} did not spawn within ${options.spawnTimeoutMs ?? 60_000} ms`));

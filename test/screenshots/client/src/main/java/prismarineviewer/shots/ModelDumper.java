@@ -213,7 +213,9 @@ public final class ModelDumper {
             file.add("trims", dumper.trims());
             file.add("swings", dumper.swings());
             file.add("kinetic", dumper.kinetic());
+            file.add("consumables", dumper.consumables());
             file.add("font", dumper.font());
+            file.add("particleSprites", dumper.particleSprites());
         }
         JsonArray blockModels = new JsonArray();
         JsonObject blocks = new JsonObject();
@@ -773,6 +775,26 @@ public final class ModelDumper {
         return out;
     }
 
+    /**
+     * How the items that are eaten or drunk are (the CONSUMABLE component): {@code { bread: [ticks it takes, animation
+     * ("eat", "drink"...), whether bits of it fly off] }}, by which a viewer throws out the bits of what is eaten.
+     */
+    private JsonObject consumables() {
+        JsonObject out = new JsonObject();
+        for (net.minecraft.world.item.Item item : BuiltInRegistries.ITEM) {
+            var consumable = new net.minecraft.world.item.ItemStack(item).get(net.minecraft.core.component.DataComponents.CONSUMABLE);
+            if (consumable == null) {
+                continue;
+            }
+            JsonArray one = new JsonArray();
+            one.add(consumable.consumeTicks());
+            one.add(consumable.animation().getSerializedName());
+            one.add(consumable.hasConsumeParticles());
+            out.add(BuiltInRegistries.ITEM.getKey(item).getPath(), one);
+        }
+        return out;
+    }
+
     private static JsonArray kineticOf(net.minecraft.world.item.ItemStack stack) {
         var kinetic = stack.get(net.minecraft.core.component.DataComponents.KINETIC_WEAPON);
         if (kinetic == null) {
@@ -785,6 +807,31 @@ public final class ModelDumper {
         one.add(kinetic.damageConditions().map(net.minecraft.world.item.component.KineticWeapon.Condition::maxDurationTicks).orElse(0));
         one.add(round(kinetic.forwardMovement()));
         return one;
+    }
+
+    /**
+     * The pictures each kind of particle is drawn with, in order (assets/minecraft/particles/*.json, as
+     * ParticleResources reads them into sprite sets): {@code { flame: ["flame"], smoke: ["generic_7", ...] }},
+     * each a picture under textures/particle/.
+     */
+    private JsonObject particleSprites() throws IOException {
+        JsonObject out = new JsonObject();
+        var found = this.minecraft.getResourceManager().listResources("particles", path -> path.getPath().endsWith(".json"));
+        for (var entry : new java.util.TreeMap<>(found).entrySet()) {
+            String name = entry.getKey().getPath().substring("particles/".length(), entry.getKey().getPath().length() - ".json".length());
+            try (java.io.Reader reader = entry.getValue().openAsReader()) {
+                JsonObject definition = GSON.fromJson(reader, JsonObject.class);
+                JsonArray sprites = new JsonArray();
+                if (definition.has("textures")) {
+                    for (var texture : definition.getAsJsonArray("textures")) {
+                        String id = texture.getAsString();
+                        sprites.add(id.contains(":") ? id.substring(id.indexOf(':') + 1) : id);
+                    }
+                }
+                out.add(name, sprites);
+            }
+        }
+        return out;
     }
 
     /** The pictures of the default font and which character is where on each (assets/minecraft/font/include/default.json), and the spaces. */
