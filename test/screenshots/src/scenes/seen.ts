@@ -406,4 +406,45 @@ const shields: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners, enchanted, enchantedItems, sleepers, bodies, snowline, farTextures, shields];
+/** What cooks on campfires (unlit, so that nothing cooks or smokes): a slot or all four, items flat and blocks, each way the campfire faces. */
+const campfires: Scene = {
+  name: "campfires",
+  tags: ["block-entities", ...LATE],
+  build(builder) {
+    builder.fill([-8, -1, -6], [8, -1, 6], "smooth_stone");
+    const items = (...ids: string[]): string => `{Items:[${ids.map((id, slot) => id === "" ? "" : `{Slot:${slot}b,id:"minecraft:${id}",count:1}`).filter((one) => one !== "").join(",")}]}`;
+    builder.set([-4, 0, 0], `campfire[lit=false,facing=north]${items("beef")}`);
+    builder.set([-2, 0, 0], `campfire[lit=false,facing=east]${items("porkchop", "salmon", "potato", "kelp")}`);
+    builder.set([0, 0, 0], `soul_campfire[lit=false,facing=south]${items("", "mutton", "", "chicken")}`);
+    builder.set([2, 0, 0], `campfire[lit=false,facing=west]${items("diamond_sword", "stone", "rabbit", "cod")}`);
+    builder.set([4, 0, 0], `campfire[lit=false,facing=north]`);
+    builder.view("front", [0, 2.2, -4], [0, 0.4, 0.5]);
+    builder.view("above", [-2.5, 2.4, -0.8], [-2.5, 0.4, 0.5]);
+    builder.view("above-right", [1.5, 2.2, 1.6], [1.5, 0.4, 0.5]);
+    builder.view("night", [0, 2.2, -4], [0, 0.4, 0.5], { time: 18000 });
+  },
+};
+
+/** Players' heads in the skins of their profiles: none, an id's default skin, a texture of the game's own; standing, on a wall, worn, held, framed and dropped. */
+const heads: Scene = {
+  name: "heads",
+  tags: ["block-entities", "entities", ...LATE],
+  build(builder) {
+    builder.fill([-8, -1, -6], [8, -1, 6], "smooth_stone");
+    builder.fill([-8, 0, 3], [8, 3, 3], "oak_planks");
+    builder.set([-5, 0, 0], "player_head[rotation=8]");
+    builder.set([-4, 0, 0], "player_head[rotation=8]{profile:{id:[I;1,2,3,4]}}");
+    builder.set([-2, 0, 0], 'player_head[rotation=6]{profile:{texture:"minecraft:entity/player/wide/zuri"}}');
+    builder.set([-3, 1, 2], 'player_wall_head[facing=north]{profile:{texture:"entity/player/slim/kai"}}');
+    const head = (profile: string): string => `{id:"minecraft:player_head",count:1,components:{"minecraft:profile":${profile}}}`;
+    builder.summonRaw("armor_stand", [1, 0, 0.5], `{ShowArms:1b,NoBasePlate:1b,Rotation:[180f,0f],equipment:{head:${head('{texture:"entity/player/wide/efe"}')},mainhand:${head("{id:[I;5,6,7,9]}")}}}`);
+    builder.summonRaw("item_frame", [3, 1, 2], `{Facing:2b,Fixed:1b,Invulnerable:1b,Item:${head('{texture:"entity/player/slim/sunny"}')}}`);
+    builder.summonRaw("item", [5, 0, 0.5], `{Item:${head('{texture:"entity/player/wide/noor"}')},Age:-32768,PickupDelay:32767,NoGravity:1b,Motion:[0d,0d,0d]}`);
+    builder.view("front", [0, 1.8, -4.5], [0, 0.8, 1]);
+    builder.view("standing", [-3.5, 1.2, -1.8], [-3.5, 0.5, 0.5]);
+    builder.view("worn", [1, 2, -1.4], [1, 1.5, 0.5]);
+    builder.view("framed", [4, 1.6, -0.5], [4, 0.8, 1.5]);
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners, enchanted, enchantedItems, sleepers, bodies, snowline, farTextures, shields, campfires, heads];

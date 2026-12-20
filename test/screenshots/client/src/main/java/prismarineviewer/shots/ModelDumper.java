@@ -212,6 +212,7 @@ public final class ModelDumper {
             file.add("equippable", dumper.equippable());
             file.add("trims", dumper.trims());
             file.add("swings", dumper.swings());
+            file.add("kinetic", dumper.kinetic());
             file.add("font", dumper.font());
         }
         JsonArray blockModels = new JsonArray();
@@ -756,6 +757,36 @@ public final class ModelDumper {
         return out;
     }
 
+    /**
+     * How the items that charge (the spears) time it, as SpearAnimations.UseParams reads them:
+     * {@code { iron_spear: [delay ticks, dismount, knockback, damage (each the most ticks its condition lasts, 0 for
+     * none), forward movement] }}.
+     */
+    private JsonObject kinetic() {
+        JsonObject out = new JsonObject();
+        for (net.minecraft.world.item.Item item : BuiltInRegistries.ITEM) {
+            JsonArray one = kineticOf(new net.minecraft.world.item.ItemStack(item));
+            if (one != null) {
+                out.add(BuiltInRegistries.ITEM.getKey(item).getPath(), one);
+            }
+        }
+        return out;
+    }
+
+    private static JsonArray kineticOf(net.minecraft.world.item.ItemStack stack) {
+        var kinetic = stack.get(net.minecraft.core.component.DataComponents.KINETIC_WEAPON);
+        if (kinetic == null) {
+            return null;
+        }
+        JsonArray one = new JsonArray();
+        one.add(kinetic.delayTicks());
+        one.add(kinetic.dismountConditions().map(net.minecraft.world.item.component.KineticWeapon.Condition::maxDurationTicks).orElse(0));
+        one.add(kinetic.knockbackConditions().map(net.minecraft.world.item.component.KineticWeapon.Condition::maxDurationTicks).orElse(0));
+        one.add(kinetic.damageConditions().map(net.minecraft.world.item.component.KineticWeapon.Condition::maxDurationTicks).orElse(0));
+        one.add(round(kinetic.forwardMovement()));
+        return one;
+    }
+
     /** The pictures of the default font and which character is where on each (assets/minecraft/font/include/default.json), and the spaces. */
     private JsonObject font() throws IOException {
         JsonObject out = new JsonObject();
@@ -800,11 +831,17 @@ public final class ModelDumper {
         List<String> lines = new ArrayList<>();
         var armPoses = net.minecraft.client.model.HumanoidModel.ArmPose.values();
         java.util.Random random = new java.util.Random(26012);
-        // (and 100 more, swimming and gliding, from a random of their own: the first 400 stay as they were)
+        // (and 100 more, swimming and gliding, from a random of their own: the first 400 stay as they were; and 100
+        // more again, charging a spear, from another)
         java.util.Random swimming = new java.util.Random(26013);
-        for (int index = 0; index < 500; index++) {
+        java.util.Random charging = new java.util.Random(26014);
+        String[] spears = {"wooden_spear", "stone_spear", "copper_spear", "iron_spear", "golden_spear", "diamond_spear", "netherite_spear"};
+        for (int index = 0; index < 600; index++) {
             if (index == 400) {
                 random = swimming;
+            }
+            if (index == 500) {
+                random = charging;
             }
             boolean slim = index % 4 == 3;
             DumpPlayer player = new DumpPlayer(this.level, slim);
@@ -831,7 +868,28 @@ public final class ModelDumper {
             state.mainArm = mixed && random.nextInt(5) == 0 ? net.minecraft.world.entity.HumanoidArm.LEFT : net.minecraft.world.entity.HumanoidArm.RIGHT;
             state.ticksUsingItem = state.isUsingItem ? random.nextInt(30) : 0;
             state.maxCrossbowChargeDuration = 25;
-            if (index >= 400) {
+            if (index >= 500) {
+                // (a spear in one hand or both, held ready, the one in use charging for up to 300 ticks: its arm
+                // goes up, sways and comes down with the spear's own timing)
+                String right = spears[random.nextInt(spears.length)];
+                String left = random.nextInt(3) == 0 ? spears[random.nextInt(spears.length)] : null;
+                state.rightHandItemStack = new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.withDefaultNamespace(right)));
+                state.leftHandItemStack = left == null ? net.minecraft.world.item.ItemStack.EMPTY : new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.withDefaultNamespace(left)));
+                state.rightArmPose = net.minecraft.client.model.HumanoidModel.ArmPose.SPEAR;
+                state.leftArmPose = left == null ? armPoses[0] : net.minecraft.client.model.HumanoidModel.ArmPose.SPEAR;
+                state.isUsingItem = random.nextInt(5) != 0;
+                state.ticksUsingItem = state.isUsingItem || random.nextInt(2) == 0 ? random.nextInt(3000) / 10.0F : 0;
+                state.swimAmount = random.nextInt(6) == 0 ? 1.0F : 0.0F;
+                state.isFallFlying = random.nextInt(8) == 0;
+                given.addProperty("rightItem", right);
+                given.add("rightKinetic", kineticOf(state.rightHandItemStack));
+                if (left != null) {
+                    given.addProperty("leftItem", left);
+                    given.add("leftKinetic", kineticOf(state.leftHandItemStack));
+                }
+                given.addProperty("swimAmount", state.swimAmount);
+                given.addProperty("fallFlying", state.isFallFlying);
+            } else if (index >= 400) {
                 // (swimming part way or wholly, gliding at times, at a speed that slows the walk)
                 state.swimAmount = random.nextInt(3) == 0 ? 1.0F : random.nextInt(101) / 100.0F;
                 state.isFallFlying = random.nextInt(4) == 0;

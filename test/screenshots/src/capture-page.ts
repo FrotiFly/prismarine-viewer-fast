@@ -139,7 +139,7 @@ export async function openPageCamera(port: number, manifest: Manifest, size: { w
   const browser = await puppeteer.launch({ executablePath: browserPath(), headless: true, env: { ...process.env, LIBGL_ALWAYS_SOFTWARE: "1" }, args: ["--no-sandbox", ...GRAPHICS] });
   const errors: string[] = [];
   const page = await browser.newPage();
-  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("pageerror", (error) => errors.push(process.env.SHOTS_PAGE_STACKS ? `${error.message}\n${error.stack ?? ""}` : error.message));
   await page.setViewport(size);
   await page.goto(`http://127.0.0.1:${webPort}/`);
   await page.waitForFunction("window.viewer && viewer.version", { timeout: SETTLE_TIMEOUT_MS });
