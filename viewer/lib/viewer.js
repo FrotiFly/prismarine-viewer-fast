@@ -71,6 +71,8 @@ class Viewer {
   // time of day, `rain` and `thunder` the 0..1 levels the server reports. `fogDistance` is the render
   // distance in blocks: the fog is the game's for that render distance (without it there is none).
   // `moonPhase` is a phase name (see moonPhaseAt) and `gameTime` the world's age in ticks (cloud drift).
+  // `mipmaps`: the game's Mipmap Levels, how many smaller levels of its textures terrain is drawn with far off
+  // (0 to 4, 4 by default as in the game).
   // `clouds`: 'fast' (or true, the default) or 'fancy' as the game's Clouds option draws them, false for
   // none (Off); `animationTicks` holds animated
   // textures at that tick instead of running them on the clock (0: their first frame).
@@ -82,7 +84,7 @@ class Viewer {
   // `hold`: with `animationTicks`, the moment everything that moves is held at: { age, attack, hurt, walk, ... }
   // (Entities.hold) and { lid, bell, pot, book } (BlockEntities.hold).
   // `biome`: the biome the camera is in, for a viewer without a world of its own to ask (the browser page).
-  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, hold, biome, effects = {}, spectator = false } = {}) {
+  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, hold, biome, effects = {}, spectator = false, mipmaps } = {}) {
     this.environmentInputs = timeline ? { timeline, dimension, ticks, rain, thunder } : null
     this.cameraBiome = biome ?? this.biomeAtCamera()
     // (and what the camera player's effects do to the light: night vision, darkness)
@@ -90,6 +92,8 @@ class Viewer {
     this.environment = env
     // Options.updateEntityViewScale: render distance over 8 chunks, between 1 and 2.5 (Entity Distance at 100%)
     if (fogDistance) this.entities.viewScale = Math.min(2.5, Math.max(1, fogDistance / 16 / 8))
+    // (the game's Mipmap Levels, 0 to 4: 4 unless told)
+    if (mipmaps !== undefined) this.world.setMipmapLevels?.(mipmaps)
     // (the game draws no section further above or below the camera's than the render distance)
     this.world.setVerticalRange?.(fogDistance ? Math.round(fogDistance / 16) : undefined)
     const fogEffects = { nightVision: env.nightVision, blindness: effects.blindness, darkness: env.darkness }

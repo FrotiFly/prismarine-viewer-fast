@@ -21,7 +21,7 @@ fs.writeFileSync(path.resolve(publicPath, 'worldBounds.json'), JSON.stringify(
 
 // What the prepared block states were made by: raise it when modelsBuilder.js changes what it writes,
 // so that an older public/ is made again (the mesher reads the prepared files as they are)
-const PREPARED_FORMAT = 5
+const PREPARED_FORMAT = 6
 const formatPath = path.resolve(publicPath, 'prepared.json')
 const preparedFormat = fs.existsSync(formatPath) ? JSON.parse(fs.readFileSync(formatPath, 'utf8')).format : 1
 
@@ -41,6 +41,8 @@ for (const version of supportedVersions) {
   const atlas = makeTextureAtlas(assets)
   // (the atlas's own bytes, not the canvas's: transparent pixels keep their colours, see atlas.js)
   fs.writeFileSync(path.resolve(texturesPath, version + '.png'), atlas.image)
+  // (and its smaller levels, for drawing far off as the game does with mipmaps: mipmaps.js)
+  atlas.mipImages.forEach((image, index) => fs.writeFileSync(path.resolve(texturesPath, `${version}.mip${index + 1}.png`), image))
   console.log('Generated textures/' + version + '.png')
 
   const blocksStates = JSON.stringify(prepareBlocksStates(assets, atlas))

@@ -10,12 +10,16 @@ const { BlockEntities } = require('./blockEntities')
 const { AskedWorld } = require('./askedWorld')
 const { sectionsInSight, plugs, ALL_OPEN } = require('./visibility')
 
-// How terrain reads its texture, from the game's terrain.fsh (Minecraft 26.1.2, with mipmaps off and
-// texture filtering "none"). sampleNearest there: the atlas is sampled with linear filtering at a
-// position pulled to the texel's centre, by more the larger the texel is on screen, so that a texel
-// seen large is one flat colour with edges a pixel soft, and texels seen small blend. Then the layer's
-// alpha rule (RenderPipelines: cutout terrain discards below 0.5 and is opaque, translucent terrain
-// discards below 0.01 and blends).
+// How terrain reads its texture, from the game's terrain.fsh (Minecraft 26.1.2, texture filtering "none").
+// sampleNearest there: the atlas is sampled with linear filtering at a position pulled to the texel's
+// centre, by more the larger the texel is on screen, so that a texel seen large is one flat colour with
+// edges a pixel soft, and texels seen small blend; with the gradients of the position as it was
+// (textureGrad), which pick the mipmap level far off (LevelRenderer's sampler: linear between levels, up to
+// the levels there are, mcMaxLod). Then the layer's alpha rule (RenderPipelines: cutout terrain discards
+// below 0.5 and is opaque, translucent terrain discards below 0.01 and blends).
+// The game's default Mipmap Levels
+const DEFAULT_MIPMAP_LEVELS = 4
+
 const TERRAIN_SAMPLING = `
 #ifdef USE_MAP
   vec2 mcPixelSize = 1.0 / mcAtlasSize;
@@ -26,12 +30,18 @@ const TERRAIN_SAMPLING = `
   vec2 mcTexelCenter = floor(mcTexelCoords + 0.5) - 0.5;
   vec2 mcTexelOffset = mcTexelCoords - mcTexelCenter;
   mcTexelOffset = clamp((mcTexelOffset - 0.5) * mcPixelSize / mcTexelScreenSize + 0.5, 0.0, 1.0);
-  // The game pads every sprite in its atlas (Stitcher: a pixel or more around each), so filtering never
-  // reaches the neighbouring sprite. This atlas has no padding: the sample is held within the 16-pixel
-  // cell of the face instead, or of the fragment for a face over several.
+  // (no further than the levels there are: the GPU is given all of them down to one pixel)
+  float mcRho = max(length(mcDu / mcPixelSize), length(mcDv / mcPixelSize));
+  float mcLod = clamp(log2(max(mcRho, 1.0e-8)), 0.0, mcMaxLod);
+  float mcShrink = mcRho > exp2(mcMaxLod) ? exp2(mcMaxLod) / mcRho : 1.0;
+  // The game pads every sprite in its atlas (Stitcher: by a texel for each mipmap level), so filtering
+  // never reaches the neighbouring sprite. This atlas has no padding: the sample is held within the
+  // 16-pixel cell of the face instead (or of the fragment for a face over several), by half a texel of the
+  // smaller level it reads.
   vec2 mcCell = (vMcCell.x > -0.5 ? floor(vMcCell + 0.5) : floor(mcTexelCoords / 16.0)) * 16.0;
-  vec2 mcSample = clamp(mcTexelCenter + mcTexelOffset, mcCell + 0.5, mcCell + 15.5);
-  vec4 texelColor = texture2D(map, mcSample * mcPixelSize);
+  float mcMargin = 0.5 * exp2(ceil(mcLod));
+  vec2 mcSample = clamp(mcTexelCenter + mcTexelOffset, mcCell + mcMargin, mcCell + 16.0 - mcMargin);
+  vec4 texelColor = texture2DGradEXT(map, mcSample * mcPixelSize, mcDu * mcShrink, mcDv * mcShrink);
   diffuseColor *= texelColor;
   if (vMcTranslucent > 0.5) {
     if (diffuseColor.a < 0.01) discard;
@@ -219,12 +229,15 @@ class WorldRenderer {
     this.uniforms = {
       time: { value: 0 },
       mcLightmap: { value: this.lightmap },
-      mcAtlasSize: { value: new THREE.Vector2(1024, 1024) }
+      mcAtlasSize: { value: new THREE.Vector2(1024, 1024) },
+      // the atlas's mipmap levels besides its own (setMipmapLevels)
+      mcMaxLod: { value: 0 }
     }
+    this.mipmapLevels = DEFAULT_MIPMAP_LEVELS
     this.material.defaultAttributeValues = this.blendMaterial.defaultAttributeValues = { animation: [1, 0] }
-    // (dFdx and dFdy in the fragment shader)
-    this.material.extensions = { derivatives: true }
-    this.blendMaterial.extensions = { derivatives: true }
+    // (dFdx and dFdy in the fragment shader, and texture2DGradEXT)
+    this.material.extensions = { derivatives: true, shaderTextureLOD: true }
+    this.blendMaterial.extensions = { derivatives: true, shaderTextureLOD: true }
     installShading(THREE)
     this.blendMaterial.onBeforeCompile = this.material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms)
@@ -234,7 +247,7 @@ class WorldRenderer {
         // (a vertex of a blended texture carries its block light plus 2, see models.js)
         .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMcTranslucent = step(1.5, light.x);\nvMcLight = vec2(light.x - 2.0 * vMcTranslucent, light.y);\n' + TERRAIN_FRAME)
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', 'varying vec2 vMcLight;\nvarying float vMcTranslucent;\nvarying vec2 vMcCell;\nuniform sampler2D mcLightmap;\nuniform vec2 mcAtlasSize;\n#include <common>')
+        .replace('#include <common>', 'varying vec2 vMcLight;\nvarying float vMcTranslucent;\nvarying vec2 vMcCell;\nuniform sampler2D mcLightmap;\nuniform vec2 mcAtlasSize;\nuniform float mcMaxLod;\n#include <common>')
         .replace('#include <map_fragment>', TERRAIN_SAMPLING)
         // the material's own alpha test must not cut what the layer rule above has kept
         .replace('#include <alphatest_fragment>', '')
@@ -505,6 +518,52 @@ class WorldRenderer {
     this.updateTexturesData()
   }
 
+  // How many mipmap levels the atlas is drawn with besides its own, 0 to 4 (the game's Mipmap Levels)
+  setMipmapLevels (levels) {
+    levels = Math.max(0, Math.min(4, Math.round(levels)))
+    if (levels === this.mipmapLevels) return
+    this.mipmapLevels = levels
+    this.applyMipmaps()
+  }
+
+  // Give the atlas its mipmap levels (the files prerender.js makes, from the game's MipmapGenerator:
+  // mipmaps.js), and below the last of them more, which are never read but WebGL wants every level down
+  // to one pixel; or none
+  applyMipmaps () {
+    const texture = this.atlas
+    if (!texture) return
+    const levels = this.texturesDataUrl ? 0 : this.mipmapLevels
+    const token = (this.mipmapToken ?? 0) + 1
+    this.mipmapToken = token
+    const done = (mips) => {
+      if (this.mipmapToken !== token) return
+      texture.mipmaps = mips
+      texture.minFilter = mips.length > 0 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
+      texture.needsUpdate = true
+      this.uniforms.mcMaxLod.value = mips.length > 0 ? levels : 0
+    }
+    if (levels === 0) return done([])
+    const raw = texture.isDataTexture
+    const load = raw ? loadRawTexture : loadTexture
+    const found = []
+    let waiting = levels
+    for (let level = 1; level <= levels; level++) {
+      load(`textures/${this.assetsVersion}.mip${level}.png`, (mip) => {
+        found[level] = raw ? { data: mip.image.data, width: mip.image.width, height: mip.image.height } : mip.image
+        if (--waiting > 0) return
+        const { width, height } = texture.image
+        const chain = [raw ? { data: texture.image.data, width, height } : texture.image, ...found.slice(1)]
+        for (let w = width >> (levels + 1), h = height >> (levels + 1); w >= 1 || h >= 1; w >>= 1, h >>= 1) {
+          const size = [Math.max(1, w), Math.max(1, h)]
+          const data = new Uint8Array(size[0] * size[1] * 4)
+          chain.push(raw ? { data, width: size[0], height: size[1] } : new globalThis.ImageData(new Uint8ClampedArray(data.buffer), size[0], size[1]))
+          if (w <= 1 && h <= 1) break
+        }
+        done(chain)
+      })
+    }
+  }
+
   updateTexturesData () {
     // (the atlas's own bytes where they can be had: see loadRawTexture)
     const load = this.texturesDataUrl || !loadRawTexture ? loadTexture : loadRawTexture
@@ -520,6 +579,8 @@ class WorldRenderer {
         material.needsUpdate = true
       }
       if (texture.image && texture.image.width) this.uniforms.mcAtlasSize.value.set(texture.image.width, texture.image.height)
+      this.atlas = texture
+      this.applyMipmaps()
     })
 
     const loadBlockStates = () => {

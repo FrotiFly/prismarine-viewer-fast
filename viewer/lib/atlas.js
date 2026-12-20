@@ -2,6 +2,10 @@ const fs = require('fs')
 const { Canvas, Image } = require('canvas')
 const path = require('path')
 const { decodePng, encodePng } = require('./png')
+const { mipLevels } = require('./mipmaps')
+
+// How many smaller levels the atlas has besides its own (the game's Mipmap Levels, 4 by default)
+const MIP_LEVELS = 4
 
 function nextPowerOfTwo (n) {
   if (n === 0) return 1
@@ -104,16 +108,20 @@ function gameTexturePixels (basePath, name) {
     return null
   }
   let strategy = 'auto'
+  let bias = 0
   const mcmetaPath = path.join(basePath, name + '.mcmeta')
   if (fs.existsSync(mcmetaPath)) {
     const mcmeta = JSON.parse(fs.readFileSync(mcmetaPath, 'utf8'))
     strategy = (mcmeta.texture && mcmeta.texture.mipmap_strategy) || 'auto'
+    bias = (mcmeta.texture && mcmeta.texture.alpha_cutoff_bias) || 0
   }
   let transparent = false
   for (let at = 3; at < picture.data.length && !transparent; at += 4) transparent = picture.data[at] === 0
   if (strategy === 'auto') strategy = transparent ? 'cutout' : 'mean'
   if (strategy === 'cutout' || strategy === 'strict_cutout') solidify(picture.data, picture.width, picture.height)
   else if (strategy === 'dark_cutout') fillWithDark(picture.data, picture.width, picture.height)
+  picture.strategy = strategy
+  picture.bias = bias
   return picture
 }
 
@@ -225,7 +233,32 @@ function makeTextureAtlas (mcAssets) {
       }
     })
   }
-  return { image: encodePng({ width, height, data }), canvas, json: { width, height, textures: texturesIndex } }
+  // The smaller levels (mipmaps.js), each texture's made from its own whole picture (all its frames at once, as
+  // the game makes an animated one's) and laid where the texture lies, at that level's scale
+  const mips = []
+  for (let level = 1; level <= MIP_LEVELS; level++) mips.push({ width: width >> level, height: height >> level, data: new Uint8Array((width >> level) * (height >> level) * 4) })
+  for (const tile of tiles) {
+    const picture = gameTexturePixels(blocksTexturePath, tile.file)
+    if (!picture || picture.width !== tile.w) continue
+    const levels = mipLevels(picture, MIP_LEVELS, picture.strategy, picture.bias)
+    levels.forEach((source, index) => {
+      const level = index + 1
+      const mip = mips[index]
+      const frameHeight = tile.frameHeight >> level
+      const tileWidth = tile.w >> level
+      if (frameHeight < 1 || tileWidth < 1) return
+      tile.frames.forEach((frame, i) => {
+        for (let y = 0; y < frameHeight; y++) {
+          const fromRow = frame * frameHeight + y
+          if (fromRow >= source.height) continue
+          const from = fromRow * source.width * 4
+          const to = (((tile.y >> level) + i * frameHeight + y) * mip.width + (tile.x >> level)) * 4
+          mip.data.set(source.data.subarray(from, from + tileWidth * 4), to)
+        }
+      })
+    })
+  }
+  return { image: encodePng({ width, height, data }), mipImages: mips.map(encodePng), canvas, json: { width, height, textures: texturesIndex, mipLevels: MIP_LEVELS } }
 }
 
 module.exports = {

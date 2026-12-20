@@ -267,7 +267,7 @@ whether the day's timeline applies at all (only in the overworld). `moonPhase` i
 moves the clouds and the rain. Without a timeline the scene stays at constant daylight. `fogDistance` is the
 render distance in blocks. More options, for matching a particular client: `flat` (a superflat world),
 `waterVision` (0..1, how far the eyes have adapted under water), `smoothLighting: false`, `clouds` (`'fast'`, the
-default, `'fancy'` or `false`),
+default, `'fancy'` or `false`), `mipmaps` (0 to 4, the game's Mipmap Levels; 4 unless given),
 `nameTags: false`, `hold` (with `animationTicks`: the moment of their animations everything is held at, such as
 `{ attack: 0.4, hurt: true, age: 20, walk: [2, 1], lid: 0.5 }`; `test/screenshots/src/manifest.ts` lists them), `animationTicks` and `weatherTicks` (hold animated textures, and the rain, at a tick).
 `effects` are what the camera's player is under, as the game draws them: `{ nightVision, blindness, darkness }`,
@@ -297,8 +297,11 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
 - **Textures.** The atlas is sampled as `terrain.fsh` samples it (flat texels with soft edges up close,
   blended when small); cut-out textures are cut at half alpha and blended ones blended, in passes of their
   own (`ChunkSectionLayer`; blended too where the model marks a texture `force_translucent`: glass, its panes,
-  redstone dust); a block state's weighted variants and a plant's offset come from the position's
-  seed (`Mth.getSeed`), so a field of grass has the game's pattern; `uvlock`; animated textures.
+  redstone dust); far off, the game's mipmaps (`viewer/lib/mipmaps.js`: each level made as `MipmapGenerator`
+  makes it, in linear light, leaves dark, cut-out textures kept as thick; 4 levels by default, as the game's
+  Mipmap Levels, the `mipmaps` option); a block state's weighted variants and a plant's offset come from the
+  position's seed (`Mth.getSeed`), so a field of grass has the game's pattern; `uvlock`; animated textures;
+  no face between bars or panes that reach across to each other (`IronBarsBlock.skipRendering`).
 - **Fog and sky.** The game's two fog ramps (`fog.glsl`) with the fog colour of `FogRenderer`, under
   water too; the sky as `SkyRenderer` draws it (the sky colour overhead fading into the fog colour, the
   sunrise glow, the dark half below the horizon), sun, moon (eight phases), the 1500 stars, the cloud
@@ -396,10 +399,9 @@ Known to differ from the game: a glider turned to where it flies rather than whe
 a spear's charge; the haste or fatigue of a swing; characters the game takes from GNU Unifont (written in a
 font of the machine's); what a block entity's own data adds besides a sign's text and a banner's patterns (the
 patterns on shields, banner patterns as worlds before 1.20.5 kept them, the skin on a player's head, the items
-on a campfire), thunder flashes and lightning, particles (rain splashes among them), mipmaps (the game's
-default has them; the comparison is made without), and the weighted blend of smooth light on faces that cover
-part of a block's side. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order; the
-viewer detects and corrects that.
+on a campfire), thunder flashes and lightning, particles (rain splashes among them), and the weighted blend of
+smooth light on faces that cover part of a block's side. prismarine-chunk (seen in 1.41.0) loads light arrays
+in the wrong byte order; the viewer detects and corrects that.
 
 ## Rendering beside a bot without slowing it
 
