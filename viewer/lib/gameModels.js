@@ -398,7 +398,7 @@ function gameEntityMesh (key, version, { skin, cape } = {}) {
   // (LivingEntityRenderer.setupRotations: 180 degrees less the body's yaw); the viewer turns an entity
   // by pi less the game's yaw, so half a turn is taken back here.
   // (armour is not part of who wears it: wearing.js puts on what the entity has on; nor a saddle: saddle())
-  let layers = entry.layers.filter(layer => !/^armor/.test(layer.rt) && !isSaddleLayer(layer))
+  let layers = entry.layers.filter(layer => !/^armor/.test(layer.rt) && !isSaddleLayer(layer) && !bodyLayerType(layer))
   if (skin) layers = layers.map((layer, index) => index === 0 ? { ...layer, tex: skinPicture(skin) } : layer)
   if (cape && entry.cape) layers = [...layers, { ...entry.cape, tex: cape }]
   const turned = buildLayers(layers, version, model, owned, ownedGeometries)
@@ -452,8 +452,50 @@ function saddle (mesh, type, saddled, version) {
   const before = model.moving.length
   model.saddle = buildLayers(layers, version, model, model.saddleOwned, model.saddleGeometries)
   for (const part of model.moving.slice(before)) part.saddle = true
+  model.saddle.traverse((object) => { if (object.isMesh) object.renderOrder = 1 })
   model.saddle.rotation.y = Math.PI
   mesh.add(model.saddle)
+}
+
+// The kind of wearer a layer of body equipment is for ('horse_body', 'wolf_body', 'llama_body',
+// 'happy_ghast_body'), or undefined for any other layer
+function bodyLayerType (layer) {
+  return /\/equipment\/([a-z_]*_body)\//.exec(layer.tex ?? '')?.[1]
+}
+
+// Put what an animal wears on its body on its mesh (horse or wolf armour, a carpet, a harness), or take it
+// off: `shown` as WorldView shows an item (its name, or { name, dye }) or null. The shape is the file's for `<type>#body`, the
+// pictures the item's equipment asset's for that kind of wearer, dyed where a picture takes dye (the item's
+// own, else the picture's default: SimpleEquipmentLayer, EquipmentLayerRenderer).
+function wearOnBody (mesh, type, shown, version) {
+  const model = mesh.gameModel
+  // (a plain item comes as its name alone)
+  const item = typeof shown === 'string' ? { name: shown } : shown
+  const key = item?.name ? JSON.stringify([item.name, item.dye]) : null
+  if (!model || model.bodyKey === key) return
+  if (model.body) {
+    model.body.parent?.remove(model.body)
+    for (const material of model.bodyOwned) material.dispose()
+    for (const geometry of model.bodyGeometries) geometry.dispose()
+    model.moving = model.moving.filter((part) => !part.body)
+    delete model.body
+  }
+  model.bodyKey = key
+  const asset = key && data?.equippable?.[item.name]?.[0] === 'body' ? data.equippable[item.name][1] : undefined
+  const shape = data?.entities[`${type}#body`]?.layers.find(bodyLayerType)
+  if (!asset || !shape) return
+  const pictures = data.equipment?.[asset]?.[bodyLayerType(shape)] ?? []
+  const layers = pictures.map((picture) => ({ ...shape, tex: picture.tex, tint: picture.dye === undefined ? undefined : ((item.dye ?? picture.dye) | 0xff000000) }))
+  if (layers.length === 0) return
+  model.bodyOwned = []
+  model.bodyGeometries = []
+  const before = model.moving.length
+  model.body = buildLayers(layers, version, model, model.bodyOwned, model.bodyGeometries)
+  for (const part of model.moving.slice(before)) part.body = true
+  // (drawn after the wearer, as the game submits layers after the body: on a face they share, it shows)
+  model.body.traverse((object) => { if (object.isMesh) object.renderOrder = 1 })
+  model.body.rotation.y = Math.PI
+  mesh.add(model.body)
 }
 
 // The game's renderers of flat things that always face the viewer (thrown items, experience orbs), and how high
@@ -638,6 +680,7 @@ module.exports = {
   blockStateKey,
   texturePath,
   saddle,
+  wearOnBody,
   withTexture,
   texturesPending,
   REST_AGE,
