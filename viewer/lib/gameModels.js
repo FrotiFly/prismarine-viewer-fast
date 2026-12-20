@@ -395,13 +395,15 @@ function buildLayers (layers, version, model, owned, ownedGeometries, poses) {
       const posed = posedGroup(pose)
       if (model.posed) model.posed.push(posed)
       posed.add(buildPart(layer.root, material, model))
+      if (layer.atlasRect) inAtlas(posed, layer.atlasRect, ownedGeometries)
       root.add(posed)
     } else {
       const parent = pose ? posedGroup(pose) : root
       if (pose) root.add(parent)
       for (const [texture, quads] of Object.entries(layer.quads)) {
         const material = layerMaterial(version, layer.rt, layer.cull, texture, undefined, owned, layer.ov)
-        material.vertexColors = true
+        // (the glint's shader takes no colour from the vertices)
+        if (!material.userData.glint) material.vertexColors = true
         material.userData.layer = index
         material.userData.shownInvisible = !!layer.iv
         const geometry = quadsGeometry(quads)
@@ -437,12 +439,53 @@ function gameItemDisplay (name, display) {
  * An item's model under a display ('ground', 'fixed', 'hand', ...) as the game's item renderer poses it,
  * for an item the file has the model of (not a sprite: see gameItemPose for those); else null.
  */
-function gameItemMesh (name, display, version) {
+// Move the UVs of a group's meshes into a place in an atlas ([u0, v0, u1, v1]), each geometry its own
+function inAtlas (group, [u0, v0, u1, v1], ownedGeometries) {
+  group.traverse((part) => {
+    if (!part.isMesh) return
+    part.geometry = part.geometry.clone()
+    ownedGeometries.push(part.geometry)
+    const uv = part.geometry.getAttribute('uv')
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0))
+  })
+}
+
+// The glint over an item's own model (ItemFeatureRenderer: each quad again in the glint's render type, over the
+// place its picture has in the atlas; a special model, a shield's, again in entityGlint over its own UVs), as
+// layers to draw after its own, under the same poses
+function glintLayers (layers) {
+  const atlas = data?.atlas ?? {}
+  return layers.map((layer) => {
+    // (a model drawn from a sprite, a shield's, has its glint over the sprite's place in its atlas)
+    if (layer.root) return { ...layer, rt: 'entity_glint', tint: undefined, atlasRect: atlas[layer.tex] }
+    if (!layer.quads) return null
+    const quads = {}
+    for (const [texture, list] of Object.entries(layer.quads)) {
+      const rect = atlas[texture]
+      if (!rect) continue
+      const [u0, v0, u1, v1] = rect
+      const moved = list.slice()
+      for (let at = 0; at < moved.length; at += 12) {
+        moved[at + 3] = u0 + list[at + 3] * (u1 - u0)
+        moved[at + 4] = v0 + list[at + 4] * (v1 - v0)
+      }
+      quads[texture] = moved
+    }
+    return Object.keys(quads).length > 0 ? { ...layer, rt: /translucent/.test(layer.rt) ? 'glint_translucent' : 'glint', quads } : null
+  })
+}
+
+// `glint`: whether it glints (glintLayers)
+function gameItemMesh (name, display, version, glint = false) {
   const shown = gameItemDisplay(name, display)
   if (!shown || !shown.layers) return null
   const owned = []
   const ownedGeometries = []
-  const mesh = buildLayers(shown.layers, version, { parts: {}, moving: [] }, owned, ownedGeometries, shown.poses)
+  const shine = glint ? glintLayers(shown.layers) : []
+  // (each glint after the layers, under the pose of the layer it lies on)
+  const layers = [...shown.layers, ...shine.filter(Boolean)]
+  const poses = shown.poses ? [...shown.poses, ...shine.map((layer, index) => layer && shown.poses[index]).filter((pose, index) => shine[index])] : undefined
+  const mesh = buildLayers(layers, version, { parts: {}, moving: [] }, owned, ownedGeometries, poses)
   mesh.dispose = () => {
     for (const material of owned) material.dispose()
     for (const geometry of ownedGeometries) geometry.dispose()

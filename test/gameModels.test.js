@@ -23,6 +23,7 @@ function fixture () {
   const basePattern = { rt: 'banner_pattern', cull: true, m: IDENTITY, tex: 'minecraft:textures/entity/banner/base.png', tint: -5231066, root: part('flag', { c: [0] }) }
   return {
     bannerPatterns: { 'minecraft:stripe_top': 'stripe_top', 'minecraft:creeper': 'creeper' },
+    atlas: { 'minecraft:textures/block/stone.png': [0.5, 0.25, 0.5625, 0.3125] },
     dyeColours: { blue: 0x3c44aa, white: 0xf9fffe },
     equippable: { blue_harness: ['body', 'blue_harness'] },
     equipment: { blue_harness: { cow_body: [{ tex: 'minecraft:textures/entity/equipment/cow_body/blue_harness.png' }] } },
@@ -106,6 +107,17 @@ describe('the game\'s own models, read from the file the client wrote', () => {
     const orb = gameModels.gameEntityMesh('experience_orb', '26.1')
     expect(() => gameModels.wearOnBody(orb, 'experience_orb', null, '26.1')).not.toThrow()
     expect(() => gameModels.wearOnBody(orb, 'experience_orb', 'blue_harness', '26.1')).not.toThrow()
+  })
+
+  test('an item that glints has its quads again in the glint, over its picture\'s place in the atlas', () => {
+    const meshes = (mesh) => { const found = []; mesh.traverse((part) => { if (part.isMesh) found.push(part) }); return found }
+    expect(meshes(gameModels.gameItemMesh('stone', 'fixed', '26.1'))).toHaveLength(1)
+    const shining = meshes(gameModels.gameItemMesh('stone', 'fixed', '26.1', true))
+    expect(shining).toHaveLength(2)
+    const glint = shining.find((mesh) => mesh.material.userData.glint)
+    expect(glint.material.vertexColors).toBe(false)
+    // (the quad's corners all at u, v = 0: the picture's corner in the atlas)
+    expect(Array.from(glint.geometry.getAttribute('uv').array.slice(0, 2))).toEqual([0.5, 0.25])
   })
 
   test('a banner shows its patterns over its base, each in its dye, at most 16', () => {

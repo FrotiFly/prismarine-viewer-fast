@@ -239,7 +239,7 @@ function getItemMesh (itemName, version, fallback, display = 'ground', { dye, co
 
   // The game's own model of the item (a block, a chest, a bed: anything that is not a sprite), posed
   // as the game poses it for this display
-  const model = gameItemMesh(itemName, display, version)
+  const model = gameItemMesh(itemName, display, version, glint)
   if (model) {
     attach(pivot, model)
     rest()
