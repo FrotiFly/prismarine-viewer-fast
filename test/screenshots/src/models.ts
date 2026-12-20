@@ -92,6 +92,10 @@ export function modelSpecs(): ModelSpec[] {
       add(`tropical_fish#${large}#${pattern}`, "tropical_fish", `{Variant:${large + (pattern << 8)}}`);
     }
   }
+  // Saddled: the saddle is a layer of the wearer's own (SimpleEquipmentLayer), one picture for each kind of wearer.
+  for (const type of ["pig", "strider", "horse", "donkey", "mule", "skeleton_horse", "zombie_horse", "camel", "camel_husk"]) {
+    add(`${type}#saddled`, type, '{equipment:{saddle:{id:"minecraft:saddle",count:1}}}');
+  }
   // Young zombies stretch their arms out only while their hands are empty (AnimationUtils.animateZombieArms).
   for (const type of ["zombie", "husk", "drowned", "zombie_villager", "zombified_piglin"]) {
     add(`${type}#armed#baby`, type, '{IsBaby:1b,equipment:{mainhand:{id:"minecraft:stick",count:1}}}');
