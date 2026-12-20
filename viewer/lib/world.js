@@ -222,7 +222,8 @@ class World {
   }
 
   // The terrain top of a column (the first y above every block that stops motion or holds fluid: the
-  // game's MOTION_BLOCKING heightmap) and what falls there ('none', 'rain' or 'snow', by biome).
+  // game's MOTION_BLOCKING heightmap) and what falls there ('none', 'rain' or 'snow', by biome; `biome`
+  // too, by which it is snow or rain at another height).
   // Cached per column until a block in it changes. null where nothing is loaded.
   precipitationAt (x, z) {
     const key = `${x},${z}`
@@ -242,7 +243,8 @@ class World {
       if (block && (block.boundingBox === 'block' || block.name === 'water' || block.name === 'lava')) { top = y + 1; break }
     }
     const biome = this.biomeAtBlock(x, Math.max(minY, top - 1), z, column)
-    const result = { top, kind: precipitationKind(biome) }
+    // (and the biome, for what falls where the camera is: biomeTemperature.js)
+    const result = { top, kind: precipitationKind(biome), biome: biome && { name: biome.name, temperature: biome.temperature, has_precipitation: biome.has_precipitation } }
     this.columnTops[key] = result
     return result
   }

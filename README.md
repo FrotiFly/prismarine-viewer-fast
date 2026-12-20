@@ -384,8 +384,10 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   game client relights around a block change itself, and so does the viewer (`viewer/lib/lighting.js`).
 - **Weather.** Rain and thunder grey the sky and dim the light (`WeatherAttributes`); rain and snow are
   the game's columns (`WeatherEffectRenderer`): one strip of the rain or snow texture per block column
-  around the camera, at the column's own offset and speed, from the terrain top, by biome, in the light
-  of its place, fogged and cut out as the game does.
+  around the camera, at the column's own offset and speed, from the terrain top, in the light of its
+  place, fogged and cut out as the game does; snow or rain by the biome's temperature at the camera's
+  height, colder above the snow line (the world's sea level and 17, wavering by the game's noise:
+  `viewer/lib/biomeTemperature.js`) and in patches warmer over frozen oceans.
 
 Players without skin data wear the game's default skin for their UUID (`DefaultPlayerSkin`), at the game's
 15/16 scale, their heads nodding with their pitch.
@@ -395,9 +397,9 @@ a spear's charge; the haste or fatigue of a swing; characters the game takes fro
 font of the machine's); what a block entity's own data adds besides a sign's text and a banner's patterns (the
 patterns on shields, banner patterns as worlds before 1.20.5 kept them, the skin on a player's head, the items
 on a campfire), thunder flashes and lightning, particles (rain splashes among them), mipmaps (the game's
-default has them; the comparison is made without), the weighted blend of smooth light on faces that cover part
-of a block's side, and the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays
-in the wrong byte order; the viewer detects and corrects that.
+default has them; the comparison is made without), and the weighted blend of smooth light on faces that cover
+part of a block's side. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order; the
+viewer detects and corrects that.
 
 ## Rendering beside a bot without slowing it
 

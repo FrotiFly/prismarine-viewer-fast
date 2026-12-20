@@ -9,6 +9,7 @@ const { loadTexture } = globalThis.isElectron ? require('./utils.electron.js') :
 // block), in the light of the column's top, fading with distance, fogged like the world, and cut where
 // the texture is clear (particle.fsh).
 const { columnExtent, columnQuad, rainColumn, snowColumn, snowLight, RADIUS } = require('./precipitation.core')
+const { precipitationAt } = require('./biomeTemperature')
 
 function makeLayer () {
   const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, vertexColors: true, alphaTest: 0.1 })
@@ -58,7 +59,8 @@ class Precipitation {
   // ticks is the tick the strips stand at (the game counts its own from when the client joined);
   // lightAt(x, y, z) -> { block, sky } (0..15) or null, and colorOf(block, sky) -> [r, g, b] the colour
   // the lightmap gives those levels
-  update (camera, columnAt, ticks = 0, lightAt = () => null, colorOf = () => [1, 1, 1]) {
+  // `seaLevel`: the world's (ClientLevel.getSeaLevel): how far up the snow line is
+  update (camera, columnAt, ticks = 0, lightAt = () => null, colorOf = () => [1, 1, 1], seaLevel = 63) {
     if (this.level <= 0 || !columnAt) return
     const layers = { rain: { positions: [], uvs: [], colors: [], indices: [] }, snow: { positions: [], uvs: [], colors: [], indices: [] } }
     const cx = Math.floor(camera.position.x)
@@ -68,13 +70,17 @@ class Precipitation {
       for (let x = cx - RADIUS; x <= cx + RADIUS; x++) {
         const column = columnAt(x, z)
         if (!column || column.kind === 'none') continue
+        // (rain or snow by the biome's temperature at the camera's height: WeatherEffectRenderer asks at
+        // the column and the camera's y)
+        const kind = column.biome ? precipitationAt(column.biome, x, cy, z, seaLevel) : column.kind
+        if (kind === 'none') continue
         const extent = columnExtent(column.top, camera.position.y)
         if (!extent) continue
         const quad = columnQuad(x, z, camera.position.x, camera.position.z)
         if (!quad) continue
         const far = Math.min(1, quad.distanceSquared / (RADIUS * RADIUS))
-        const snow = column.kind === 'snow'
-        const layer = layers[column.kind]
+        const snow = kind === 'snow'
+        const layer = layers[kind]
         const offset = snow ? snowColumn(x, z, ticks) : rainColumn(x, z, ticks)
         // Mth.lerp(far, the most (1 for rain, 0.8 for snow), 0.5) times the rain level
         const most = snow ? 0.8 : 1

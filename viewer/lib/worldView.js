@@ -426,6 +426,7 @@ class WorldView extends EventEmitter {
     // (the login came before the viewer did: what was caught of it, or what the caller was told)
     const seed = hashedSeedOf(this.options.biomeSeed ?? bot.viewerBiomeSeed)
     if (seed !== undefined) this.emitter.emit('biomeSeed', { hashedSeed: String(seed) })
+    if (typeof bot.viewerSeaLevel === 'number') this.emitter.emit('seaLevel', { seaLevel: bot.viewerSeaLevel })
 
     for (const id in bot.entities) {
       const e = bot.entities[id]
@@ -497,6 +498,12 @@ class WorldView extends EventEmitter {
   }
 
   seedFrom (bot, packet) {
+    // (the world's sea level, which the snow line goes by: CommonPlayerSpawnInfo.seaLevel)
+    const seaLevel = packet.worldState?.seaLevel ?? packet.seaLevel
+    if (typeof seaLevel === 'number') {
+      bot.viewerSeaLevel = seaLevel
+      this.emitter.emit('seaLevel', { seaLevel })
+    }
     const seed = hashedSeedOf(packet.worldState?.hashedSeed ?? packet.hashedSeed)
     if (seed === undefined) return
     bot.viewerBiomeSeed = seed

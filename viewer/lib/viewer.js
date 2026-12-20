@@ -381,6 +381,7 @@ class Viewer {
     })
 
     emitter.on('biomeSeed', ({ hashedSeed }) => this.setBiomeZoomSeed(hashedSeed))
+    emitter.on('seaLevel', ({ seaLevel }) => { this.seaLevel = seaLevel })
 
     emitter.on('loadChunk', ({ x, z, chunk }) => {
       this.addColumn(x, z, chunk)
@@ -460,7 +461,9 @@ class Viewer {
         (x, z) => weather.precipitationAt(x, z),
         this.weatherTicks ?? this.skyState?.gameTime ?? 0,
         (x, y, z) => this.lightSource.lightAt({ x, y, z }),
-        (block, sky) => lightmapColor(block / 15, sky / 15, this.environment)
+        (block, sky) => lightmapColor(block / 15, sky / 15, this.environment),
+        // (the server's, else the game's own: 63, or -63 in a superflat world)
+        this.seaLevel ?? (this.fogSettings && this.fogSettings.flat ? -63 : 63)
       )
     }
     this.world.asked.update()
