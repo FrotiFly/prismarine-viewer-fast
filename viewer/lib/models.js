@@ -1,5 +1,5 @@
 const { tintSource, swampGrassAt } = require('./biomes')
-const { chooseVariantsFast, modelOffset } = require('./blockRandom')
+const { chooseVariantsInto, modelOffset, OFFSET_TYPES } = require('./blockRandom')
 
 // (the file itself: minecraft-data('1.16.2') would read and index everything else of that version)
 const tints = Object.fromEntries(Object.entries(require('minecraft-data/minecraft-data/data/pc/1.16.2/tints.json'))
@@ -127,20 +127,30 @@ const HORIZONTAL = [[0, -1], [0, 1], [-1, 0], [1, 0]]
 // FlowingFluid.getFlow, as far as the surface's texture needs it: the horizontal direction a fluid
 // runs in ([x, z], not normalised; [0, 0] for still), from how much lower it stands in each neighbour.
 // `at`: the block's place in the view (sectionView.js).
+const flowOut = [0, 0]
+const liquidUvScratch = new Array(8)
+const liquidCoords = new Float64Array(8)
+let liquidLightBlock = 0
+let liquidLightSky = 0
+
 function fluidFlow (view, at, fluid) {
   const own = ownFluidHeight(fluid)
   let flowX = 0
   let flowZ = 0
-  for (const [dx, dz] of HORIZONTAL) {
+  const blocks = view.blocks
+  for (let i = 0; i < 4; i++) {
+    const dir = HORIZONTAL[i]
+    const dx = dir[0]
+    const dz = dir[1]
     const beside = at + dx * STEP_X + dz * STEP_Z
-    const block = view.blocks[beside]
+    const block = blocks[beside]
     const there = fluidOf(block)
     if (there && there.kind !== fluid.kind) continue
     let distance = 0
     if (!there) {
       // an empty neighbour that leaves room: the fluid runs down into the same fluid below it
       if (!(block && block.boundingBox === 'block')) {
-        const below = fluidOf(view.blocks[beside - STEP_Y])
+        const below = fluidOf(blocks[beside - STEP_Y])
         if (below && below.kind === fluid.kind) distance = own - (ownFluidHeight(below) - 8 / 9)
       }
     } else {
@@ -149,7 +159,9 @@ function fluidFlow (view, at, fluid) {
     flowX += dx * distance
     flowZ += dz * distance
   }
-  return [flowX, flowZ]
+  flowOut[0] = flowX
+  flowOut[1] = flowZ
+  return flowOut
 }
 
 // A block's fluid, as net.minecraft.client.renderer.block.FluidRenderer.tesselate draws it: no face
@@ -161,6 +173,7 @@ function fluidFlow (view, at, fluid) {
 function renderLiquid (world, view, at, bx, by, bz, textures, fluid, waterTint, out) {
   const lighting = cardinalLightingOf(world)
   const kind = fluid.kind
+  const isWater = kind === 'water'
   const { blocks, flags } = view
   const still = textures.particle
   const flowing = textures.flow ?? still
@@ -179,17 +192,29 @@ function renderLiquid (world, view, at, bx, by, bz, textures, fluid, waterTint, 
     heightSouthWest = cornerHeight(view, kind, self, south, west, at - STEP_X + STEP_Z)
     heightSouthEast = cornerHeight(view, kind, self, south, east, at + STEP_X + STEP_Z)
   }
-  const base = kind === 'water' ? waterTint : WHITE
+  const base = isWater ? waterTint : WHITE
+  const baseR = base[0]
+  const baseG = base[1]
+  const baseB = base[2]
   const x = bx - 8
   const y = by - 8
   const z = bz - 8
-  const flag = kind === 'water' ? TRANSLUCENT_FLAG : 0
+  const flag = isWater ? TRANSLUCENT_FLAG : 0
   const minY = view.world.minY ?? 0
   // FluidRenderer.getLightCoords: the brighter of a space and the one above it
-  const lightOf = (place) => {
-    const own = view.lightAt(place)
-    const above = view.lightAt(place + STEP_Y)
-    return [LEVELS[Math.max(own >> 4, above >> 4)], LEVELS[Math.max(own & 15, above & 15)]]
+  const light = view.light
+  const readLight = (place) => {
+    let own = light[place]
+    if (own === -1) own = view.lightAt(place)
+    const aboveAt = place + STEP_Y
+    let above = light[aboveAt]
+    if (above === -1) above = view.lightAt(aboveAt)
+    const ob = own >> 4
+    const ab = above >> 4
+    const os = own & 15
+    const as = above & 15
+    liquidLightBlock = LEVELS[ob > ab ? ob : ab] + flag
+    liquidLightSky = LEVELS[os > as ? os : as]
   }
   // whether a face shows: not towards the same fluid, nor against a full opaque block (the surface only
   // when the fluid reaches it); null for a neighbour that is not loaded
@@ -200,45 +225,53 @@ function renderLiquid (world, view, at, bx, by, bz, textures, fluid, waterTint, 
     if (view.sy + by + dy < minY) return null
     return neighbor
   }
-  // One face: four corners [x, y, z, u, v] in the game's order (counter-clockwise seen from its front)
-  const uvScratch = new Array(8)
-  const addFace = (corners, shade, light, texture, back) => {
-    out.single.push(!back)
-    out.blend.push(kind === 'water')
-    for (let i = 0; i < 4; i++) {
-      uvScratch[i * 2] = corners[i][3]
-      uvScratch[i * 2 + 1] = corners[i][4]
-    }
-    const frames = framesInTile(world, texture.frames || 1, uvScratch)
+  // One face: four corners (c0, c1, c2, c3) in the game's order (counter-clockwise seen from its front)
+  const addQuad = (x0, y0, z0, u0, v0, x1, y1, z1, u1, v1, x2, y2, z2, u2, v2, x3, y3, z3, u3, v3, shade, texture, back) => {
+    out.pushLiquidFlag(!back, isWater)
+    liquidUvScratch[0] = u0; liquidUvScratch[1] = v0
+    liquidUvScratch[2] = u1; liquidUvScratch[3] = v1
+    liquidUvScratch[4] = u2; liquidUvScratch[5] = v2
+    liquidUvScratch[6] = u3; liquidUvScratch[7] = v3
+    const frames = framesInTile(world, texture.frames || 1, liquidUvScratch)
+    const ft = texture.frametime || 1
+    const fs = texture.framestep || 0
+    const cr = baseR * shade
+    const cg = baseG * shade
+    const cb = baseB * shade
     // (the mesh's quads are two triangles over corners 0 1 2 and 2 1 3)
-    const c0 = corners[0]; const c1 = corners[1]; const c2 = corners[2]; const c3 = corners[3]
-    out.vertex(c0[0], c0[1], c0[2], base[0] * shade, base[1] * shade, base[2] * shade, light[0] + flag, light[1], c0[3], c0[4], frames, texture.frametime || 1, texture.framestep || 0)
-    out.vertex(c1[0], c1[1], c1[2], base[0] * shade, base[1] * shade, base[2] * shade, light[0] + flag, light[1], c1[3], c1[4], frames, texture.frametime || 1, texture.framestep || 0)
-    out.vertex(c3[0], c3[1], c3[2], base[0] * shade, base[1] * shade, base[2] * shade, light[0] + flag, light[1], c3[3], c3[4], frames, texture.frametime || 1, texture.framestep || 0)
-    out.vertex(c2[0], c2[1], c2[2], base[0] * shade, base[1] * shade, base[2] * shade, light[0] + flag, light[1], c2[3], c2[4], frames, texture.frametime || 1, texture.framestep || 0)
+    out.vertex(x0, y0, z0, cr, cg, cb, liquidLightBlock, liquidLightSky, u0, v0, frames, ft, fs)
+    out.vertex(x1, y1, z1, cr, cg, cb, liquidLightBlock, liquidLightSky, u1, v1, frames, ft, fs)
+    out.vertex(x3, y3, z3, cr, cg, cb, liquidLightBlock, liquidLightSky, u3, v3, frames, ft, fs)
+    out.vertex(x2, y2, z2, cr, cg, cb, liquidLightBlock, liquidLightSky, u2, v2, frames, ft, fs)
   }
   // TextureAtlasSprite.getU and getV: a place across a tile, held a hair inside it (see insetUv)
   const uOf = (texture, across) => texture.u + insetUv(across) * texture.su
   const vOf = (texture, across) => texture.v + insetUv(across) * texture.sv
 
-  if (neighbourOf(STEP_Y, 1, Math.min(heightNorthWest, heightSouthWest, heightSouthEast, heightNorthEast))) {
-    const [nw, sw, se, ne] = [heightNorthWest - 0.001, heightSouthWest - 0.001, heightSouthEast - 0.001, heightNorthEast - 0.001]
-    const [flowX, flowZ] = fluidFlow(view, at, fluid)
+  const minCornerH = Math.min(heightNorthWest, heightSouthWest, heightSouthEast, heightNorthEast)
+  if (neighbourOf(STEP_Y, 1, minCornerH)) {
+    const nw = heightNorthWest - 0.001
+    const sw = heightSouthWest - 0.001
+    const se = heightSouthEast - 0.001
+    const ne = heightNorthEast - 0.001
+    const flow = fluidFlow(view, at, fluid)
+    const flowX = flow[0]
+    const flowZ = flow[1]
     let texture = still
-    let uv
     if (flowX === 0 && flowZ === 0) {
-      uv = [[uOf(still, 0), vOf(still, 0)], [uOf(still, 0), vOf(still, 1)], [uOf(still, 1), vOf(still, 1)], [uOf(still, 1), vOf(still, 0)]]
+      liquidCoords[0] = uOf(still, 0); liquidCoords[1] = vOf(still, 0)
+      liquidCoords[2] = uOf(still, 0); liquidCoords[3] = vOf(still, 1)
+      liquidCoords[4] = uOf(still, 1); liquidCoords[5] = vOf(still, 1)
+      liquidCoords[6] = uOf(still, 1); liquidCoords[7] = vOf(still, 0)
     } else {
       texture = flowing
       const angle = Math.atan2(flowZ, flowX) - Math.PI / 2
       const s = Math.sin(angle) * 0.25
       const c = Math.cos(angle) * 0.25
-      uv = [
-        [uOf(flowing, 0.5 + (-c - s)), vOf(flowing, 0.5 + (-c + s))],
-        [uOf(flowing, 0.5 + (-c + s)), vOf(flowing, 0.5 + (c + s))],
-        [uOf(flowing, 0.5 + (c + s)), vOf(flowing, 0.5 + (c - s))],
-        [uOf(flowing, 0.5 + (c - s)), vOf(flowing, 0.5 + (-c - s))]
-      ]
+      liquidCoords[0] = uOf(flowing, 0.5 + (-c - s)); liquidCoords[1] = vOf(flowing, 0.5 + (-c + s))
+      liquidCoords[2] = uOf(flowing, 0.5 + (-c + s)); liquidCoords[3] = vOf(flowing, 0.5 + (c + s))
+      liquidCoords[4] = uOf(flowing, 0.5 + (c + s)); liquidCoords[5] = vOf(flowing, 0.5 + (c - s))
+      liquidCoords[6] = uOf(flowing, 0.5 + (c - s)); liquidCoords[7] = vOf(flowing, 0.5 + (-c - s))
     }
     // FluidState.shouldRenderBackwardUpFace: the surface has an underside where, above it or beside
     // that, there is neither the fluid nor a full opaque block
@@ -249,38 +282,55 @@ function renderLiquid (world, view, at, bx, by, bz, textures, fluid, waterTint, 
         if (!isKind(blocks[above], kind) && !(flags[above] & SOLID)) underside = true
       }
     }
-    addFace([[x, y + nw, z, ...uv[0]], [x, y + sw, z + 1, ...uv[1]], [x + 1, y + se, z + 1, ...uv[2]], [x + 1, y + ne, z, ...uv[3]]],
-      lighting.up, lightOf(at), texture, underside)
+    readLight(at)
+    addQuad(
+      x, y + nw, z, liquidCoords[0], liquidCoords[1],
+      x, y + sw, z + 1, liquidCoords[2], liquidCoords[3],
+      x + 1, y + se, z + 1, liquidCoords[4], liquidCoords[5],
+      x + 1, y + ne, z, liquidCoords[6], liquidCoords[7],
+      lighting.up, texture, underside
+    )
   }
 
   const down = neighbourOf(-STEP_Y, -1, 8 / 9)
   const bottom = down ? 0.001 : 0
   if (down) {
-    addFace([
-      [x, y + bottom, z, uOf(still, 0), vOf(still, 0)], [x + 1, y + bottom, z, uOf(still, 1), vOf(still, 0)],
-      [x + 1, y + bottom, z + 1, uOf(still, 1), vOf(still, 1)], [x, y + bottom, z + 1, uOf(still, 0), vOf(still, 1)]
-    ], lighting.down, lightOf(at - STEP_Y), still, false)
+    readLight(at - STEP_Y)
+    addQuad(
+      x, y + bottom, z, uOf(still, 0), vOf(still, 0),
+      x + 1, y + bottom, z, uOf(still, 1), vOf(still, 0),
+      x + 1, y + bottom, z + 1, uOf(still, 1), vOf(still, 1),
+      x, y + bottom, z + 1, uOf(still, 0), vOf(still, 1),
+      lighting.down, still, false
+    )
   }
 
   const side = (step, shade, h0, h1, x0, x1, z0, z1) => {
-    const neighbor = neighbourOf(step, 0, Math.max(h0, h1))
+    const neighbor = neighbourOf(step, 0, h0 > h1 ? h0 : h1)
     if (!neighbor) return
     // HalfTransparentBlock and LeavesBlock: the overlay, seen from outside only
-    const overlay = textures.overlay && isSeeThroughBlock(neighbor.name)
+    const seeThrough = neighbor.isSeeThrough ?? (neighbor.isSeeThrough = isSeeThroughBlock(neighbor.name))
+    const overlay = textures.overlay && seeThrough
     const texture = overlay ? textures.overlay : flowing
     const u0 = uOf(texture, 0)
     const u1 = uOf(texture, 0.5)
     const v1 = vOf(texture, 0.5)
-    addFace([
-      [x0, y + h0, z0, u0, vOf(texture, (1 - h0) * 0.5)], [x1, y + h1, z1, u1, vOf(texture, (1 - h1) * 0.5)],
-      [x1, y + bottom, z1, u1, v1], [x0, y + bottom, z0, u0, v1]
-    ], shade, lightOf(at), texture, !overlay)
+    readLight(at)
+    addQuad(
+      x0, y + h0, z0, u0, vOf(texture, (1 - h0) * 0.5),
+      x1, y + h1, z1, u1, vOf(texture, (1 - h1) * 0.5),
+      x1, y + bottom, z1, u1, v1,
+      x0, y + bottom, z0, u0, v1,
+      shade, texture, !overlay
+    )
   }
   // (a side is shaded as the top is, and then as a side: FluidRenderer)
-  side(-STEP_Z, lighting.up * lighting.z, heightNorthWest, heightNorthEast, x, x + 1, z + 0.001, z + 0.001)
-  side(STEP_Z, lighting.up * lighting.z, heightSouthEast, heightSouthWest, x + 1, x, z + 1 - 0.001, z + 1 - 0.001)
-  side(-STEP_X, lighting.up * lighting.x, heightSouthWest, heightNorthWest, x + 0.001, x + 0.001, z + 1, z)
-  side(STEP_X, lighting.up * lighting.x, heightNorthEast, heightSouthEast, x + 1 - 0.001, x + 1 - 0.001, z, z + 1)
+  const upZ = lighting.up * lighting.z
+  const upX = lighting.up * lighting.x
+  side(-STEP_Z, upZ, heightNorthWest, heightNorthEast, x, x + 1, z + 0.001, z + 0.001)
+  side(STEP_Z, upZ, heightSouthEast, heightSouthWest, x + 1, x, z + 1 - 0.001, z + 1 - 0.001)
+  side(-STEP_X, upX, heightSouthWest, heightNorthWest, x + 0.001, x + 0.001, z + 1, z)
+  side(STEP_X, upX, heightNorthEast, heightSouthEast, x + 1 - 0.001, x + 1 - 0.001, z, z + 1)
 }
 
 // The frame count a vertex carries, with the 16-pixel cell of the atlas its face's texture is in on top:
@@ -454,43 +504,56 @@ function worldFace (dir) {
 const corners = new Float64Array(12)
 const sideShade = new Float64Array(4)
 const sideLight = new Int32Array(4)
-const sideOpen = [false, false, false, false]
+const sideOpen = new Uint8Array(4)
 
 function smoothCorners (view, base, out, sides, centreLight, centreShade) {
-  const { flags } = view
+  const { flags, light } = view
   for (let i = 0; i < 4; i++) {
     const at = base + sides[i]
-    sideShade[i] = flags[at] & OCCLUDES ? 0.2 : 1
-    sideLight[i] = view.lightAt(at)
+    sideShade[i] = (flags[at] & OCCLUDES) ? 0.2 : 1
+    const l = light[at]
+    sideLight[i] = l === -1 ? view.lightAt(at) : l
     // "translucent": the space one further out lets one see or lets light through
-    sideOpen[i] = !(flags[at + out] & SOLID)
+    sideOpen[i] = (flags[at + out] & SOLID) ? 0 : 1
   }
-  const centreBlock = LEVELS[centreLight >> 4]
-  const centreSky = LEVELS[centreLight & 15]
+  const cBlockLevel = centreLight >> 4
+  const cSkyLevel = centreLight & 15
+  const centreBlock = LEVELS[cBlockLevel]
+  const centreSky = LEVELS[cSkyLevel]
   // LightCoordsUtil.smoothBlend: a space with no light takes the middle's, when the middle has more
   // than a glimmer (above level 2 of block or sky light)
-  const fill = centreLight >> 4 > 2 || (centreLight & 15) > 2
+  const fill = cBlockLevel > 2 || cSkyLevel > 2
+  const s0 = sideShade[0]
+  const l0 = sideLight[0]
   for (let corner = 0; corner < 4; corner++) {
     const a = corner >> 1
     const b = 2 + (corner & 1)
-    let diagonalShade = sideShade[0]
-    let diagonalLight = sideLight[0]
-    if (sideOpen[b] || sideOpen[a]) {
+    let diagonalShade = s0
+    let diagonalLight = l0
+    if (sideOpen[b] | sideOpen[a]) {
       const at = base + sides[a] + sides[b]
-      diagonalShade = flags[at] & OCCLUDES ? 0.2 : 1
-      diagonalLight = view.lightAt(at)
+      diagonalShade = (flags[at] & OCCLUDES) ? 0.2 : 1
+      const dl = light[at]
+      diagonalLight = dl === -1 ? view.lightAt(at) : dl
     }
     const lightA = sideLight[a]
     const lightB = sideLight[b]
-    corners[corner * 3] = (sideShade[b] + sideShade[a] + diagonalShade + centreShade) / 4
-    corners[corner * 3 + 1] = (centreBlock +
-      (fill && lightA >> 4 === 0 ? centreBlock : LEVELS[lightA >> 4]) +
-      (fill && lightB >> 4 === 0 ? centreBlock : LEVELS[lightB >> 4]) +
-      (fill && diagonalLight >> 4 === 0 ? centreBlock : LEVELS[diagonalLight >> 4])) / 4
-    corners[corner * 3 + 2] = (centreSky +
-      (fill && (lightA & 15) === 0 ? centreSky : LEVELS[lightA & 15]) +
-      (fill && (lightB & 15) === 0 ? centreSky : LEVELS[lightB & 15]) +
-      (fill && (diagonalLight & 15) === 0 ? centreSky : LEVELS[diagonalLight & 15])) / 4
+    const ab = lightA >> 4
+    const bb = lightB >> 4
+    const db = diagonalLight >> 4
+    const as = lightA & 15
+    const bs = lightB & 15
+    const ds = diagonalLight & 15
+    const c3 = corner * 3
+    corners[c3] = (sideShade[b] + sideShade[a] + diagonalShade + centreShade) * 0.25
+    corners[c3 + 1] = (centreBlock +
+      (fill && ab === 0 ? centreBlock : LEVELS[ab]) +
+      (fill && bb === 0 ? centreBlock : LEVELS[bb]) +
+      (fill && db === 0 ? centreBlock : LEVELS[db])) * 0.25
+    corners[c3 + 2] = (centreSky +
+      (fill && as === 0 ? centreSky : LEVELS[as]) +
+      (fill && bs === 0 ? centreSky : LEVELS[bs]) +
+      (fill && ds === 0 ? centreSky : LEVELS[ds])) * 0.25
   }
 }
 
@@ -708,9 +771,11 @@ function tintOf (world, block, tintindex, biome, x, z) {
 // One face of a block at a place. `doAO`: with smooth lighting; `tint`: its colour; `offset`: how far the
 // model stands off its place ([x, y, z] in blocks; plants, see blockRandom.js).
 function renderFace (view, at, bx, by, bz, block, face, doAO, tint, offset, out) {
-  const { flags } = view
+  const { flags, light: lightArr } = view
   const ahead = at + face.step
-  let flat = view.lightAt(face.cubic ? ahead : at)
+  const target = face.cubic ? ahead : at
+  let flat = lightArr[target]
+  if (flat === -1) flat = view.lightAt(target)
   if (!doAO) {
     // LevelRenderer.getLightCoords, as BlockModelLighter.prepareQuadFlat calls it with the block's own
     // state: a block that renders emissive (magma) is fully lit, and one that gives off light shows
@@ -720,38 +785,57 @@ function renderFace (view, at, bx, by, bz, block, face, doAO, tint, offset, out)
   } else {
     // with smooth lighting the middle of the face takes the light ahead of it also when the face is
     // inset, unless a solid block is there
-    const middle = !face.cubic && !(flags[ahead] & SOLID) ? view.lightAt(ahead) : flat
+    let middle = flat
+    if (!face.cubic && !(flags[ahead] & SOLID)) {
+      middle = lightArr[ahead]
+      if (middle === -1) middle = view.lightAt(ahead)
+    }
     // BlockModelLighter: the middle's shade is that of the space a cubic face looks into (dark when
     // that is a whole block itself: a leaf block's face against the next leaf block), else the block's own
-    smoothCorners(view, face.cubic ? ahead : at, face.step, face.sides, middle, flags[face.cubic ? ahead : at] & OCCLUDES ? 0.2 : 1)
+    smoothCorners(view, target, face.step, face.sides, middle, (flags[target] & OCCLUDES) ? 0.2 : 1)
   }
-  const { positions, uvs, weights, translucent } = face
-  const shade = view.world.cardinalLight === 'nether' ? face.netherShade ?? face.shade : face.shade
+  const { positions, uvs, weights, translucent, frames, frametime, framestep } = face
+  const shade = view.world.cardinalLight === 'nether' ? (face.netherShade ?? face.shade) : face.shade
+  const tr = tint[0] * shade
+  const tg = tint[1] * shade
+  const tb = tint[2] * shade
+  const ox = offset[0] + bx - 8
+  const oy = offset[1] + by - 8
+  const oz = offset[2] + bz - 8
   const first = out.count
-  for (let i = 0; i < 4; i++) {
-    let light = 1
-    let blockLight = LEVELS[flat >> 4]
-    let skyLight = LEVELS[flat & 15]
-    if (doAO) {
-      const w0 = weights[i * 4]
-      const w1 = weights[i * 4 + 1]
-      const w2 = weights[i * 4 + 2]
-      const w3 = weights[i * 4 + 3]
-      light = corners[0] * w0 + corners[3] * w1 + corners[6] * w2 + corners[9] * w3
+  if (!doAO) {
+    const flatBlock = LEVELS[flat >> 4] + translucent
+    const flatSky = LEVELS[flat & 15]
+    out.vertex(positions[0] + ox, positions[1] + oy, positions[2] + oz, tr, tg, tb, flatBlock, flatSky, uvs[0], uvs[1], frames, frametime, framestep)
+    out.vertex(positions[3] + ox, positions[4] + oy, positions[5] + oz, tr, tg, tb, flatBlock, flatSky, uvs[2], uvs[3], frames, frametime, framestep)
+    out.vertex(positions[6] + ox, positions[7] + oy, positions[8] + oz, tr, tg, tb, flatBlock, flatSky, uvs[4], uvs[5], frames, frametime, framestep)
+    out.vertex(positions[9] + ox, positions[10] + oy, positions[11] + oz, tr, tg, tb, flatBlock, flatSky, uvs[6], uvs[7], frames, frametime, framestep)
+  } else {
+    const c0 = corners[0]; const c3 = corners[3]; const c6 = corners[6]; const c9 = corners[9]
+    const c1 = corners[1]; const c4 = corners[4]; const c7 = corners[7]; const c10 = corners[10]
+    const c2 = corners[2]; const c5 = corners[5]; const c8 = corners[8]; const c11 = corners[11]
+    for (let i = 0; i < 4; i++) {
+      const wBase = i << 2
+      const w0 = weights[wBase]
+      const w1 = weights[wBase + 1]
+      const w2 = weights[wBase + 2]
+      const w3 = weights[wBase + 3]
+      const light = c0 * w0 + c3 * w1 + c6 * w2 + c9 * w3
       // (LightCoordsUtil.smoothWeightedBlend: the light in sixteenths of a level, cut to a whole one; exact at
       // a corner, between them on a face that covers part of the side)
-      blockLight = wholeSixteenths(corners[1] * w0 + corners[4] * w1 + corners[7] * w2 + corners[10] * w3)
-      skyLight = wholeSixteenths(corners[2] * w0 + corners[5] * w1 + corners[8] * w2 + corners[11] * w3)
+      const blockLight = wholeSixteenths(c1 * w0 + c4 * w1 + c7 * w2 + c10 * w3)
+      const skyLight = wholeSixteenths(c2 * w0 + c5 * w1 + c8 * w2 + c11 * w3)
+      const p3 = i * 3
+      const uv2 = i << 1
+      out.vertex(
+        positions[p3] + ox, positions[p3 + 1] + oy, positions[p3 + 2] + oz,
+        tr * light, tg * light, tb * light,
+        blockLight + translucent, skyLight, uvs[uv2], uvs[uv2 + 1], frames, frametime, framestep)
     }
-    out.vertex(
-      positions[i * 3] + offset[0] + bx - 8, positions[i * 3 + 1] + offset[1] + by - 8, positions[i * 3 + 2] + offset[2] + bz - 8,
-      tint[0] * light * shade, tint[1] * light * shade, tint[2] * light * shade,
-      blockLight + translucent, skyLight, uvs[i * 2], uvs[i * 2 + 1], face.frames, face.frametime, face.framestep)
   }
   // blended faces are drawn after everything else (see worldrenderer.js)
-  const indices = translucent ? out.blendIndices : out.indices[face.way]
-  if (face.otherDiagonal) indices.push(first, first + 3, first + 2, first, first + 1, first + 3)
-  else indices.push(first, first + 1, first + 2, first + 2, first + 1, first + 3)
+  if (translucent) out.pushBlendQuad(first, face.otherDiagonal)
+  else out.pushWayQuad(face.way, first, face.otherDiagonal)
 }
 
 const NO_OFFSET = [0, 0, 0]
@@ -759,7 +843,7 @@ const NO_OFFSET = [0, 0, 0]
 // A light (0..1 of level 15) cut down to whole sixteenths of a level, as the game keeps light coordinates
 // (level * 16)
 function wholeSixteenths (light) {
-  return Math.floor(light * 240 + 1e-4) / 240
+  return ((light * 240 + 1e-4) | 0) / 240
 }
 
 // The textures water is drawn with (its model's: particle is the still one; flow and overlay where the
@@ -775,14 +859,25 @@ function waterTexture (blocksStates) {
   return result
 }
 
-// Vertices as they are made, in arrays that grow and are used again for the next section
+function growUint32 (arr, needed) {
+  let cap = arr.length
+  while (cap < needed) cap *= 2
+  const bigger = new Uint32Array(cap)
+  bigger.set(arr)
+  return bigger
+}
+
+// Vertices as they are made, in typed arrays that grow and are used again for the next section
 class Vertices {
   constructor () {
     this.room = 0
-    this.indices = WAYS.map(() => [])
-    this.blendIndices = []
-    this.single = []
-    this.blend = []
+    this.indices = WAYS.map(() => new Uint32Array(2048))
+    this.wayCounts = new Int32Array(WAYS.length)
+    this.blendIndices = new Uint32Array(1024)
+    this.blendCount = 0
+    this.single = new Uint8Array(512)
+    this.blend = new Uint8Array(512)
+    this.liquidFaceCount = 0
     this.grow(4096)
     this.clear()
   }
@@ -790,34 +885,123 @@ class Vertices {
   clear () {
     if (this.room > 16384) this.resetSize(4096)
     this.count = 0
-    for (let i = 0; i < this.indices.length; i++) this.indices[i].length = 0
-    this.blendIndices.length = 0
-    this.single.length = 0
-    this.blend.length = 0
+    this.wayCounts.fill(0)
+    this.blendCount = 0
+    this.liquidFaceCount = 0
     this.animated = false
   }
 
   resetSize (room) {
-    for (const [name, size] of Object.entries(ATTRIBUTES)) {
-      this[name] = new ATTR_TYPES[name](room * size)
-    }
+    this.positions = new Float32Array(room * 3)
+    this.colors = new Uint8Array(room * 3)
+    this.lights = new Uint8Array(room * 2)
+    this.uvs = new Float32Array(room * 2)
+    this.tiles = new Float32Array(room)
+    this.animations = new Float32Array(room * 2)
     this.room = room
   }
 
   grow (room) {
-    for (const [name, size] of Object.entries(ATTRIBUTES)) {
-      const bigger = new ATTR_TYPES[name](room * size)
-      if (this[name]) bigger.set(this[name])
-      this[name] = bigger
+    const growArr = (prev, Type, len) => {
+      const next = new Type(len)
+      if (prev) next.set(prev)
+      return next
     }
+    this.positions = growArr(this.positions, Float32Array, room * 3)
+    this.colors = growArr(this.colors, Uint8Array, room * 3)
+    this.lights = growArr(this.lights, Uint8Array, room * 2)
+    this.uvs = growArr(this.uvs, Float32Array, room * 2)
+    this.tiles = growArr(this.tiles, Float32Array, room)
+    this.animations = growArr(this.animations, Float32Array, room * 2)
     this.room = room
+  }
+
+  pushLiquidFlag (isSingle, isBlend) {
+    const i = this.liquidFaceCount++
+    if (i >= this.single.length) {
+      const nextS = new Uint8Array(this.single.length * 2)
+      nextS.set(this.single)
+      this.single = nextS
+      const nextB = new Uint8Array(this.blend.length * 2)
+      nextB.set(this.blend)
+      this.blend = nextB
+    }
+    this.single[i] = isSingle ? 1 : 0
+    this.blend[i] = isBlend ? 1 : 0
+  }
+
+  pushWayQuad (way, first, otherDiagonal) {
+    const at = this.wayCounts[way]
+    let arr = this.indices[way]
+    if (at + 6 > arr.length) {
+      arr = growUint32(arr, at + 6)
+      this.indices[way] = arr
+    }
+    if (otherDiagonal) {
+      arr[at] = first; arr[at + 1] = first + 3; arr[at + 2] = first + 2
+      arr[at + 3] = first; arr[at + 4] = first + 1; arr[at + 5] = first + 3
+    } else {
+      arr[at] = first; arr[at + 1] = first + 1; arr[at + 2] = first + 2
+      arr[at + 3] = first + 2; arr[at + 4] = first + 1; arr[at + 5] = first + 3
+    }
+    this.wayCounts[way] = at + 6
+  }
+
+  pushBlendQuad (first, otherDiagonal) {
+    const at = this.blendCount
+    let arr = this.blendIndices
+    if (at + 6 > arr.length) {
+      arr = growUint32(arr, at + 6)
+      this.blendIndices = arr
+    }
+    if (otherDiagonal) {
+      arr[at] = first; arr[at + 1] = first + 3; arr[at + 2] = first + 2
+      arr[at + 3] = first; arr[at + 4] = first + 1; arr[at + 5] = first + 3
+    } else {
+      arr[at] = first; arr[at + 1] = first + 1; arr[at + 2] = first + 2
+      arr[at + 3] = first + 2; arr[at + 4] = first + 1; arr[at + 5] = first + 3
+    }
+    this.blendCount = at + 6
+  }
+
+  pushLiquidIndices (isBlend, first, isSingle) {
+    const add = isSingle ? 6 : 12
+    if (isBlend) {
+      const at = this.blendCount
+      let arr = this.blendIndices
+      if (at + add > arr.length) {
+        arr = growUint32(arr, at + add)
+        this.blendIndices = arr
+      }
+      arr[at] = first; arr[at + 1] = first + 1; arr[at + 2] = first + 2
+      arr[at + 3] = first + 2; arr[at + 4] = first + 1; arr[at + 5] = first + 3
+      if (!isSingle) {
+        arr[at + 6] = first; arr[at + 7] = first + 2; arr[at + 8] = first + 1
+        arr[at + 9] = first + 2; arr[at + 10] = first + 3; arr[at + 11] = first + 1
+      }
+      this.blendCount = at + add
+    } else {
+      const at = this.wayCounts[ASKEW]
+      let arr = this.indices[ASKEW]
+      if (at + add > arr.length) {
+        arr = growUint32(arr, at + add)
+        this.indices[ASKEW] = arr
+      }
+      arr[at] = first; arr[at + 1] = first + 1; arr[at + 2] = first + 2
+      arr[at + 3] = first + 2; arr[at + 4] = first + 1; arr[at + 5] = first + 3
+      if (!isSingle) {
+        arr[at + 6] = first; arr[at + 7] = first + 2; arr[at + 8] = first + 1
+        arr[at + 9] = first + 2; arr[at + 10] = first + 3; arr[at + 11] = first + 1
+      }
+      this.wayCounts[ASKEW] = at + add
+    }
   }
 
   vertex (x, y, z, r, g, b, blockLight, skyLight, u, v, frames, frametime, framestep) {
     const at = this.count++
     if (at === this.room) this.grow(this.room * 2)
     const at3 = at * 3
-    const at2 = at * 2
+    const at2 = at << 1
     this.positions[at3] = x
     this.positions[at3 + 1] = y
     this.positions[at3 + 2] = z
@@ -831,17 +1015,36 @@ class Vertices {
     this.uvs[at2] = u
     this.uvs[at2 + 1] = v
     this.tiles[at] = frames
-    this.animations[at2] = frametime
-    this.animations[at2 + 1] = framestep
-    if (framestep !== 0 || frametime !== 1) this.animated = true
+    if (this.animated) {
+      this.animations[at2] = frametime
+      this.animations[at2 + 1] = framestep
+    } else if (framestep !== 0 || frametime !== 1) {
+      this.animated = true
+      const anim = this.animations
+      for (let i = 0; i < at2; i += 2) {
+        anim[i] = 1
+        anim[i + 1] = 0
+      }
+      anim[at2] = frametime
+      anim[at2 + 1] = framestep
+    }
   }
 }
 
-const ATTRIBUTES = { positions: 3, colors: 3, lights: 2, uvs: 2, tiles: 1, animations: 2 }
-const ATTR_TYPES = { positions: Float32Array, colors: Uint8Array, lights: Uint8Array, uvs: Float32Array, tiles: Float32Array, animations: Float32Array }
 const solids = new Vertices()
 const liquids = new Vertices()
 const sectionView = new SectionView()
+const chosenScratch = []
+
+// Cache per-block meshing flags once on each block object
+function initBlockMeta (block) {
+  const name = block.name
+  block.isLiquid = name === 'water' || name === 'lava'
+  block.hidesLike = hidesItsLike(name)
+  block.hidesMode = name === 'mangrove_roots' ? 1 : name.endsWith('_pane') ? 2 : isBars(name) ? 3 : 0
+  block.hasOffset = OFFSET_TYPES[name] !== undefined
+  block.isSeeThrough = isSeeThroughBlock(name)
+}
 
 // What a state shows, kept with its block: { slots, multipart } (getModelVariants) and the prepared faces
 function drawn (block, blocksStates) {
@@ -851,6 +1054,8 @@ function drawn (block, blocksStates) {
     const { slots } = block.variant
     // (where there is nothing to choose between, the choice)
     block.variant.only = slots.every(options => options.length === 1) ? slots.map(options => options[0]) : null
+    block.onlyFaces = undefined
+    initBlockMeta(block)
   }
   return block.variant
 }
@@ -920,53 +1125,83 @@ function meshSection (sx, sy, sz, world, blocksStates) {
   const { blocks, flags } = view
   const smoothOption = world.smoothLighting !== false
   const minY = world.minY ?? 0
+  const waterTex = waterTexture(blocksStates)
   for (let y = 0; y < 16; y++) {
+    const wy = sy + y
     for (let z = 0; z < 16; z++) {
       let at = index(0, y, z)
+      const wz = sz + z
       for (let x = 0; x < 16; x++, at++) {
         const block = blocks[at]
-        const variant = drawn(block, blocksStates)
+        const variant = block.variant ?? drawn(block, blocksStates)
         if (variant.slots.length === 0) continue
         // A block shut in by full opaque blocks on every side shows nothing
         if (block.isCube && (flags[at + STEP_X] & flags[at - STEP_X] & flags[at + STEP_Y] & flags[at - STEP_Y] & flags[at + STEP_Z] & flags[at - STEP_Z] & SOLID)) continue
-        const liquid = block.name === 'water' || block.name === 'lava'
+        const liquid = block.isLiquid
+        const wx = sx + x
         let biome
-        let offset
-        for (const chosen of variant.only ?? chooseVariantsFast(variant.slots, variant.multipart, sx + x, sy + y, sz + z)) {
+        let offset = block.hasOffset ? undefined : NO_OFFSET
+        const only = variant.only
+        let chosenList
+        let chosenCount
+        if (only) {
+          chosenList = only
+          chosenCount = only.length
+        } else {
+          chosenList = chosenScratch
+          chosenCount = chooseVariantsInto(variant.slots, variant.multipart, wx, wy, wz, chosenScratch)
+        }
+        for (let ci = 0; ci < chosenCount; ci++) {
+          const chosen = chosenList[ci]
           if (!chosen || !chosen.model) continue
           if (liquid) {
             const fluid = fluidOf(block)
             renderLiquid(world, view, at, x, y, z, chosen.model.textures, fluid, fluid.kind === 'water' ? waterTint(world, biome ??= view.biomeAt(x, y, z)) : null, liquids)
             continue
           }
-          let faces = block.faces.get(chosen)
-          if (!faces) {
-            faces = prepareFaces(world, block, chosen)
-            block.faces.set(chosen, faces)
+          let faces
+          if (only && chosenCount === 1) {
+            faces = block.onlyFaces
+            if (!faces) {
+              faces = block.faces.get(chosen)
+              if (!faces) {
+                faces = prepareFaces(world, block, chosen)
+                block.faces.set(chosen, faces)
+              }
+              block.onlyFaces = faces
+            }
+          } else {
+            faces = block.faces.get(chosen)
+            if (!faces) {
+              faces = prepareFaces(world, block, chosen)
+              block.faces.set(chosen, faces)
+            }
           }
           // ModelBlockRenderer: smooth lighting is for models that ask for it, when the option is on, and
           // never for a block that gives off light
           const smooth = chosen.model.ao && smoothOption && !(block.emitLight > 0)
+          const hidesLike = block.hidesLike
+          const hidesMode = block.hidesMode
+          const bType = block.type
           for (let i = 0; i < faces.length; i++) {
             const face = faces[i]
             if (face.cull) {
               const step = face.cullStep ?? face.step
               const neighbor = blocks[at + step]
               if (!neighbor || (flags[at + step] & SOLID)) continue
-              if (neighbor.type === block.type && hidesItsLike(block.name)) continue
-              if (hidesAgainst(block, neighbor, step)) continue
-              if (sy + y + (face.cullDy ?? face.dy) < minY) continue
+              if (hidesLike && neighbor.type === bType) continue
+              if (hidesMode !== 0 && hidesAgainst(block, neighbor, step)) continue
+              if (wy + (face.cullDy ?? face.dy) < minY) continue
             }
-            if (offset === undefined) offset = modelOffset(block.name, sx + x, sz + z) ?? NO_OFFSET
-            const tint = face.tintindex === undefined ? WHITE : tintOf(world, block, face.tintindex, biome ??= view.biomeAt(x, y, z), sx + x, sz + z)
+            if (offset === undefined) offset = modelOffset(block.name, wx, wz) ?? NO_OFFSET
+            const tint = face.tintindex === undefined ? WHITE : tintOf(world, block, face.tintindex, biome ??= view.biomeAt(x, y, z), wx, wz)
             renderFace(view, at, x, y, z, block, face, smooth, tint, offset, solids)
           }
         }
         // A waterlogged block, and kelp and the like, hold water as well as themselves
-        if (!liquid) {
+        if (!liquid && waterTex) {
           const held = fluidOf(block)
-          const water = held && waterTexture(blocksStates)
-          if (water) renderLiquid(world, view, at, x, y, z, water, held, waterTint(world, biome ??= view.biomeAt(x, y, z)), liquids)
+          if (held) renderLiquid(world, view, at, x, y, z, waterTex, held, waterTint(world, biome ??= view.biomeAt(x, y, z)), liquids)
         }
       }
     }
@@ -982,70 +1217,163 @@ function wayOrder (towards) {
   return [...turned, ASKEW, ...turned.map(way => way > ASKEW ? way - 4 : way + 4)]
 }
 
+function copyPackedPositions (src, start, len, dst, state) {
+  let minX = state[0]; let minY = state[1]; let minZ = state[2]
+  let maxX = state[3]; let maxY = state[4]; let maxZ = state[5]
+  for (let i = 0; i < len; i += 3) {
+    const x = src[i]
+    const y = src[i + 1]
+    const z = src[i + 2]
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (y < minY) minY = y
+    if (y > maxY) maxY = y
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+    const qx = x >= 31.999 ? 32767 : x <= -31.999 ? -32767 : ((x * 1024 + 32768.5) | 0) - 32768
+    const qy = y >= 31.999 ? 32767 : y <= -31.999 ? -32767 : ((y * 1024 + 32768.5) | 0) - 32768
+    const qz = z >= 31.999 ? 32767 : z <= -31.999 ? -32767 : ((z * 1024 + 32768.5) | 0) - 32768
+    dst[start + i] = qx
+    dst[start + i + 1] = qy
+    dst[start + i + 2] = qz
+  }
+  state[0] = minX; state[1] = minY; state[2] = minZ
+  state[3] = maxX; state[4] = maxY; state[5] = maxZ
+}
+
+function copyPackedUvs (src, start, len, dst) {
+  for (let i = 0; i < len; i++) {
+    const v = src[i]
+    dst[start + i] = v >= 1 ? 65535 : v <= 0 ? 0 : (v * 65535 + 0.5) | 0
+  }
+}
+
+const boundsState = new Float64Array(6)
+
 // The vertices made for a section as the arrays it is drawn from: solids, then liquids
 function finish (sx, sy, sz, near, packPositions = false) {
-  const { indices, blendIndices } = solids
-  for (let i = 0; i < liquids.count / 4; i++) {
-    const first = solids.count + i * 4
-    const into = liquids.blend[i] ? blendIndices : indices[ASKEW]
-    into.push(first, first + 1, first + 2, first + 2, first + 1, first + 3)
-    // (and the back of it)
-    if (!liquids.single[i]) into.push(first, first + 2, first + 1, first + 2, first + 3, first + 1)
+  const sCount = solids.count
+  const lCount = liquids.count
+  const lQuads = lCount >> 2
+  const lSingle = liquids.single
+  const lBlend = liquids.blend
+  for (let i = 0; i < lQuads; i++) {
+    solids.pushLiquidIndices(lBlend[i] !== 0, sCount + (i << 2), lSingle[i] !== 0)
   }
-  const count = solids.count + liquids.count
+  const count = sCount + lCount
   // the opaque faces first, then the blended ones: opaqueCount says where the second group starts
   const order = wayOrder(near ? [near.x - sx, near.y - sy, near.z - sz] : [0, 0, 0])
-  const ways = order.map(way => indices[way].length)
-  const opaqueCount = ways.reduce((a, b) => a + b)
-  const all = new (count > 65535 ? Uint32Array : Uint16Array)(opaqueCount + blendIndices.length)
+  const wayCounts = solids.wayCounts
+  const wayBufs = solids.indices
+  const ways = new Array(7)
+  let opaqueCount = 0
+  for (let i = 0; i < 7; i++) {
+    const len = wayCounts[order[i]]
+    ways[i] = len
+    opaqueCount += len
+  }
+  const blendLen = solids.blendCount
+  const all = new (count > 65535 ? Uint32Array : Uint16Array)(opaqueCount + blendLen)
   let at = 0
-  for (const list of [...order.map(way => indices[way]), blendIndices]) {
-    all.set(list, at)
-    at += list.length
+  for (let i = 0; i < 7; i++) {
+    const way = order[i]
+    const len = wayCounts[way]
+    if (len > 0) {
+      all.set(wayBufs[way].subarray(0, len), at)
+      at += len
+    }
   }
-  const geometry = { sx: sx + 8, sy: sy + 8, sz: sz + 8, indices: all, opaqueCount, ways, order, open: null }
-  geometry.animations = null // (nothing in the section moves)
-  for (const [name, size] of Object.entries(ATTRIBUTES)) {
-    if (name === 'animations' && !solids.animated && !liquids.animated) continue
-    const array = new ATTR_TYPES[name](count * size)
-    array.set(solids[name].subarray(0, solids.count * size))
-    array.set(liquids[name].subarray(0, liquids.count * size), solids.count * size)
-    geometry[name] = array
-  }
-  Object.assign(geometry, boundsOf(geometry.positions))
+  if (blendLen > 0) all.set(solids.blendIndices.subarray(0, blendLen), at)
+
+  const geometry = { sx: sx + 8, sy: sy + 8, sz: sz + 8, indices: all, opaqueCount, ways, order, open: null, animations: null }
+
+  const s3 = sCount * 3
+  const l3 = lCount * 3
+  const c3 = count * 3
+  const s2 = sCount << 1
+  const l2 = lCount << 1
+  const c2 = count << 1
+
   if (packPositions && count > 0) {
-    const src = geometry.positions
-    const packed = new Int16Array(src.length)
-    for (let i = 0; i < src.length; i++) {
-      const q = Math.round(src[i] * 1024)
-      packed[i] = q > 32767 ? 32767 : q < -32767 ? -32767 : q
-    }
+    boundsState[0] = boundsState[1] = boundsState[2] = Infinity
+    boundsState[3] = boundsState[4] = boundsState[5] = -Infinity
+    const packed = new Int16Array(c3)
+    if (s3 > 0) copyPackedPositions(solids.positions, 0, s3, packed, boundsState)
+    if (l3 > 0) copyPackedPositions(liquids.positions, s3, l3, packed, boundsState)
     geometry.positions = packed
-    const srcUv = geometry.uvs
-    const packedUv = new Uint16Array(srcUv.length)
-    for (let i = 0; i < srcUv.length; i++) {
-      const v = srcUv[i]
-      packedUv[i] = v >= 1 ? 65535 : v <= 0 ? 0 : (v * 65535 + 0.5) | 0
-    }
+    const minX = boundsState[0]; const minY = boundsState[1]; const minZ = boundsState[2]
+    const maxX = boundsState[3]; const maxY = boundsState[4]; const maxZ = boundsState[5]
+    geometry.box = [minX, minY, minZ, maxX, maxY, maxZ]
+    geometry.bounds = [(minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.5]
+
+    const packedUv = new Uint16Array(c2)
+    if (s2 > 0) copyPackedUvs(solids.uvs, 0, s2, packedUv)
+    if (l2 > 0) copyPackedUvs(liquids.uvs, s2, l2, packedUv)
     geometry.uvs = packedUv
+  } else {
+    const positions = new Float32Array(c3)
+    if (s3 > 0) positions.set(solids.positions.subarray(0, s3))
+    if (l3 > 0) positions.set(liquids.positions.subarray(0, l3), s3)
+    geometry.positions = positions
+    Object.assign(geometry, boundsOf(positions))
+
+    const uvs = new Float32Array(c2)
+    if (s2 > 0) uvs.set(solids.uvs.subarray(0, s2))
+    if (l2 > 0) uvs.set(liquids.uvs.subarray(0, l2), s2)
+    geometry.uvs = uvs
+  }
+
+  const colors = new Uint8Array(c3)
+  if (s3 > 0) colors.set(solids.colors.subarray(0, s3))
+  if (l3 > 0) colors.set(liquids.colors.subarray(0, l3), s3)
+  geometry.colors = colors
+
+  const lights = new Uint8Array(c2)
+  if (s2 > 0) lights.set(solids.lights.subarray(0, s2))
+  if (l2 > 0) lights.set(liquids.lights.subarray(0, l2), s2)
+  geometry.lights = lights
+
+  const tiles = new Float32Array(count)
+  if (sCount > 0) tiles.set(solids.tiles.subarray(0, sCount))
+  if (lCount > 0) tiles.set(liquids.tiles.subarray(0, lCount), sCount)
+  geometry.tiles = tiles
+
+  if (solids.animated || liquids.animated) {
+    const animations = new Float32Array(c2)
+    if (solids.animated) {
+      animations.set(solids.animations.subarray(0, s2))
+    } else {
+      for (let i = 0; i < s2; i += 2) animations[i] = 1
+    }
+    if (liquids.animated) {
+      animations.set(liquids.animations.subarray(0, l2), s2)
+    } else {
+      for (let i = s2; i < c2; i += 2) animations[i] = 1
+    }
+    geometry.animations = animations
   }
   return geometry
 }
 
 // The box some positions lie in ([x0, y0, z0, x1, y1, z1]) and a sphere around it
 function boundsOf (positions) {
-  const low = [Infinity, Infinity, Infinity]
-  const high = [-Infinity, -Infinity, -Infinity]
-  for (let i = 0; i < positions.length; i += 3) {
-    for (let axis = 0; axis < 3; axis++) {
-      const value = positions[i + axis]
-      if (value < low[axis]) low[axis] = value
-      if (value > high[axis]) high[axis] = value
-    }
+  const len = positions.length
+  if (len === 0) return { box: [0, 0, 0, 0, 0, 0], bounds: [0, 0, 0, 0] }
+  let minX = Infinity; let minY = Infinity; let minZ = Infinity
+  let maxX = -Infinity; let maxY = -Infinity; let maxZ = -Infinity
+  for (let i = 0; i < len; i += 3) {
+    const x = positions[i]
+    const y = positions[i + 1]
+    const z = positions[i + 2]
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (y < minY) minY = y
+    if (y > maxY) maxY = y
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
   }
-  if (positions.length === 0) return { box: [0, 0, 0, 0, 0, 0], bounds: [0, 0, 0, 0] }
-  const bounds = [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2, Math.hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 2]
-  return { box: [...low, ...high], bounds }
+  const bounds = [(minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.5]
+  return { box: [minX, minY, minZ, maxX, maxY, maxZ], bounds }
 }
 
 function parseProperties (properties) {

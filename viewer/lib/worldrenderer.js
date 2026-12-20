@@ -111,10 +111,18 @@ function blendedFaces ({ indices, opaqueCount, positions }, posScale = 1) {
   const middles = new Float32Array(faces * 3)
   const w = posScale / 6
   for (let face = 0; face < faces; face++) {
+    const base = opaqueCount + face * 6
+    let mx = 0; let my = 0; let mz = 0
     for (let corner = 0; corner < 6; corner++) {
-      const vertex = indices[opaqueCount + face * 6 + corner] * 3
-      for (let axis = 0; axis < 3; axis++) middles[face * 3 + axis] += positions[vertex + axis] * w
+      const vertex = indices[base + corner] * 3
+      mx += positions[vertex]
+      my += positions[vertex + 1]
+      mz += positions[vertex + 2]
     }
+    const f3 = face * 3
+    middles[f3] = mx * w
+    middles[f3 + 1] = my * w
+    middles[f3 + 2] = mz * w
   }
   return { indices: indices.slice(opaqueCount), middles }
 }
@@ -148,7 +156,12 @@ function sortBlended (mesh, x, y, z) {
   for (let i = 0; i < count; i++) {
     const src = sortIndexList[i] * 6
     const dst = opaqueCount + i * 6
-    for (let corner = 0; corner < 6; corner++) indexArray[dst + corner] = indices[src + corner]
+    indexArray[dst] = indices[src]
+    indexArray[dst + 1] = indices[src + 1]
+    indexArray[dst + 2] = indices[src + 2]
+    indexArray[dst + 3] = indices[src + 3]
+    indexArray[dst + 4] = indices[src + 4]
+    indexArray[dst + 5] = indices[src + 5]
   }
   index.updateRange.offset = opaqueCount
   index.updateRange.count = indices.length
@@ -442,20 +455,32 @@ class WorldRenderer {
     }
     // (the game sorts the sections around the camera again as it moves by a block, others as it moves by a section)
     const block = this.faceBlockId
-    const section = `${x >> 4},${y >> 4},${z >> 4}`
-    for (const key in this.sectionMeshs) {
-      const mesh = this.sectionMeshs[key]
+    const sx = x >> 4
+    const sy = y >> 4
+    const sz = z >> 4
+    let section = this.lastFaceSection
+    if (sx !== this.lastFaceSecX || sy !== this.lastFaceSecY || sz !== this.lastFaceSecZ) {
+      this.lastFaceSecX = sx
+      this.lastFaceSecY = sy
+      this.lastFaceSecZ = sz
+      section = `${sx},${sy},${sz}`
+      this.lastFaceSection = section
+    }
+    const meshes = this.sectionMeshs
+    const eye = this.eye
+    for (const key in meshes) {
+      const mesh = meshes[key]
       if (!mesh.visible) continue
       const { userData } = mesh.geometry
       if (userData.blended) {
-        const from = mesh.position.distanceToSquared(this.eye) < 32 * 32 ? block : section
+        const from = mesh.position.distanceToSquared(eye) < 1024 ? block : section
         if (userData.sortedFrom !== from) {
           userData.sortedFrom = from
           sortBlended(mesh, x, y, z)
         }
       }
-      const [x0, y0, z0, x1, y1, z1] = userData.box
-      const shown = (x < x1 ? 1 : 0) | (y < y1 ? 2 : 0) | (z < z1 ? 4 : 0) | 8 | (x > x0 ? 16 : 0) | (y > y0 ? 32 : 0) | (z > z0 ? 64 : 0)
+      const box = userData.box
+      const shown = (x < box[3] ? 1 : 0) | (y < box[4] ? 2 : 0) | (z < box[5] ? 4 : 0) | 8 | (x > box[0] ? 16 : 0) | (y > box[1] ? 32 : 0) | (z > box[2] ? 64 : 0)
       showWays(mesh.geometry, shown)
     }
   }
@@ -714,8 +739,10 @@ class WorldRenderer {
       delete this.sectionMeshs[data.key]
     }
 
-    const chunkCoords = data.key.split(',')
-    if (!data.geometry || !this.loadedChunks[chunkCoords[0] + ',' + chunkCoords[2]]) return
+    const key = data.key
+    const c1 = key.indexOf(',')
+    const c2 = key.indexOf(',', c1 + 1)
+    if (!data.geometry || !this.loadedChunks[key.slice(0, c1) + ',' + key.slice(c2 + 1)]) return
 
     const geometry = new THREE.BufferGeometry()
     const attribute = (array, size, normalized = false) => {

@@ -481,3 +481,30 @@ The web viewer's page with 121 columns takes some 530 MB in Chrome beyond what a
   does, has to call `viewer.world.meshAgain()` when its canvas says `webglcontextrestored`.
 - The web viewer's worker fetches the block data of the version it draws from `public/gameData`, which
   `npx webpack` writes. Serve that directory along with `worker.js`.
+
+### Recent performance & memory optimizations
+
+Building on the fork's core fast-path work (no git metadata is present in this snapshot, so this summarizes the current codebase state):
+
+- **Low-memory runtime defaults (`package.json`, `lib/index.js`).** `dev` and `start` launch Node with `MALLOC_ARENA_MAX=2 --max-semi-space-size=8 --optimize-for-size`. The web viewer defaults to `workers: 1`, `powerPreference: 'low-power'`, capped pixel ratio (`Math.min(dpr, 2)`), and a dirty-driven render loop with throttled 100 ms terrain animation updates.
+- **Expanded standalone demo world (`examples/standalone.js`).** A 13×13 chunk scene (169 chunks) with rolling terrain, ridge, river, ponds, cottages (`smallhouse1.schem`), lookout tower, lantern streetlamps, and trees, lit with flat `Int32Array` 3D BFS sky/block lighting.
+- **Compact GPU vertex attributes (`viewer/lib/models.js`, `viewer/lib/worldrenderer.js`).** Vertex `colors` and `lights` are packed into `Uint8Array`s (`mcLightPacked` uniform), with optional `packPositions` storing `Int16Array` positions (`* 1024`) and `Uint16Array` UVs (`* 65535`). `worldrenderer.js` reuses `sortAway`/`sortIndexList` buffers in `sortBlended`, skips `faceTheCamera` work when the camera stays in the same block, and transfers/drops CPU buffers when `keepGeometry = false`.
+- **Faster lazy block-state indexing (`viewer/lib/lazyJson.js`).** A nested-skip scanner jumps directly over values at `depth >= 2` instead of running the full state machine on every byte, indexing the 13.06 MB `public/blocksStates/26.1.json` in **68.4 ms** average (5 runs) vs **129.7 ms** before and **301.7–418.4 ms** for `JSON.parse`.
+- **Zero-allocation mesher & worker hot paths (`viewer/lib/models.js`, `viewer/lib/blockRandom.js`, `viewer/lib/sectionView.js`, `viewer/lib/world.js`, `viewer/lib/lighting.js`, `viewer/lib/worker.js`, `viewer/lib/worldrenderer.js`).**
+  - `Uint32Array` index buffers replace JS arrays in `Vertices`, `animations` allocation is deferred until a section actually contains animated faces, and per-block flags (`isLiquid`, `hidesLike`, `hidesMode`, `hasOffset`, `isSeeThrough`, `onlyFaces`) are cached once per block state.
+  - Fused bounding-box computation and `Int16Array`/`Uint16Array` packing avoid throwaway `Float32Array` copies; `!doAO` faces take an unrolled fast path; `renderLiquid` reuses module-level scratch buffers; `smoothCorners`/`renderFace`/`renderLiquid` inline cached `view.light` reads; `wholeSixteenths` and `copyPackedPositions` avoid `Math.floor`/`Math.round` overhead.
+  - `modelOffset` removes `BigInt` via `seedProduct`, and `chooseVariantsInto` writes into caller-supplied scratch storage (with 64-bit carry math verified against `test/blockRandom.test.js`).
+  - `SectionView.load` fast-paths empty air sections (`states === null`) and unloaded columns with typed fills, hoists `lastState` across rows, and replaces `Math.floor`/`%` in `lightAt` with integer math. `World` expands `UNPACKED_SECTIONS` to 256 and reuses `posScratch` for biome lookups.
+  - `lighting.js` `relightAll` uses integer division/subtraction and flat `dirSteps`; `worker.js` sorts ready sections by squared distance and builds transfer lists without intermediate `.map()`/`.filter()` arrays; `worldrenderer.js` unrolls `blendedFaces`/`sortBlended` loops, caches `faceTheCamera` section keys, and parses `data.key` with `indexOf(',')`.
+- **Standalone chunk streaming & HTTP caching (`lib/standalone.js`, `lib/common.js`).** Radial closest-first chunk coordinates are precomputed once, `column.toJson()` payloads are cached in a `Map` (invalidated on `viewer.update()`) and shared across sockets, and `express.static` serves assets with `maxAge: '1h'` and `etag: true` (`Cache-Control: no-cache` for `.html`).
+
+Latest local Node 22 microbenchmark (25 generated 26.1 columns with terrain, water, flora, and dense oak trees; 27 meshed sections, `116,784` vertices, `2,579.8 KB` packed geometry):
+
+| Metric | Measured |
+|---|---|
+| `blocksStates/26.1.json` (13.06 MB) `JSON.parse` vs `lazyJson` (5-run avg) | `301.7–418.4 ms` → `68.4 ms` (`129.7 ms` prior scanner) |
+| `addColumn` (25 columns) | `29.4 ms` |
+| Cold mesh (27 sections) | `143.6 ms` |
+| Warm mesh (81 sections, 3 passes) | `158.0 ms` (`1.95 ms/section`, `0.45 µs/vertex`) |
+| Process `heapUsed` | `35.3 MB` |
+

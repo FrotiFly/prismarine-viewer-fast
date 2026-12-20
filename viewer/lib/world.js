@@ -52,7 +52,7 @@ function swappedLightX (x) {
 const WATER_PLANTS = new Set(['kelp', 'kelp_plant', 'seagrass', 'tall_seagrass', 'bubble_column'])
 
 // How many sections' block states are kept unpacked (16 KB each)
-const UNPACKED_SECTIONS = 128
+const UNPACKED_SECTIONS = 256
 
 // The 4096 values of a packed section (prismarine-chunk's BitArrayNoSpan: as many whole values to each 64-bit
 // word, kept as two halves, low first, as fit in it), through its palette if it has one, into `out`
@@ -447,11 +447,11 @@ class World {
     if (!column) return this.biomeCache[1]
     const minY = column.minY ?? 0
     by = Math.min(minY + (column.worldHeight ?? 256) - 1, Math.max(minY, by))
-    return this.biomeCache[column.getBiome(new Vec3(bx & 15, by, bz & 15))] ?? this.biomeCache[1]
+    return this.biomeCache[column.getBiome(this.posScratch.set(bx & 15, by, bz & 15))] ?? this.biomeCache[1]
   }
 
   biomeOf (column, x, y, z) {
-    return this.biomeCache[column.getBiome(new Vec3(x, y, z))] ?? this.biomeCache[1]
+    return this.biomeCache[column.getBiome(this.posScratch.set(x, y, z))] ?? this.biomeCache[1]
   }
 
   // lightAt for a column already at hand, as block light * 16 + sky light

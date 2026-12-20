@@ -10,7 +10,6 @@
 
 // Light reaches at most 15 blocks, so a change cannot alter anything further away than that
 const RADIUS = 16
-const DIRECTIONS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
 
 // access: { info(x, y, z) -> { emit, filter, air } | null where nothing is loaded,
 //           get(x, y, z) -> { block, sky } | null, set(x, y, z, block, sky) }
@@ -108,23 +107,28 @@ function relightAll (access, positions, radius = RADIUS) {
     }
   }
 
+  const dirSteps = [1, -1, stepY, -stepY, stepZ, -stepZ]
   const spread = (light, queue, keepFullGoingDown) => {
     for (let level = 15; level > 0; level--) {
       const cells = queue[level]
       for (let c = 0; c < cells.length; c++) {
         const i = cells[c]
         if (light[i] !== level) continue // raised since it was queued
-        const x = i % nx
-        const z = Math.floor(i / nx) % nz
-        const y = Math.floor(i / (nx * nz))
-        for (const [dx, dy, dz] of DIRECTIONS) {
-          const px = x + dx
-          const py = y + dy
-          const pz = z + dz
-          if (px < 0 || py < 0 || pz < 0 || px >= nx || py >= ny || pz >= nz) continue
-          const j = index(px, py, pz)
+        const y = (i / stepY) | 0
+        const rem = i - y * stepY
+        const z = (rem / nx) | 0
+        const x = rem - z * nx
+        for (let d = 0; d < 6; d++) {
+          if (d === 0 && x === nx - 1) continue
+          if (d === 1 && x === 0) continue
+          if (d === 2 && y === ny - 1) continue
+          if (d === 3 && y === 0) continue
+          if (d === 4 && z === nz - 1) continue
+          if (d === 5 && z === 0) continue
+          const j = i + dirSteps[d]
           if (fixed[j]) continue
-          const passed = (keepFullGoingDown && dy === -1 && level === 15 && filter[j] === 0) ? 15 : level - Math.max(1, filter[j])
+          const fj = filter[j]
+          const passed = (keepFullGoingDown && d === 3 && level === 15 && fj === 0) ? 15 : level - (fj > 1 ? fj : 1)
           if (passed > light[j]) {
             light[j] = passed
             queue[passed].push(j)
@@ -139,9 +143,10 @@ function relightAll (access, positions, radius = RADIUS) {
   let count = 0
   for (let i = 0; i < size; i++) {
     if (fixed[i] || (block[i] === oldBlock[i] && sky[i] === oldSky[i])) continue
-    const x = i % nx
-    const z = Math.floor(i / nx) % nz
-    const y = Math.floor(i / (nx * nz))
+    const y = (i / stepY) | 0
+    const rem = i - y * stepY
+    const z = (rem / nx) | 0
+    const x = rem - z * nx
     access.set(ox + x, oy + y, oz + z, block[i], sky[i])
     count++
   }

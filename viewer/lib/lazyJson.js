@@ -15,17 +15,30 @@ const textOf = (bytes, start, end) => {
 // Where the value of each entry of the object is in the text: [key, start, end...]. `bytes`: UTF-8.
 function entriesOf (bytes) {
   const found = []
+  const len = bytes.length
   let depth = 0
   let key = null // the text of the key whose value is being gone over
   let start = 0
-  for (let at = 0; at < bytes.length; at++) {
+  for (let at = 0; at < len; at++) {
     const byte = bytes[at]
     if (byte === QUOTE) {
       const from = at++
       while (bytes[at] !== QUOTE) at += bytes[at] === BACKSLASH ? 2 : 1
       if (depth === 1 && key === null) key = JSON.parse(textOf(bytes, from, at + 1))
-    } else if (byte === 123 || byte === 91) depth++ // { [
-    else if (byte === 125 || byte === 93) { // } ]
+    } else if (byte === 123 || byte === 91) { // { [
+      depth++
+      if (depth === 2) {
+        while (++at < len) {
+          const c = bytes[at]
+          if (c === QUOTE) {
+            while (bytes[++at] !== QUOTE) if (bytes[at] === BACKSLASH) at++
+          } else if (c === 123 || c === 91) depth++
+          else if (c === 125 || c === 93) {
+            if (--depth === 1) break
+          }
+        }
+      }
+    } else if (byte === 125 || byte === 93) { // } ]
       if (--depth === 0 && key !== null) found.push(key, start, at)
     } else if (depth === 1) {
       if (byte === 58) start = at + 1 // :
@@ -43,7 +56,9 @@ function lazyJson (bytes) {
   const object = {}
   const found = entriesOf(bytes)
   for (let i = 0; i < found.length; i += 3) {
-    const [key, start, end] = [found[i], found[i + 1], found[i + 2]]
+    const key = found[i]
+    const start = found[i + 1]
+    const end = found[i + 2]
     Object.defineProperty(object, key, {
       enumerable: true,
       configurable: true,

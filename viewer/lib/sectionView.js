@@ -43,6 +43,7 @@ class SectionView {
     this.light.fill(UNKNOWN_LIGHT)
     if (!world.statesOf) return this.loadSlowly(flagsOf)
     const { blocks, flags } = this
+    const blockCache = world.blockCache
     for (let cz = -1; cz <= 1; cz++) {
       const z0 = cz < 0 ? -PAD : cz * 16
       const z1 = cz > 0 ? 16 + PAD : cz * 16 + 16
@@ -55,25 +56,46 @@ class SectionView {
           const y0 = cy < 0 ? -PAD : cy * 16
           const y1 = cy > 0 ? 16 + PAD : cy * 16 + 16
           const states = column && world.statesOf(column, sy + cy * 16)
-          for (let y = y0; y < y1; y++) {
-            for (let z = z0; z < z1; z++) {
-              let at = index(x0, y, z)
-              if (!column) {
-                for (let x = x0; x < x1; x++, at++) {
-                  blocks[at] = null
-                  flags[at] = 0
-                }
-                continue
+          if (!column) {
+            for (let y = y0; y < y1; y++) {
+              const yBase = (y + PAD) * STEP_Y + PAD
+              for (let z = z0; z < z1; z++) {
+                const start = yBase + (z + PAD) * STEP_Z + x0
+                const end = start + (x1 - x0)
+                blocks.fill(null, start, end)
+                flags.fill(0, start, end)
               }
-              let from = ((y & 15) << 8) | ((z & 15) << 4) | (x0 & 15)
-              let lastState = -1
-              let block = null
-              let flag = 0
+            }
+            continue
+          }
+          if (states === null) {
+            const air = blockCache[0] ?? world.blockOfState(column, 0, x0 & 15, sy + y0, z0 & 15)
+            const airFlag = air.viewFlags ?? (air.viewFlags = flagsOf(air))
+            for (let y = y0; y < y1; y++) {
+              const yBase = (y + PAD) * STEP_Y + PAD
+              for (let z = z0; z < z1; z++) {
+                const start = yBase + (z + PAD) * STEP_Z + x0
+                const end = start + (x1 - x0)
+                blocks.fill(air, start, end)
+                flags.fill(airFlag, start, end)
+              }
+            }
+            continue
+          }
+          let lastState = -1
+          let block = null
+          let flag = 0
+          for (let y = y0; y < y1; y++) {
+            const yBase = (y + PAD) * STEP_Y + PAD
+            const yOff = (y & 15) << 8
+            for (let z = z0; z < z1; z++) {
+              let at = yBase + (z + PAD) * STEP_Z + x0
+              let from = yOff | ((z & 15) << 4) | (x0 & 15)
               for (let x = x0; x < x1; x++, at++, from++) {
-                const state = states === null ? 0 : states[from]
+                const state = states[from]
                 if (state !== lastState) {
                   lastState = state
-                  block = world.blockCache[state] ?? world.blockOfState(column, state, x & 15, sy + y, z & 15)
+                  block = blockCache[state] ?? world.blockOfState(column, state, x & 15, sy + y, z & 15)
                   flag = block.viewFlags ?? (block.viewFlags = flagsOf(block))
                 }
                 blocks[at] = block
@@ -105,9 +127,12 @@ class SectionView {
   lightAt (at) {
     const known = this.light[at]
     if (known !== UNKNOWN_LIGHT) return known
-    const y = Math.floor(at / STEP_Y) - PAD
-    const z = Math.floor((at % STEP_Y) / STEP_Z) - PAD
-    const x = at % STEP_Z - PAD
+    const yIdx = (at / STEP_Y) | 0
+    const rem = at - yIdx * STEP_Y
+    const zIdx = (rem / STEP_Z) | 0
+    const x = rem - zIdx * STEP_Z - PAD
+    const z = zIdx - PAD
+    const y = yIdx - PAD
     let light = OPEN_SKY
     const world = this.world
     if (world.packedLight) {

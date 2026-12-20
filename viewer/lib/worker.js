@@ -99,7 +99,7 @@ function run () {
   if (world === null || blocksStates === null || dirtySections.size === 0) return
   const started = performance.now()
   const settled = started - lastColumn >= RIM_WAIT_MS
-  let ready = []
+  const ready = []
   const surrounded = new Map()
   for (const entry of dirtySections) {
     if (!settled) {
@@ -111,15 +111,25 @@ function run () {
     ready.push(entry)
   }
   if (near && ready.length > 1) {
-    const distance = ([, [x, y, z]]) => (x - near.x) ** 2 + (y - near.y) ** 2 + (z - near.z) ** 2
-    ready = ready.map(entry => [distance(entry), entry]).sort((a, b) => a[0] - b[0]).map(([, entry]) => entry)
+    const nx = near.x
+    const ny = near.y
+    const nz = near.z
+    ready.sort((a, b) => {
+      const ap = a[1]
+      const bp = b[1]
+      const adx = ap[0] - nx; const ady = ap[1] - ny; const adz = ap[2] - nz
+      const bdx = bp[0] - nx; const bdy = bp[1] - ny; const bdz = bp[2] - nz
+      return (adx * adx + ady * ady + adz * adz) - (bdx * bdx + bdy * bdy + bdz * bdz)
+    })
   }
   for (const [key, [x, y, z, serial]] of ready) {
     dirtySections.delete(key)
     const geometry = getSectionGeometry(x, y, z, world, blocksStates, near, true)
     if (geometry.indices.length === 0) postMessage({ type: 'geometry', key, serial, open: geometry.open, geometry: null })
     else {
-      postMessage({ type: 'geometry', key, serial, open: geometry.open, geometry }, ['positions', 'colors', 'lights', 'uvs', 'tiles', 'animations', 'indices'].filter(name => geometry[name]).map(name => geometry[name].buffer))
+      const transfers = [geometry.positions.buffer, geometry.colors.buffer, geometry.lights.buffer, geometry.uvs.buffer, geometry.tiles.buffer, geometry.indices.buffer]
+      if (geometry.animations) transfers.push(geometry.animations.buffer)
+      postMessage({ type: 'geometry', key, serial, open: geometry.open, geometry }, transfers)
     }
     if (performance.now() - started > SLICE_MS) break
   }

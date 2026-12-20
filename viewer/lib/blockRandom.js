@@ -71,16 +71,16 @@ function multiply64 (a, b, out) {
   let c1 = a[0] * b[1] + a[1] * b[0]
   let c2 = a[0] * b[2] + a[1] * b[1] + a[2] * b[0]
   let c3 = a[0] * b[3] + a[1] * b[2] + a[2] * b[1] + a[3] * b[0]
-  c1 += Math.floor(c0 / 65536)
-  c0 %= 65536
+  c1 += c0 >>> 16
+  c0 &= 0xffff
   c2 += Math.floor(c1 / 65536)
-  c1 %= 65536
+  c1 &= 0xffff
   c3 += Math.floor(c2 / 65536)
-  c2 %= 65536
+  c2 &= 0xffff
   out[0] = c0
   out[1] = c1
   out[2] = c2
-  out[3] = c3 % 65536
+  out[3] = c3 & 0xffff
   return out
 }
 
@@ -102,24 +102,30 @@ const scratchB = [0, 0, 0, 0]
 const scratchC = [0, 0, 0, 0]
 const scratchD = [0, 0, 0, 0]
 
-// The generator state a block position seeds: the low 48 bits of (Mth.getSeed(x, y, z) ^ 0x5DEECE66D),
-// as three 16-bit limbs written into `state`
-function seedState (x, y, z, state) {
-  // seed = (long)(x * 3129871) ^ z * 116129781L ^ y
+// Compute Mth.getSeed(x, y, z) limbs (before >> 16) into `scratchC`
+function seedProduct (x, y, z) {
   const first = limbs64(Math.imul(x, 3129871), scratchA)
   const second = multiply64(limbs64(z, scratchB), LIMBS_116129781, scratchC)
   const third = limbs64(y, scratchB)
   const seed = scratchD
-  for (let i = 0; i < 4; i++) seed[i] = first[i] ^ second[i] ^ third[i]
-  // seed * seed * 42317861 + seed * 11 = seed * (seed * 42317861 + 11)
+  seed[0] = first[0] ^ second[0] ^ third[0]
+  seed[1] = first[1] ^ second[1] ^ third[1]
+  seed[2] = first[2] ^ second[2] ^ third[2]
+  seed[3] = first[3] ^ second[3] ^ third[3]
   const factor = multiply64(seed, LIMBS_42317861, scratchA)
   let carry = 11
   for (let i = 0; i < 4; i++) {
     const sum = factor[i] + carry
-    factor[i] = sum % 65536
-    carry = Math.floor(sum / 65536)
+    factor[i] = sum & 0xffff
+    carry = sum >>> 16
   }
-  const product = multiply64(seed, factor, scratchC)
+  return multiply64(seed, factor, scratchC)
+}
+
+// The generator state a block position seeds: the low 48 bits of (Mth.getSeed(x, y, z) ^ 0x5DEECE66D),
+// as three 16-bit limbs written into `state`
+function seedState (x, y, z, state) {
+  const product = seedProduct(x, y, z)
   // >> 16, then ^ 0x5DEECE66D, keeping 48 bits
   state[0] = product[1] ^ 0xe66d
   state[1] = product[2] ^ 0xdeec
@@ -132,11 +138,11 @@ function stepState (state) {
   let c0 = state[0] * 0xe66d + 0xb
   let c1 = state[0] * 0xdeec + state[1] * 0xe66d
   let c2 = state[0] * 0x0005 + state[1] * 0xdeec + state[2] * 0xe66d
-  c1 += Math.floor(c0 / 65536)
-  c0 %= 65536
+  c1 += c0 >>> 16
+  c0 &= 0xffff
   c2 += Math.floor(c1 / 65536)
-  c1 %= 65536
-  c2 %= 65536
+  c1 &= 0xffff
+  c2 &= 0xffff
   state[0] = c0
   state[1] = c1
   state[2] = c2
@@ -145,7 +151,7 @@ function stepState (state) {
 
 // BitRandomSource.nextInt(bound) on a three-limb state
 function nextIntState (state, bound) {
-  if ((bound & (bound - 1)) === 0) return Math.floor(bound * Math.floor(stepState(state) / 2) / 2147483648)
+  if ((bound & (bound - 1)) === 0) return Math.floor(bound * ((stepState(state) / 2) | 0) / 2147483648)
   let sample, modulo
   do {
     sample = Math.floor(stepState(state) / 2)
@@ -157,42 +163,60 @@ function nextIntState (state, bound) {
 const stateScratch = [0, 0, 0]
 const reseedScratch = [0, 0, 0]
 
-// chooseVariants without BigInt (the mesher's)
-function chooseVariantsFast (slots, multipart, x, y, z) {
+function pickFromState (options, from) {
+  const len = options.length
+  if (len === 1) return options[0]
+  let total = 0
+  for (let i = 0; i < len; i++) total += options[i].weight ?? 1
+  let selection = nextIntState(from, total)
+  for (let i = 0; i < len; i++) {
+    const option = options[i]
+    selection -= option.weight ?? 1
+    if (selection < 0) return option
+  }
+  return options[len - 1]
+}
+
+// Allocation-free variant selector writing into caller-provided `out` array (returns count written)
+function chooseVariantsInto (slots, multipart, x, y, z, out) {
+  const count = slots.length
   let single = true
-  for (const options of slots) {
-    if (options.length !== 1) {
+  for (let i = 0; i < count; i++) {
+    if (slots[i].length !== 1) {
       single = false
       break
     }
   }
-  if (single) return slots.map((options) => options[0])
-  const state = seedState(x, y, z, stateScratch)
-  const pick = (options, from) => {
-    if (options.length === 1) return options[0]
-    let total = 0
-    for (const option of options) total += option.weight ?? 1
-    let selection = nextIntState(from, total)
-    for (const option of options) {
-      selection -= option.weight ?? 1
-      if (selection < 0) return option
-    }
-    return options[options.length - 1]
+  if (single) {
+    for (let i = 0; i < count; i++) out[i] = slots[i][0]
+    return count
   }
-  if (!multipart) return slots.map((options) => pick(options, state))
+  const state = seedState(x, y, z, stateScratch)
+  if (!multipart) {
+    for (let i = 0; i < count; i++) out[i] = pickFromState(slots[i], state)
+    return count
+  }
   // nextLong() = ((long)next(32) << 32) + next(32); as a seed only its low 48 bits count
   const high = stepState(state)
   const low = stepState(state) | 0
   const upper = high + (low < 0 ? -1 : 0)
   const seed0 = (low >>> 0) & 0xffff
   const seed1 = (low >>> 0) >>> 16
-  const seed2 = ((upper % 65536) + 65536) % 65536
-  return slots.map((options) => {
+  const seed2 = upper & 0xffff
+  for (let i = 0; i < count; i++) {
     reseedScratch[0] = seed0 ^ 0xe66d
     reseedScratch[1] = seed1 ^ 0xdeec
     reseedScratch[2] = seed2 ^ 0x0005
-    return pick(options, reseedScratch)
-  })
+    out[i] = pickFromState(slots[i], reseedScratch)
+  }
+  return count
+}
+
+// chooseVariants without BigInt (the mesher's)
+function chooseVariantsFast (slots, multipart, x, y, z) {
+  const out = new Array(slots.length)
+  chooseVariantsInto(slots, multipart, x, y, z, out)
+  return out
 }
 
 // WeightedList.getRandomOrThrow: the option the draw falls in, by cumulative weight (a weight of 1
@@ -243,13 +267,14 @@ const MAX_VERTICAL = { small_dripleaf: 0.1 }
 function modelOffset (blockName, x, z) {
   const type = OFFSET_TYPES[blockName]
   if (!type) return null
-  const seed = positionSeed(x, 0, z)
+  const low16 = seedProduct(x, 0, z)[1]
   const horizontal = MAX_HORIZONTAL[blockName] ?? 0.25
-  const clamp = (value) => Math.min(horizontal, Math.max(-horizontal, value))
-  const dx = clamp((Number(seed & 15n) / 15 - 0.5) * 0.5)
-  const dz = clamp((Number((seed >> 8n) & 15n) / 15 - 0.5) * 0.5)
-  const dy = type === 'XYZ' ? (Number((seed >> 4n) & 15n) / 15 - 1) * (MAX_VERTICAL[blockName] ?? 0.2) : 0
+  const rawX = ((low16 & 15) / 15 - 0.5) * 0.5
+  const rawZ = (((low16 >> 8) & 15) / 15 - 0.5) * 0.5
+  const dx = rawX > horizontal ? horizontal : rawX < -horizontal ? -horizontal : rawX
+  const dz = rawZ > horizontal ? horizontal : rawZ < -horizontal ? -horizontal : rawZ
+  const dy = type === 'XYZ' ? (((low16 >> 4) & 15) / 15 - 1) * (MAX_VERTICAL[blockName] ?? 0.2) : 0
   return [dx, dy, dz]
 }
 
-module.exports = { positionSeed, javaRandom, pickWeighted, chooseVariants, chooseVariantsFast, modelOffset }
+module.exports = { positionSeed, javaRandom, pickWeighted, chooseVariants, chooseVariantsFast, chooseVariantsInto, modelOffset, OFFSET_TYPES }
