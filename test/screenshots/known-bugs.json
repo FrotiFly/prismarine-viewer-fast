@@ -1,24 +1,6 @@
 {
  "about": "Views in which the viewer is known to differ from the game, and by how much (README.md, The comparison). They may be no worse. Written by `cli.ts accept`.",
  "renderer": {
-  "dressed-animals/front": {
-   "meanDeltaE": 0.3574,
-   "badFraction": 0.004,
-   "worstPatch": 0.2411,
-   "ssim": 0.9856
-  },
-  "dressed-animals/front-large": {
-   "meanDeltaE": 0.4036,
-   "badFraction": 0.0049,
-   "worstPatch": 0.2681,
-   "ssim": 0.9847
-  },
-  "dressed-animals/ghast": {
-   "meanDeltaE": 0.3872,
-   "badFraction": 0.0044,
-   "worstPatch": 0.2056,
-   "ssim": 0.9821
-  },
   "natural/p16-in-water": {
    "meanDeltaE": 0.3704,
    "badFraction": 0.001,
@@ -45,24 +27,6 @@
   }
  },
  "page": {
-  "dressed-animals/front": {
-   "meanDeltaE": 0.3574,
-   "badFraction": 0.004,
-   "worstPatch": 0.2411,
-   "ssim": 0.9856
-  },
-  "dressed-animals/front-large": {
-   "meanDeltaE": 0.4036,
-   "badFraction": 0.0049,
-   "worstPatch": 0.2681,
-   "ssim": 0.9847
-  },
-  "dressed-animals/ghast": {
-   "meanDeltaE": 0.3872,
-   "badFraction": 0.0044,
-   "worstPatch": 0.2056,
-   "ssim": 0.9821
-  },
   "natural/p16-in-water": {
    "meanDeltaE": 0.3704,
    "badFraction": 0.001,

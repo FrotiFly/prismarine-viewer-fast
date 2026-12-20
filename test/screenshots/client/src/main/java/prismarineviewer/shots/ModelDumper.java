@@ -216,6 +216,11 @@ public final class ModelDumper {
         JsonObject blocks = new JsonObject();
         if (request.has("blocks") && request.get("blocks").getAsBoolean()) {
             dumper.blocks(blockModels, blocks);
+            file.add("signTexts", dumper.signTexts);
+            file.add("signs", dumper.signs);
+            file.add("textColours", textColours());
+            file.add("dyeColours", dyeColours());
+            file.add("bannerPatterns", dumper.bannerPatterns());
         }
         file.add("cubes", dumper.cubes);
         file.add("entities", entities);
@@ -896,6 +901,9 @@ public final class ModelDumper {
                     }
                     BlockEntityRenderState renderState = renderer.createRenderState();
                     renderer.extractRenderState(blockEntity, renderState, 1.0F, this.camera.pos, null);
+                    if (renderState instanceof net.minecraft.client.renderer.blockentity.state.SignRenderState sign) {
+                        this.signText(stateKey(id, state), sign);
+                    }
                     Capture capture = new Capture();
                     renderer.submit(renderState, new PoseStack(), capture, this.camera);
                     JsonArray layers = new JsonArray();
@@ -917,6 +925,57 @@ public final class ModelDumper {
                 }
             }
         }
+    }
+
+    /** Where signs write their text: each distinct placing once ({@code signTexts}), and each sign state's ({@code signs}). */
+    final JsonArray signTexts = new JsonArray();
+    final JsonObject signs = new JsonObject();
+    private final Map<String, Integer> knownSignTexts = new HashMap<>();
+
+    /**
+     * Where a sign's text goes (AbstractSignRenderer.submitSignText): the front's and the back's pose (column-major,
+     * in the block's own space), the height of a line and the greatest width of one, as {@code [front[16], back[16], lineHeight, maxWidth]}.
+     */
+    private void signText(String key, net.minecraft.client.renderer.blockentity.state.SignRenderState sign) {
+        JsonArray out = new JsonArray();
+        out.add(numbers(new org.joml.Matrix4f(sign.transformations.frontText().getMatrix()).get(new float[16])));
+        out.add(numbers(new org.joml.Matrix4f(sign.transformations.backText().getMatrix()).get(new float[16])));
+        out.add(sign.textLineHeight);
+        out.add(sign.maxTextLineWidth);
+        String content = GSON.toJson(out);
+        Integer index = this.knownSignTexts.get(content);
+        if (index == null) {
+            index = this.signTexts.size();
+            this.knownSignTexts.put(content, index);
+            this.signTexts.add(out);
+        }
+        this.signs.addProperty(key, index);
+    }
+
+    /** The colour each dye writes in (DyeColor.getTextColor), by its name. */
+    private static JsonObject textColours() {
+        JsonObject out = new JsonObject();
+        for (net.minecraft.world.item.DyeColor dye : net.minecraft.world.item.DyeColor.values()) {
+            out.addProperty(dye.getSerializedName(), dye.getTextColor() & 0xFFFFFF);
+        }
+        return out;
+    }
+
+    /** The colour each dye tints a picture with (DyeColor.getTextureDiffuseColor: banner patterns), by its name. */
+    private static JsonObject dyeColours() {
+        JsonObject out = new JsonObject();
+        for (net.minecraft.world.item.DyeColor dye : net.minecraft.world.item.DyeColor.values()) {
+            out.addProperty(dye.getSerializedName(), dye.getTextureDiffuseColor() & 0xFFFFFF);
+        }
+        return out;
+    }
+
+    /** Each banner pattern's picture (Sheets.getBannerSprite: entity/banner/ and its asset), by its id: {@code { "minecraft:stripe_top": "stripe_top" }}. */
+    private JsonObject bannerPatterns() {
+        JsonObject out = new JsonObject();
+        var registry = this.level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BANNER_PATTERN);
+        registry.keySet().stream().sorted().forEach(id -> out.addProperty(id.toString(), registry.getValue(id).assetId().getPath()));
+        return out;
     }
 
     /** Items whose model has more quads than this are sprites (item/generated): the viewer builds those from the picture. */

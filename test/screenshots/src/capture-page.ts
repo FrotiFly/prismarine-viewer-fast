@@ -98,9 +98,13 @@ function freePort(): Promise<number> {
   });
 }
 
-/** What a view holds still, for the page's setEnvironment. The rest of what that is given is the server's. */
-function heldBy(view: View, manifest: Manifest): Record<string, unknown> {
+/**
+ * What a view holds still, for the page's setEnvironment. The rest of what that is given is the server's.
+ * `age`: the world's age its reference was taken at, where that was kept.
+ */
+function heldBy(view: View, manifest: Manifest, age?: number): Record<string, unknown> {
   return {
+    ...(age === undefined ? {} : { gameTime: age }),
     animationTicks: manifest.viewer.animationTicks,
     hold: view.hold ?? null,
     nameTags: view.hold?.names === true,
@@ -142,13 +146,13 @@ export async function openPageCamera(port: number, manifest: Manifest, size: { w
 
   return {
     moved: () => Promise.resolve(),
-    async shoot(view: View): Promise<ViewerShot> {
+    async shoot(view: View, _gameTime: number, age?: number): Promise<ViewerShot> {
       const started = performance.now();
       await arrive(bot, view);
       // (mineflayer says nothing of being moved by the server; the time it does)
       bot.emit("move", bot.entity.position);
       (bot as unknown as { emit(event: string): void }).emit("time");
-      await page.evaluate(`holdStill(${JSON.stringify(heldBy(view, manifest))}, ${gameCameraY(view)} - ${bot.entity.position.y})`);
+      await page.evaluate(`holdStill(${JSON.stringify(heldBy(view, manifest, age))}, ${gameCameraY(view)} - ${bot.entity.position.y})`);
       const near = JSON.stringify([Math.floor(view.x / 16), Math.floor(view.z / 16)]);
       await page.waitForFunction(
         `(() => {

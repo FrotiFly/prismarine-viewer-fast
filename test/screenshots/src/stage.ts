@@ -151,8 +151,14 @@ export class Stage {
     await sleep(WEATHER_SETTLE_MS);
     await this.session.command("tick freeze");
     this.weather = weather;
+    this.gameTime = await this.queryGameTime();
+  }
+
+  /** The world's age in ticks now, as the server has it. */
+  async queryGameTime(): Promise<number> {
     const answer = await this.session.command("time query gametime");
-    this.gameTime = Number(/(\d+)\s*$/.exec(answer.trim())?.[1] ?? 0);
+    // ("The game time is 167 tick(s)")
+    return Number(/(\d+)/.exec(answer)?.[1] ?? 0);
   }
 }
 

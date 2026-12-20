@@ -159,7 +159,9 @@ const pets: Scene = {
     builder.fill([-8, -1, -6], [8, -1, 8], "smooth_stone");
     const owned = "Owner:[I;1,2,3,4]";
     builder.summon("wolf", [-4.5, 0, 0.5], 170, `${owned},Sitting:1b,CollarColor:11b`);
-    builder.summon("wolf", [-2, 0, 0.5], 200, owned);
+    builder.summon("wolf", [-2, 0, 0.5], 200, `${owned},variant:"minecraft:ashen"`);
+    // (a pig whose variant comes after "saddled" in the file's order)
+    builder.summon("pig", [-1, 0, 3.5], 150, 'variant:"minecraft:warm"');
     builder.summon("cat", [0.5, 0, 0.5], 160, `${owned},Sitting:1b,variant:"minecraft:tabby"`);
     builder.summon("cat", [3, 0, 0.5], 190, `${owned},variant:"minecraft:tabby"`);
     builder.summon("parrot", [5.5, 0, 0.5], 180, `${owned},Sitting:1b,Variant:0`);
@@ -169,4 +171,53 @@ const pets: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets];
+/** Signs that say something: standing, on a wall, hanging; dyed, glowing (in colour and in black), styled, cut short, and on the back. */
+const signs: Scene = {
+  name: "signs",
+  tags: ["block-entities", "signs", ...LATE],
+  build(builder) {
+    builder.fill([-10, -1, -6], [10, -1, 6], "smooth_stone");
+    const side = (messages: string[], extra = ""): string => `{messages:[${messages.join(",")}]${extra}}`;
+    const plain = (...lines: string[]): string[] => lines.map((line) => JSON.stringify(line));
+    builder.set([-6, 0, 0], `oak_sign[rotation=8]{front_text:${side(plain("Hello", "world!", "", "four"))}}`);
+    builder.set([-4, 0, 0], `spruce_sign[rotation=8]{front_text:${side(plain("Glowing", "red", "", ""), ',color:"red",has_glowing_text:1b')}}`);
+    builder.set([-2, 0, 0], `birch_wall_sign[facing=north]{front_text:${side(plain("Black", "and", "glowing", ""), ",has_glowing_text:1b")}}`);
+    builder.set([-2, 0, 1], "stone");
+    builder.set([0, 1, 0], `oak_hanging_sign[rotation=8,attached=false]{front_text:${side(plain("Hanging", "", "blue", ""), ',color:"blue"')}}`);
+    builder.set([0, 2, 0], "oak_planks");
+    builder.set([2, 0, 0], `dark_oak_sign[rotation=8]{front_text:${side(['{text:"Bold",bold:1b}', '{text:"Gold, slanted",italic:1b,color:"gold"}', '{text:"A line far too long to fit"}', '{text:"under",underlined:1b,color:"dark_green"}'])}}`);
+    builder.set([4, 0, 0], `acacia_sign[rotation=0]{front_text:${side(plain("Front", "", "", ""))},back_text:${side(plain("", "The back", "", ""), ',color:"white"')}}`);
+    builder.set([6, 0, 0], `cherry_sign[rotation=10]{front_text:${side(plain("Turned", "a little", "", ""), ',color:"lime",has_glowing_text:1b')}}`);
+    builder.view("front", [0, 1.5, -6], [0, 0.8, 0.5]);
+    builder.view("near-glowing", [-3, 1.2, -2.2], [-3, 0.8, 0.5]);
+    builder.view("near-styled", [2.5, 1.2, -2.0], [2.5, 0.8, 0.5]);
+    builder.view("near-hanging", [0.5, 1.6, -1.8], [0.5, 1.2, 0.5]);
+    builder.view("near-back", [4.5, 1.2, -2.0], [4.5, 0.8, 0.5]);
+    // (past 16 blocks the outline round glowing text in colour is gone; round black text it stays)
+    builder.view("far", [-3, 2.4, -19], [-3, 0.8, 0.5]);
+    builder.view("night", [-1, 1.4, -4], [-1, 0.8, 0.5], { time: 18000 });
+  },
+};
+
+/** Banners with patterns: standing, on a wall, turned, in many layers. */
+const banners: Scene = {
+  name: "banners",
+  tags: ["block-entities", "banners", ...LATE],
+  build(builder) {
+    builder.fill([-8, -1, -6], [8, -1, 6], "smooth_stone");
+    const patterns = (...layers: [string, string][]): string => `{patterns:[${layers.map(([pattern, color]) => `{pattern:"minecraft:${pattern}",color:"${color}"}`).join(",")}]}`;
+    builder.set([-4, 0, 0], `white_banner[rotation=8]${patterns(["stripe_top", "red"], ["creeper", "black"])}`);
+    builder.set([-2, 0, 0], `black_banner[rotation=8]${patterns(["gradient", "white"], ["border", "yellow"], ["flower", "red"])}`);
+    builder.set([0, 1, 0], `blue_wall_banner[facing=north]${patterns(["cross", "white"], ["circle", "red"])}`);
+    builder.fill([0, 0, 1], [0, 2, 1], "stone");
+    builder.set([2, 0, 0], `red_banner[rotation=6]${patterns(["half_horizontal", "yellow"], ["skull", "black"], ["bricks", "gray"])}`);
+    builder.set([4, 0, 0], `lime_banner[rotation=8]${patterns(["rhombus", "purple"], ["triangles_bottom", "cyan"], ["triangles_top", "cyan"], ["mojang", "white"], ["globe", "orange"], ["piglin", "pink"])}`);
+    builder.view("front", [0, 1.6, -6], [0, 1, 0.5]);
+    builder.view("near", [-3, 1.4, -2.6], [-3, 1.2, 0.5]);
+    builder.view("near-right", [3, 1.4, -2.6], [3, 1.2, 0.5]);
+    builder.view("behind", [-1, 1.6, 5], [-1, 1, 0]);
+    builder.view("night", [0, 1.6, -5], [0, 1, 0.5], { time: 18000 });
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners];

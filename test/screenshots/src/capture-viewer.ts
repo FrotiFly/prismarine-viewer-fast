@@ -15,6 +15,7 @@ import { EventBatcher, forwardingEmitter, FrameRequests, type RendererReply, typ
 import { joinActors, type Joined } from "./actors.js";
 import { ENTITY_RANGE, projectOf, viewFile, type Manifest, type View } from "./manifest.js";
 import { GAME_DATA, GAME_MODELS, VIEWER_DIR } from "./paths.js";
+import { readReferenceMeta } from "./capture-client.js";
 import { openSession, sleep, type Session } from "./session.js";
 import { captureOrder, EYE_HEIGHT, gameCameraY, NATURAL_LOBBY, Stage } from "./stage.js";
 
@@ -44,6 +45,8 @@ type TestFrameRequest = Extract<RendererRequest, { type: "frame" }> & { fov: num
 export interface FrameOptions {
   waitForChunks?: boolean;
   format?: "png" | "jpeg";
+  /** The world's age its reference was taken at, where it was kept: what sways or drifts by it is as it was then. */
+  age?: number | undefined;
 }
 
 /** One picture from the viewer. */
@@ -62,8 +65,11 @@ export type OpenCamera = (port: number, manifest: Manifest, size: { width: numbe
 /** A viewer attached to a bot, drawing views on request. */
 export interface ViewerCamera {
   bot: Bot;
-  /** Draw a view the bot has been put at (`Stage.show`). `gameTime` is the world's age in ticks. */
-  shoot(view: View, gameTime: number): Promise<ViewerShot>;
+  /**
+   * Draw a view the bot has been put at (`Stage.show`). `gameTime` is the world's age in ticks; `age`, where
+   * known, the age its reference was taken at, which the viewer is then given instead.
+   */
+  shoot(view: View, gameTime: number, age?: number): Promise<ViewerShot>;
   /** One frame of a view as the renderer gives it now (`png` holds the picture in the format asked for). */
   frame(view: View, gameTime: number, options?: FrameOptions): Promise<{ png: Buffer; renderMs: number; pending: number }>;
   /** Tell the renderer where the bot is now (loads and unloads columns), as a camera does before a frame. */
@@ -246,8 +252,9 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
         ticks: view.time,
         rain: (bot as Bot & { rainState?: number }).rainState ?? (bot.isRaining ? 1 : 0),
         thunder: bot.thunderState,
-        // (the world's age as the server has told it, which is what the game's client goes by)
-        gameTime: Number((bot.time as unknown as { bigAge?: bigint }).bigAge ?? gameTime),
+        // (the world's age as the server has told it, which is what the game's client goes by; or the age the
+        // reference was taken at, where that was kept: this server's world has not lived the same ticks)
+        gameTime: options.age ?? Number((bot.time as unknown as { bigAge?: bigint }).bigAge ?? gameTime),
         ...(moon === undefined ? {} : { moonPhase: environment.moonPhaseAt(moon, gameTime) }),
         clouds: view.clouds !== undefined || manifest.viewer.clouds,
         animationTicks: manifest.viewer.animationTicks,
@@ -273,7 +280,7 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
     async moved(): Promise<void> {
       await worldView.updatePosition(bot.entity.position);
     },
-    async shoot(view: View, gameTime: number): Promise<ViewerShot> {
+    async shoot(view: View, gameTime: number, age?: number): Promise<ViewerShot> {
       await arrive(bot, view);
       const rain = (bot as Bot & { rainState?: number }).rainState ?? 0;
       if (Math.abs(rain - (view.weather === "clear" ? 0 : 1)) > 0.02) {
@@ -282,10 +289,10 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
       await worldView.updatePosition(bot.entity.position);
       // Entities and light for the new place arrive just after its chunks.
       await sleep(150);
-      let last = await frame(view, gameTime);
+      let last = await frame(view, gameTime, { age });
       for (let count = 2; count <= MAX_SETTLE_FRAMES; count++) {
         await sleep(120);
-        const next = await frame(view, gameTime);
+        const next = await frame(view, gameTime, { age });
         if (next.png.equals(last.png) && next.pending === 0) {
           return { png: next.png, renderMs: next.renderMs, frames: count };
         }
@@ -326,6 +333,7 @@ async function captureViewerIn(project: "scenes" | "natural", manifest: Manifest
   let joined: Joined | null = null;
   // (the scene's players stand in the scene world only)
   const actors = project === "scenes" ? manifest.actors : [];
+  const references = readReferenceMeta(manifest.mcVersion);
   try {
     const stage = new Stage(session, manifest, VIEWER_PLAYER, project === "scenes" ? manifest.lobby : NATURAL_LOBBY);
     await stage.freeze();
@@ -344,7 +352,7 @@ async function captureViewerIn(project: "scenes" | "natural", manifest: Manifest
             await camera.moved();
             await joined.act(view.scene, (command) => session.command(command));
           }
-          const shot = await camera.shoot(view, stage.gameTime);
+          const shot = await camera.shoot(view, stage.gameTime, references.views[view.id]?.gameTime);
           writeFileSync(join(outDir, viewFile(view.id)), shot.png);
           stats[view.id] = { renderMs: shot.renderMs, frames: shot.frames };
           if ((index + 1) % 25 === 0 || index + 1 === ordered.length) {

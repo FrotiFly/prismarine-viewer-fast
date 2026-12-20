@@ -40,6 +40,8 @@ interface Done {
   waitedMs?: number;
   /** (kept with the reference, not sent by the mod) The build of the scene world it was taken of (`builtAt`). */
   world?: string;
+  /** (kept with the reference, not sent by the mod) The world's age in ticks when it was taken (banners sway by it, clouds drift). */
+  gameTime?: number;
 }
 
 /** What is kept beside the reference pictures: how they were taken. */
@@ -219,6 +221,7 @@ async function captureReferencesIn(project: "scenes" | "natural", manifest: Mani
       if (ordered[index - 1]?.scene !== view.scene) {
         await joined.act(view.scene, (command) => session.command(command));
       }
+      const gameTime = await stage.queryGameTime();
       const out = join(CLIENT_SHOTS, viewFile(view.id));
       request({ id: view.id, out, width: view.width, height: view.height, x: view.x, y: view.y, z: view.z, yaw: view.yaw, pitch: view.pitch, chunkRadius: 5, smooth: view.smooth, entities: view.entities, clouds: view.clouds ?? "off", ...(view.hold === undefined ? {} : { hold: view.hold }) });
       const done = await awaitFile<Done>("done.json", SHOT_TIMEOUT_MS, client);
@@ -231,7 +234,7 @@ async function captureReferencesIn(project: "scenes" | "natural", manifest: Mani
       copyFileSync(out, join(REFERENCES, viewFile(view.id)));
       rmSync(out, { force: true });
       const build = project === "scenes" ? worldBuild() : undefined;
-      meta.views[view.id] = build === undefined ? done : { ...done, world: build };
+      meta.views[view.id] = build === undefined ? { ...done, gameTime } : { ...done, world: build, gameTime };
       if ((index + 1) % 25 === 0 || index + 1 === ordered.length) {
         console.log(`reference ${index + 1}/${ordered.length} (${view.id}, ${done.waitedMs} ms)`);
       }
