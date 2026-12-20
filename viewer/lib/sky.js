@@ -71,6 +71,76 @@ function flatCloudGeometry (cells, cellX, cellZ, range = CLOUD_RANGE) {
   return geometry
 }
 
+// CloudRenderer's Fancy clouds: each cell a box 12 by 4 by 12 (CellSize), its faces in rendertype_clouds.vsh's
+// corners and order, shaded by their direction (faceColors: down 0.7, up 1, north and south 0.8, west and
+// east 0.9). Directions as Direction.get3DDataValue numbers them: down, up, north, south, west, east.
+const CLOUD_HEIGHT = 4
+const FACE_SHADES = [0.7, 1, 0.8, 0.8, 0.9, 0.9]
+const FACE_CORNERS = [
+  [[1, 0, 0], [1, 0, 1], [0, 0, 1], [0, 0, 0]],
+  [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]],
+  [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]],
+  [[1, 0, 1], [1, 1, 1], [0, 1, 1], [0, 0, 1]],
+  [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]],
+  [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]]
+]
+const [DOWN, UP, NORTH, SOUTH, WEST, EAST] = [0, 1, 2, 3, 4, 5]
+
+// Where the camera is to the layer (CloudRenderer.RelativeCameraPos): 'above', 'below' or 'inside', for a
+// layer whose bottom is `bottom` blocks above the camera
+function cloudSide (bottom) {
+  return bottom + CLOUD_HEIGHT < 0 ? 'above' : bottom > 0 ? 'below' : 'inside'
+}
+
+/**
+ * The Fancy cloud layer around a cell (CloudRenderer.buildMesh with buildExtrudedCell), as `side` of it the
+ * camera is: the cells ring by ring out from the camera's (so near faces come first and hide those behind),
+ * each with its top unless the camera is below and its bottom unless above, a side only where the next cell
+ * is empty and only facing the camera's cell, and the cells about the camera with their faces inside too.
+ * Positions in blocks from the corner of the camera's cell, and a shade for each corner.
+ */
+function fancyCloudGeometry (cells, cellX, cellZ, side, range = CLOUD_RANGE) {
+  const radius = Math.ceil(range * 16 / CLOUD_CELL)
+  const { width, height, filled } = cells
+  const empty = (column, row) => !filled[((column % width) + width) % width + (((row % height) + height) % height) * width]
+  const positions = []
+  const shades = []
+  const face = (x, z, direction, inside) => {
+    const corners = FACE_CORNERS[direction]
+    for (const corner of [0, 1, 2, 0, 2, 3]) {
+      const [cx, cy, cz] = corners[inside ? 3 - corner : corner]
+      positions.push((cx + x) * CLOUD_CELL, cy * CLOUD_HEIGHT, (cz + z) * CLOUD_CELL)
+      shades.push(FACE_SHADES[direction])
+    }
+  }
+  const cell = (x, z) => {
+    const column = cellX + x
+    const row = cellZ + z
+    if (empty(column, row)) return
+    if (side !== 'below') face(x, z, UP, false)
+    if (side !== 'above') face(x, z, DOWN, false)
+    // (the game wraps the picture's x by its height too: clouds.png is square)
+    const wrapX = (value) => ((value % height) + height) % height
+    if (empty(column, row - 1) && z > 0) face(x, z, NORTH, false)
+    if (empty(column, row + 1) && z < 0) face(x, z, SOUTH, false)
+    if (empty(wrapX(column - 1), row) && x > 0) face(x, z, WEST, false)
+    if (empty(wrapX(column + 1), row) && x < 0) face(x, z, EAST, false)
+    if (Math.abs(x) <= 1 && Math.abs(z) <= 1) for (let direction = 0; direction < 6; direction++) face(x, z, direction, true)
+  }
+  for (let ring = 0; ring <= 2 * radius; ring++) {
+    for (let x = -ring; x <= ring; x++) {
+      const z = ring - Math.abs(x)
+      if (z < 0 || z > radius || x * x + z * z > radius * radius) continue
+      if (z !== 0) cell(x, -z)
+      cell(x, z)
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('shade', new THREE.Float32BufferAttribute(shades, 1))
+  return geometry
+}
+
 // rendertype_clouds: the layer's colour (visual/cloud_color, its alpha included) times the top face's
 // 1.0, as Fast clouds have it, its alpha falling linearly to nothing at the cloud fog's end (linear_fog_value
 // on the distance from the eye, fog_spherical_distance)
@@ -87,6 +157,25 @@ uniform vec4 mcCloudColor;
 varying float vFade;
 void main () {
   gl_FragColor = vec4(mcCloudColor.rgb, mcCloudColor.a * vFade);
+}`
+// (Fancy: each corner's shade times the layer's colour)
+const FANCY_CLOUD_VERTEX = `
+attribute float shade;
+uniform float mcCloudEnd;
+varying float vFade;
+varying float vShade;
+void main () {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vFade = 1.0 - clamp(length(world.xyz - cameraPosition) / mcCloudEnd, 0.0, 1.0);
+  vShade = shade;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`
+const FANCY_CLOUD_FRAGMENT = `
+uniform vec4 mcCloudColor;
+varying float vFade;
+varying float vShade;
+void main () {
+  gl_FragColor = vec4(mcCloudColor.rgb * vShade, mcCloudColor.a * vFade);
 }`
 
 // java.util.Random (the game's LegacyRandomSource), to put the stars where the game puts them
@@ -280,6 +369,14 @@ class Sky {
       side: THREE.DoubleSide,
       depthWrite: false
     })
+    // (Fancy clouds: back faces culled, depth written, as RenderPipelines.CLOUDS has them)
+    this.fancyCloudMaterial = new THREE.ShaderMaterial({
+      uniforms: this.cloudMaterial.uniforms,
+      vertexShader: FANCY_CLOUD_VERTEX,
+      fragmentShader: FANCY_CLOUD_FRAGMENT,
+      transparent: true,
+      side: THREE.FrontSide
+    })
     this.cloudCells = null
     this.cloudCell = null
     this.clouds = new THREE.Mesh(new THREE.BufferGeometry(), this.cloudMaterial)
@@ -385,19 +482,23 @@ class Sky {
     this.updateClouds(camera, env, clouds, gameTime)
   }
 
-  // LevelRenderer: clouds where the cloud colour is not wholly clear (the nether's and the end's are)
+  // LevelRenderer: clouds where the cloud colour is not wholly clear (the nether's and the end's are).
+  // `clouds`: 'fancy', 'fast' (or true), or false for none
   updateClouds (camera, env, clouds, gameTime) {
     this.clouds.visible = false
     if (this.cloudCells && clouds && (env.cloudAlpha ?? 0.8) > 0) {
       this.clouds.visible = true
-      // the layer is fixed to the world and drifts west to east; its squares are laid out again only when
-      // the camera passes into another cell, as the game's are
+      const fancy = clouds === 'fancy'
+      // the layer is fixed to the world and drifts west to east; its faces are laid out again only when
+      // the camera passes into another cell, or above, into or below Fancy clouds, as the game's are
       const place = cloudPlacement(this.cloudCells, camera.position.x, camera.position.z, gameTime)
-      const cell = `${place.cellX},${place.cellZ}`
+      const side = fancy ? cloudSide(env.cloudHeight - camera.position.y) : 'flat'
+      const cell = `${place.cellX},${place.cellZ},${side}`
       if (cell !== this.cloudCell) {
         this.cloudCell = cell
         this.clouds.geometry.dispose()
-        this.clouds.geometry = flatCloudGeometry(this.cloudCells, place.cellX, place.cellZ)
+        this.clouds.geometry = fancy ? fancyCloudGeometry(this.cloudCells, place.cellX, place.cellZ, side) : flatCloudGeometry(this.cloudCells, place.cellX, place.cellZ)
+        this.clouds.material = fancy ? this.fancyCloudMaterial : this.cloudMaterial
       }
       this.clouds.position.set(camera.position.x - place.xInCell, env.cloudHeight, camera.position.z - place.zInCell)
       const color = env.cloudColor
@@ -406,4 +507,4 @@ class Sky {
   }
 }
 
-module.exports = { Sky, starPositions, celestialDirection, javaRandom, sunriseMatrix, cloudCells, cloudPlacement, flatCloudGeometry }
+module.exports = { Sky, starPositions, celestialDirection, javaRandom, sunriseMatrix, cloudCells, cloudPlacement, flatCloudGeometry, fancyCloudGeometry, cloudSide }

@@ -266,7 +266,8 @@ whether the day's timeline applies at all (only in the overworld). `moonPhase` i
 `viewer/lib/environment.js` gives it from `timeline/moon.json`) and `gameTime` the world's age in ticks, which
 moves the clouds and the rain. Without a timeline the scene stays at constant daylight. `fogDistance` is the
 render distance in blocks. More options, for matching a particular client: `flat` (a superflat world),
-`waterVision` (0..1, how far the eyes have adapted under water), `smoothLighting: false`, `clouds: false`,
+`waterVision` (0..1, how far the eyes have adapted under water), `smoothLighting: false`, `clouds` (`'fast'`, the
+default, `'fancy'` or `false`),
 `nameTags: false`, `hold` (with `animationTicks`: the moment of their animations everything is held at, such as
 `{ attack: 0.4, hurt: true, age: 20, walk: [2, 1], lid: 0.5 }`; `test/screenshots/src/manifest.ts` lists them), `animationTicks` and `weatherTicks` (hold animated textures, and the rain, at a tick).
 `effects` are what the camera's player is under, as the game draws them: `{ nightVision, blindness, darkness }`,
@@ -300,9 +301,10 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
 - **Fog and sky.** The game's two fog ramps (`fog.glsl`) with the fog colour of `FogRenderer`, under
   water too; the sky as `SkyRenderer` draws it (the sky colour overhead fading into the fog colour, the
   sunrise glow, the dark half below the horizon), sun, moon (eight phases), the 1500 stars, the cloud
-  layer as `CloudRenderer` draws Fast clouds (a square for each cell of clouds.png out to the cloud range,
-  placed and drifting as the game's, its colour from the timeline interpolated channel by channel as every
-  colour track is, fading out with distance).
+  layer as `CloudRenderer` draws it, Fast (a square for each cell of clouds.png out to the cloud range) or
+  Fancy (a box for each, shaded by the way each face points, with faces inside around the camera), placed
+  and drifting as the game's, its colour from the timeline interpolated channel by channel as every colour
+  track is, fading out with distance).
 - **Biomes.** Grass, leaves, water and sky in each biome's colours, the swamp's grass by its noise.
 - **Fluids** as `FluidRenderer` draws them: no face against the same fluid or a solid block, corners
   sloped by their neighbours, the still texture on a resting surface and the flowing one turned the way
@@ -346,10 +348,10 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   in its material's pictures, dyed leather, trims, elytra; heads and blocks on the head; items in either hand
   in the game's pose for it, at the stage of being used they are at (a bow drawn, a crossbow loaded). A mob
   about to strike has its arms up. The web viewer shows the bot itself that way too.
-- **The glint of enchanted things** on worn armour and wings, and on sprite items held, dropped and framed:
-  the game's glint picture added over them (`RenderTypes` `armorEntityGlint` and `glint`), moved as
-  `TextureTransform` moves it (over an item's place in the game's atlas, which the models file gives), held
-  still in a still picture. Enchanted items glint, and so do those the server says glint and those that do by
+- **The glint of enchanted things** on worn armour and wings, and on items held, dropped and framed (sprites,
+  blocks, shields, tridents): the game's glint picture added over them (`RenderTypes` `armorEntityGlint`,
+  `glint` and `entityGlint`), moved as `TextureTransform` moves it (over a picture's place in the game's
+  atlas where it is drawn from one, which the models file gives), held still in a still picture. Enchanted items glint, and so do those the server says glint and those that do by
   nature (an enchanted book).
 - **Strikes, hurt and death** (`viewer/lib/living.js`, the client's own clocks): the arm swings for six ticks
   (a spear's thrust for its own time), what is hurt is red for ten (`OverlayTexture`; its armour is not), and
@@ -387,15 +389,14 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
 Players without skin data wear the game's default skin for their UUID (`DefaultPlayerSkin`), at the game's
 15/16 scale, their heads nodding with their pitch.
 
-Known to differ from the game: the glint of block items, shields and tridents; a glider turned to where it
-flies rather than where it looks, a cape's flutter, a spear's charge; the haste or fatigue of a swing;
-characters the game takes from GNU Unifont (written in a font of the machine's); what a block entity's own
-data adds besides a sign's text and a banner's patterns (the patterns on shields, banner patterns as worlds
-before 1.20.5 kept them, the skin on a player's head, the items on a campfire), thunder flashes and lightning,
-particles (rain splashes among them), mipmaps (the game's default has them; the comparison is made without),
-the weighted blend of smooth light on faces that cover part of a block's side, Fancy clouds (the viewer's are
-Fast, one flat layer), and the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light
-arrays in the wrong byte order; the viewer detects and corrects that.
+Known to differ from the game: a glider turned to where it flies rather than where it looks, a cape's flutter,
+a spear's charge; the haste or fatigue of a swing; characters the game takes from GNU Unifont (written in a
+font of the machine's); what a block entity's own data adds besides a sign's text and a banner's patterns (the
+patterns on shields, banner patterns as worlds before 1.20.5 kept them, the skin on a player's head, the items
+on a campfire), thunder flashes and lightning, particles (rain splashes among them), mipmaps (the game's
+default has them; the comparison is made without), the weighted blend of smooth light on faces that cover part
+of a block's side, and the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays
+in the wrong byte order; the viewer detects and corrects that.
 
 ## Rendering beside a bot without slowing it
 

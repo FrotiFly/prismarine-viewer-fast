@@ -108,4 +108,35 @@ describe('the Fast cloud layer (CloudRenderer)', () => {
     // two chunks, three cells: (1, 0) again three cells west (9 <= 9), and (2, 3) both ways
     expect(squares(2)).toEqual([[-36, 0], [-24, -12], [12, 0], [24, -12]].sort())
   })
+
+  test('Fancy: a box for a cell, its top or bottom as the camera is, open sides only towards the camera, faces inside near it', () => {
+    const { fancyCloudGeometry, cloudSide } = require('../viewer/lib/sky')
+    // the faces of the cell (1, 0), one cell east of the camera's: [direction by its shade and normal]
+    const faces = (side) => {
+      const geometry = fancyCloudGeometry(cells, 0, 0, side, 1)
+      const position = geometry.getAttribute('position')
+      const shade = geometry.getAttribute('shade')
+      const found = []
+      for (let i = 0; i < position.count; i += 6) {
+        const corner = (k) => [position.getX(i + k), position.getY(i + k), position.getZ(i + k)]
+        const [a, b, c] = [corner(0), corner(1), corner(2)]
+        const u = a.map((v, k) => b[k] - v)
+        const w = a.map((v, k) => c[k] - v)
+        const normal = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]].map(Math.sign)
+        found.push(`${Math.round(shade.getX(i) * 100) / 100} ${normal.join(',')}`)
+      }
+      return found
+    }
+    expect(cloudSide(10)).toBe('below')
+    expect(cloudSide(-2)).toBe('inside')
+    expect(cloudSide(-5)).toBe('above')
+    // below: the bottom (0.7) facing down, no top; the west side (0.9) towards the camera, as the cell west
+    // is empty; no east side away from it; and, the camera's neighbour, all six faces again inside
+    const below = faces('below')
+    expect(below.slice(0, 2)).toEqual(['0.7 0,-1,0', '0.9 -1,0,0'])
+    expect(below.slice(2)).toHaveLength(6)
+    expect(below.slice(2).map((face) => face.split(' ')[0])).toEqual(['0.7', '1', '0.8', '0.8', '0.9', '0.9'])
+    expect(faces('above').slice(0, 2)).toEqual(['1 0,1,0', '0.9 -1,0,0'])
+    expect(faces('inside').slice(0, 3)).toEqual(['1 0,1,0', '0.7 0,-1,0', '0.9 -1,0,0'])
+  })
 })

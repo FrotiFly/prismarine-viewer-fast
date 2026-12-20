@@ -71,7 +71,8 @@ class Viewer {
   // time of day, `rain` and `thunder` the 0..1 levels the server reports. `fogDistance` is the render
   // distance in blocks: the fog is the game's for that render distance (without it there is none).
   // `moonPhase` is a phase name (see moonPhaseAt) and `gameTime` the world's age in ticks (cloud drift).
-  // `clouds: false` leaves the cloud layer out (the game's Clouds: Off); `animationTicks` holds animated
+  // `clouds`: 'fast' (or true, the default) or 'fancy' as the game's Clouds option draws them, false for
+  // none (Off); `animationTicks` holds animated
   // textures at that tick instead of running them on the clock (0: their first frame).
   // `flat`: the world is superflat (its fog does not darken towards the bottom of the world);
   // `waterVision`: 0..1, how far the eyes have adapted under water (the game takes 30 s to reach 1);
@@ -89,6 +90,8 @@ class Viewer {
     this.environment = env
     // Options.updateEntityViewScale: render distance over 8 chunks, between 1 and 2.5 (Entity Distance at 100%)
     if (fogDistance) this.entities.viewScale = Math.min(2.5, Math.max(1, fogDistance / 16 / 8))
+    // (the game draws no section further above or below the camera's than the render distance)
+    this.world.setVerticalRange?.(fogDistance ? Math.round(fogDistance / 16) : undefined)
     const fogEffects = { nightVision: env.nightVision, blindness: effects.blindness, darkness: env.darkness }
     this.fogSettings = fogDistance ? { renderDistance: fogDistance / 16, flat, waterVision, minY: this.world.minY, effects: fogEffects } : null
     this.world.setEnvironment(env)

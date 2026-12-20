@@ -303,12 +303,26 @@ class WorldRenderer {
     for (const worker of this.workers) worker.postMessage({ type: 'hideUnseen', value: hide })
   }
 
+  // How many sections above and below the camera's are drawn (SectionOcclusionGraph.getRelativeFrom: no
+  // further than the render distance, in chunks, up or down); undefined for all
+  setVerticalRange (sections) {
+    if (sections === this.verticalRange) return
+    this.verticalRange = sections
+    this.sightChanged = true
+  }
+
   updateSight (point) {
-    if (!this.hideUnseen) return
+    const range = this.verticalRange
+    if (!this.hideUnseen && range === undefined) return
     const at = [point.x, point.y, point.z].map(v => Math.floor(v / 16))
     if (!this.sightChanged && this.sightFrom && at.every((v, i) => v === this.sightFrom[i])) return
     this.sightFrom = at
     this.sightChanged = false
+    const near = (key) => range === undefined || Math.abs(Number(key.split(',')[1]) / 16 - at[1]) <= range
+    if (!this.hideUnseen) {
+      for (const [key, mesh] of Object.entries(this.sectionMeshs)) mesh.visible = near(key)
+      return
+    }
     const columns = Object.keys(this.loadedChunks).map(key => key.split(',').map(v => Number(v) / 16))
     // a box of all that is loaded, with a layer of open space around it, in which the camera may be
     const low = [Infinity, Math.floor(this.minY / 16) - 1, Infinity]
@@ -323,7 +337,7 @@ class WorldRenderer {
     const meshes = Object.entries(this.sectionMeshs)
     // (from outside the box anything might be seen; and a box of columns far apart is not worth the walk)
     if (columns.length === 0 || at.some((v, i) => v < low[i] || v > high[i]) || size[0] * size[1] * size[2] > 200000) {
-      for (const [, mesh] of meshes) mesh.visible = true
+      for (const [key, mesh] of meshes) mesh.visible = near(key)
       this.setPlugs([], low)
       return
     }
@@ -334,7 +348,7 @@ class WorldRenderer {
     const open = new Uint8Array(size[0] * size[1] * size[2] * 6).fill(ALL_OPEN)
     for (const [key, sides] of this.openSections) open.set(sides, index(key) * 6)
     const visible = sectionsInSight(open, ...size, at[0] - low[0], at[1] - low[1], at[2] - low[2])
-    for (const [key, mesh] of meshes) mesh.visible = visible[index(key)] === 1
+    for (const [key, mesh] of meshes) mesh.visible = visible[index(key)] === 1 && near(key)
     this.setPlugs(plugs(visible, ...size), low)
   }
 

@@ -225,3 +225,20 @@ describe('WorldRenderer with a delayed world bounds load', () => {
     expect(Math.max(...ys)).toBe(304)
   })
 })
+
+describe('how far up and down sections are drawn', () => {
+  test('no further above or below the camera\'s section than the render distance, as the game draws them', () => {
+    const renderer = new WorldRenderer(new THREE.Scene(), 1)
+    for (const y of [-64, 0, 96, 112, 192]) renderer.sectionMeshs[`0,${y},0`] = new THREE.Object3D()
+    const shown = () => Object.entries(renderer.sectionMeshs).filter(([, mesh]) => mesh.visible).map(([key]) => Number(key.split(',')[1]))
+    // (without a render distance, all)
+    renderer.updateSight(new THREE.Vector3(0, 200, 0))
+    expect(shown()).toEqual([-64, 0, 96, 112, 192])
+    // six sections from the camera's, the 12th (192..207): from the 6th up
+    renderer.setVerticalRange(6)
+    renderer.updateSight(new THREE.Vector3(0, 200, 0))
+    expect(shown()).toEqual([96, 112, 192])
+    renderer.updateSight(new THREE.Vector3(0, 10, 0))
+    expect(shown()).toEqual([-64, 0, 96])
+  })
+})
