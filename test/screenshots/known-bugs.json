@@ -7,6 +7,12 @@
    "worstPatch": 0.2089,
    "ssim": 0.9978
   },
+  "riding/near-right": {
+   "meanDeltaE": 0.2008,
+   "badFraction": 0.0024,
+   "worstPatch": 0.29,
+   "ssim": 0.9939
+  },
   "underwater/inside-east": {
    "meanDeltaE": 0.8971,
    "badFraction": 0.0253,
@@ -32,6 +38,12 @@
    "badFraction": 0.001,
    "worstPatch": 0.2089,
    "ssim": 0.9978
+  },
+  "riding/near-right": {
+   "meanDeltaE": 0.2009,
+   "badFraction": 0.0024,
+   "worstPatch": 0.29,
+   "ssim": 0.9939
   },
   "underwater/inside-east": {
    "meanDeltaE": 0.8971,

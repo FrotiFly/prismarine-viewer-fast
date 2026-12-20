@@ -309,6 +309,18 @@ public final class ModelDumper {
             leash.add(round((float) offset.z));
             out.add("leash", leash);
         }
+        // where a passenger sits on it, from its feet, facing south (Entity.getPassengerAttachmentPoint, as for the
+        // one passenger it carries), and where on it sits on a vehicle (getVehicleAttachmentPoint)
+        JsonArray seat = this.passengerSeat(entity);
+        if (seat != null) {
+            out.add("seat", seat);
+        }
+        net.minecraft.world.phys.Vec3 mount = entity.getVehicleAttachmentPoint(this.riderStandIn());
+        JsonArray mounted = new JsonArray();
+        mounted.add(round((float) mount.x));
+        mounted.add(round((float) mount.y));
+        mounted.add(round((float) mount.z));
+        out.add("mount", mounted);
         net.minecraft.world.phys.Vec3 hold = entity.getRopeHoldPosition(1.0F).subtract(entity.position());
         JsonArray rope = new JsonArray();
         rope.add(round((float) hold.x));
@@ -380,6 +392,32 @@ public final class ModelDumper {
         }
     }
 
+    private net.minecraft.world.entity.@Nullable Entity riderStandIn;
+
+    /** A zombie to sit on things and things to sit on, for their attachment points. */
+    private net.minecraft.world.entity.Entity riderStandIn() {
+        if (this.riderStandIn == null) {
+            this.riderStandIn = net.minecraft.world.entity.EntityType.ZOMBIE.create(this.level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+        }
+        return this.riderStandIn;
+    }
+
+    /** Entity.getPassengerAttachmentPoint (protected) of an entity, for the stand-in rider, or null when it cannot be had. */
+    private @Nullable JsonArray passengerSeat(net.minecraft.world.entity.Entity entity) {
+        try {
+            java.lang.reflect.Method method = net.minecraft.world.entity.Entity.class.getDeclaredMethod("getPassengerAttachmentPoint", net.minecraft.world.entity.Entity.class, net.minecraft.world.entity.EntityDimensions.class, float.class);
+            method.setAccessible(true);
+            net.minecraft.world.phys.Vec3 point = (net.minecraft.world.phys.Vec3) method.invoke(entity, this.riderStandIn(), entity.getDimensions(entity.getPose()), 1.0F);
+            JsonArray seat = new JsonArray();
+            seat.add(round((float) point.x));
+            seat.add(round((float) point.y));
+            seat.add(round((float) point.z));
+            return seat;
+        } catch (ReflectiveOperationException | RuntimeException err) {
+            return null;
+        }
+    }
+
     private List<Layer> drawn(EntityRenderer renderer, EntityRenderState state) {
         if (state instanceof LivingEntityRenderState living) {
             living.ageInTicks = REST_AGE;
@@ -443,6 +481,17 @@ public final class ModelDumper {
                 }
             }
             armed.attackTime = 0;
+        }
+        if (state instanceof net.minecraft.client.renderer.entity.state.HumanoidRenderState humanoid) {
+            // the pose it rides in (HumanoidModel, by the state's isPassenger: no other model has one)
+            humanoid.isPassenger = true;
+            List<Layer> riding = this.submitEntity(renderer, state, 0, 0, 0, 0);
+            humanoid.isPassenger = false;
+            for (int index = 0; index < rest.size(); index++) {
+                if (rest.get(index).root != null && same(rest, riding, index)) {
+                    rest.get(index).root.ride(riding.get(index).root);
+                }
+            }
         }
         return rest;
     }
@@ -1038,6 +1087,8 @@ public final class ModelDumper {
         float @Nullable [] lookPitch;
         float @Nullable [][] walk;
         float @Nullable [][] attack;
+        /** What riding adds to its pose (place and rotation), as {@code r}. */
+        float @Nullable [] ride;
         int sway;
 
         @SuppressWarnings("unchecked")
@@ -1070,6 +1121,21 @@ public final class ModelDumper {
         }
 
         /** Note what a moment of a swing adds to each part's place and rotation. */
+        void ride(Part other) {
+            float[] delta = new float[6];
+            boolean moves = false;
+            for (int index = 0; index < 6; index++) {
+                delta[index] = other.pose[index] - this.pose[index];
+                moves |= Math.abs(delta[index]) > 1e-5;
+            }
+            if (moves) {
+                this.ride = delta;
+            }
+            for (int index = 0; index < this.children.size() && index < other.children.size(); index++) {
+                this.children.get(index).ride(other.children.get(index));
+            }
+        }
+
         void swing(Part other, int phase) {
             float[] delta = new float[6];
             boolean moves = false;
@@ -1138,6 +1204,9 @@ public final class ModelDumper {
                     phases.add(numbers(phase == null ? new float[6] : phase));
                 }
                 out.add("a", phases);
+            }
+            if (this.ride != null) {
+                out.add("r", numbers(this.ride));
             }
             if (this.sway != 0) {
                 out.addProperty("b", this.sway);

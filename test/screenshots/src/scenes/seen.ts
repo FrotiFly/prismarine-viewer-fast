@@ -109,4 +109,27 @@ const leads: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads];
+/** Creatures riding others and in vehicles: where each sits, and how. */
+const riding: Scene = {
+  name: "riding",
+  tags: ["entities", "riding", ...LATE],
+  build(builder) {
+    builder.fill([-10, -1, -6], [10, -1, 8], "smooth_stone");
+    const rider = (id: string, nbt = ""): string => `Passengers:[{id:"minecraft:${id}",NoAI:1b,Silent:1b,PersistenceRequired:1b,NoGravity:1b${nbt === "" ? "" : `,${nbt}`}}]`;
+    // (the undead in helmets: as the world ticks they would catch fire in the sun, or not, by chance)
+    const helmet = 'equipment:{head:{id:"minecraft:iron_helmet",count:1}}';
+    builder.summon("spider", [-6.5, 0, 0.5], 170, rider("skeleton", helmet));
+    // (a baby on a cow, not a chicken: one without gravity counts as in the air, and flaps as it ticks)
+    builder.summon("cow", [-3, 0, 0.5], 190, rider("zombie", `IsBaby:1b,${helmet}`));
+    builder.summon("pig", [0.5, 0, 0.5], 160, `${rider("zombie", helmet)},equipment:{saddle:{id:"minecraft:saddle",count:1}}`);
+    builder.summonRaw("oak_boat", [4, 0, 0.5], `{NoGravity:1b,Rotation:[200f,0f],${rider("villager")}}`);
+    builder.summonRaw("minecart", [7.5, 0, 0.5], `{NoGravity:1b,Rotation:[90f,0f],${rider("husk")}}`);
+    // (a tick for riders to be set on their seats, which the server and the client do only as they tick)
+    builder.view("front", [0.5, 2.4, -6], [0.5, 0.8, 0.5], { tick: 1 });
+    builder.view("near-left", [-4.5, 1.8, -3], [-4.5, 0.8, 0.5], { tick: 1 });
+    builder.view("near-right", [5.5, 1.8, -3], [5.5, 0.6, 0.5], { tick: 1 });
+    builder.view("behind", [0.5, 2.6, 7], [0.5, 0.8, 0.5], { tick: 1 });
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding];
