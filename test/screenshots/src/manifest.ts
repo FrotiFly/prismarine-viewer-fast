@@ -73,10 +73,10 @@ export interface View {
    */
   world?: "natural";
   /**
-   * The game's cloud setting for this view (`renderClouds`: Fast is the flat layer the viewer draws);
-   * absent: off, as `CLIENT_OPTIONS` has it for every other view.
+   * The game's cloud setting for this view (`renderClouds`: Fast, the flat layer, or Fancy, boxes); absent:
+   * off, as `CLIENT_OPTIONS` has it for every other view.
    */
-  clouds?: "fast";
+  clouds?: "fast" | "fancy";
   /** The moment animations are held at; absent: everything at rest. */
   hold?: Hold;
   /** The dimension the view is in: absent for the overworld. */

@@ -1454,6 +1454,10 @@ public final class ModelDumper {
             layer.texture = sprite != null ? spriteTexture(sprite) : String.valueOf(texture);
             layer.tint = tint;
             layer.root = Part.of("root", root);
+            // (a model drawn from a sprite has its UVs in the sprite's atlas: so has its glint, a shield's)
+            if (sprite != null && !ModelDumper.this.atlas.has(spriteTexture(sprite))) {
+                ModelDumper.this.atlas.add(spriteTexture(sprite), numbers(new float[]{sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1()}));
+            }
         }
 
         @Override

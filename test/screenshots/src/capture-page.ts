@@ -109,7 +109,7 @@ function heldBy(view: View, manifest: Manifest, age?: number): Record<string, un
     hold: view.hold ?? null,
     nameTags: view.hold?.names === true,
     smoothLighting: view.smooth,
-    clouds: view.clouds !== undefined || manifest.viewer.clouds,
+    clouds: view.clouds ?? manifest.viewer.clouds,
     waterVision: 1,
   };
 }

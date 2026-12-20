@@ -296,6 +296,16 @@ const sky: Scene = {
     for (const [name, time, target, tags] of cloudy) {
       builder.view(name, eye, target, { time, clouds: "fast", tags: ["clouds", "time", "late", ...tags] });
     }
+    // Fancy clouds (boxes, shaded by the way their faces point): from below, along the horizon, at dusk, and
+    // from above the layer and within it (its tops left out below it, its bottoms above it, faces inside)
+    const fancy = (name: string, from: Point, target: Point, time = NOON): void => {
+      builder.view(name, from, target, { time, clouds: "fancy", tags: ["clouds", "fancy-clouds", "time", "late"] });
+    };
+    fancy("fancy-clouds-up", eye, [8, 40, 20]);
+    fancy("fancy-clouds-horizon", eye, [0.5, 6, -30]);
+    fancy("fancy-clouds-dusk-up", eye, [8, 40, 20], 12700);
+    fancy("fancy-clouds-above", [0.5, 260, 0.5], [12, 190, 30]);
+    fancy("fancy-clouds-inside", [0.5, 254, 0.5], [30, 254, 0.5]);
   },
 };
 

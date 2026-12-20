@@ -243,7 +243,7 @@ const enchanted: Scene = {
   },
 };
 
-/** Enchanted things dropped and in frames, and one that glints by nature. */
+/** Enchanted things dropped, in frames and held: sprites, a block made to glint, a shield, a trident; and one that glints by nature. */
 const enchantedItems: Scene = {
   name: "enchanted-items",
   tags: ["entities", "objects", "glint", ...LATE],
@@ -258,6 +258,7 @@ const enchantedItems: Scene = {
     dropped("enchanted_golden_apple", -1);
     dropped("iron_sword", 1, enchanted);
     dropped("experience_bottle", 3);
+    dropped("diamond_block", 5, 'components:{"minecraft:enchantment_glint_override":true}');
     const frame = (x: number, item: string): void => {
       builder.summonRaw("item_frame", [x, 1, 2], `{Facing:2b,Fixed:1b,Invulnerable:1b,Item:${item}}`);
     };
@@ -265,9 +266,13 @@ const enchantedItems: Scene = {
     frame(-1, '{id:"minecraft:enchanted_book",count:1}');
     frame(1, '{id:"minecraft:bow",count:1,components:{"minecraft:enchantment_glint_override":true}}');
     frame(3, `{id:"minecraft:golden_sword",count:1,${enchanted}}`);
+    frame(5, `{id:"minecraft:shield",count:1,${enchanted}}`);
+    builder.summonRaw("armor_stand", [-5, 0, 0.5], `{ShowArms:1b,NoBasePlate:1b,Rotation:[200f,0f],equipment:{mainhand:{id:"minecraft:trident",count:1,${enchanted}},offhand:{id:"minecraft:shield",count:1,${enchanted}}}}`);
     builder.view("front", [0, 1.6, -4], [0, 0.8, 1]);
     builder.view("near-dropped", [-1.5, 1, -2.2], [-1.5, 0.2, -0.5]);
     builder.view("near-framed", [-1, 1.3, 0.2], [-1, 1.3, 2]);
+    builder.view("near-shield", [5.4, 1.5, -2.8], [5.3, 0.6, 1]);
+    builder.view("near-stand", [-4.5, 1.5, -1.8], [-5, 1, 0.5]);
   },
 };
 

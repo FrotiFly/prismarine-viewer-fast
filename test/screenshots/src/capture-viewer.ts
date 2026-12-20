@@ -256,7 +256,7 @@ export async function openViewerCamera(port: number, manifest: Manifest, size: {
         // reference was taken at, where that was kept: this server's world has not lived the same ticks)
         gameTime: options.age ?? Number((bot.time as unknown as { bigAge?: bigint }).bigAge ?? gameTime),
         ...(moon === undefined ? {} : { moonPhase: environment.moonPhaseAt(moon, gameTime) }),
-        clouds: view.clouds !== undefined || manifest.viewer.clouds,
+        clouds: view.clouds ?? manifest.viewer.clouds,
         animationTicks: manifest.viewer.animationTicks,
         // the client mod holds the rain and the snow at tick 0 as well
         weatherTicks: 0,

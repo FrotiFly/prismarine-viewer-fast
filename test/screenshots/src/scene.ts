@@ -33,8 +33,8 @@ export interface ViewOptions {
   smooth?: boolean;
   tags?: string[];
   large?: boolean;
-  /** The game's flat cloud layer on (`View.clouds`); off otherwise. */
-  clouds?: "fast";
+  /** The game's cloud layer on, flat or in boxes (`View.clouds`); off otherwise. */
+  clouds?: "fast" | "fancy";
   /** The moment animations are held at (`View.hold`). */
   hold?: Hold;
   /** Effects the camera is under (`View.effects`). */
