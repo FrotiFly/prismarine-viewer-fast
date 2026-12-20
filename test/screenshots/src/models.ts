@@ -96,6 +96,8 @@ export function modelSpecs(): ModelSpec[] {
   for (const type of ["pig", "strider", "horse", "donkey", "mule", "skeleton_horse", "zombie_horse", "camel", "camel_husk"]) {
     add(`${type}#saddled`, type, '{equipment:{saddle:{id:"minecraft:saddle",count:1}}}');
   }
+  // A tamed wolf wears a collar (WolfCollarLayer), in its collar's colour: the viewer dyes it.
+  add("wolf#tame", "wolf", "{Owner:[I;1,2,3,4]}");
   // What an animal wears on its body (horse armour, wolf armour, a llama's carpet, a happy ghast's harness): the
   // viewer takes the shape from these and the pictures from the item's equipment asset.
   for (const [type, item] of [["horse", "iron_horse_armor"], ["wolf", "wolf_armor"], ["llama", "white_carpet"], ["trader_llama", "white_carpet"], ["happy_ghast", "white_harness"]] as const) {
