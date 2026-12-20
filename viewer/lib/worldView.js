@@ -162,8 +162,18 @@ function showsName (team, mine) {
 }
 
 // Everything a viewer is told of an entity when it first sees it
+// The way the bed someone lies asleep in faces (LivingEntity.getBedOrientation: the facing of the bed at their
+// sleeping_pos), or null for one not in a bed
+function bedFacing (bot, entity) {
+  const keys = bot.registry?.entitiesByName?.[entity.name]?.metadataKeys
+  const at = keys?.includes('sleeping_pos') ? entity.metadata?.[keys.indexOf('sleeping_pos')] : undefined
+  if (!at || typeof at !== 'object' || typeof at.x !== 'number' || typeof bot.blockAt !== 'function') return null
+  const block = bot.blockAt(new Vec3(at.x, at.y, at.z))
+  return block && /_bed$/.test(block.name) ? block.getProperties?.().facing ?? null : null
+}
+
 function entityDescription (bot, e) {
-  return { id: e.id, name: e.name, pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: isRiding(bot, e), vehicle: isRiding(bot, e) ? e.vehicle.id : null, leashHolder: leashHolderOf(bot, e) ?? null, ...droppedItem(bot.registry, e), ...entityLook(bot.registry, e), equipment: e === bot.entity ? ownEquipment(bot) : entityEquipment(bot.registry, e), nameTag: entityNameTag(bot, e), outlineColor: entityOutlineColor(bot, e), ...playerSkin(bot, e) }
+  return { id: e.id, name: e.name, bedFacing: bedFacing(bot, e), pos: e.position, pitch: e.pitch, yaw: e.yaw, headYaw: e.headYaw, width: e.width, height: e.height, username: e.username, riding: isRiding(bot, e), vehicle: isRiding(bot, e) ? e.vehicle.id : null, leashHolder: leashHolderOf(bot, e) ?? null, ...droppedItem(bot.registry, e), ...entityLook(bot.registry, e), equipment: e === bot.entity ? ownEquipment(bot) : entityEquipment(bot.registry, e), nameTag: entityNameTag(bot, e), outlineColor: entityOutlineColor(bot, e), ...playerSkin(bot, e) }
 }
 
 // Who holds an entity's lead, by id, or undefined. The server says so in an attach_entity packet, which
@@ -272,6 +282,7 @@ class WorldView extends EventEmitter {
           const look = entityLook(bot.registry, e)
           const nameTag = entityNameTag(bot, e)
           if (nameTag !== undefined) look.nameTag = nameTag
+          if (look.meta && Object.keys(look.meta).length > 0) look.bedFacing = bedFacing(bot, e)
           if ((look.meta && Object.keys(look.meta).length > 0) || look.frameItem !== undefined || look.nameTag) send({ id: e.id, ...look })
         }
       },
@@ -625,4 +636,4 @@ class WorldView extends EventEmitter {
   }
 }
 
-module.exports = { shownItem, droppedItem, entityLook, entityNameTag, defaultSkin, WorldView, lightSections }
+module.exports = { shownItem, droppedItem, entityLook, bedFacing, entityNameTag, defaultSkin, WorldView, lightSections }

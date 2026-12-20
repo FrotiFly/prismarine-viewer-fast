@@ -357,6 +357,76 @@ function poseLiving (mesh, moment) {
   }
 }
 
+// Pose: FALL_FLYING, SLEEPING, SWIMMING; and the shared flag of gliding (Entity.FLAG_FALL_FLYING)
+const FALL_FLYING = 1
+const SLEEPING = 2
+const SWIMMING = 3
+const GLIDING_FLAG = 0x80
+const isSleeping = (meta = {}) => meta.pose === SLEEPING || meta.pose === 'sleeping'
+const isFallFlying = (meta = {}) => typeof meta.shared_flags === 'number' && (meta.shared_flags & GLIDING_FLAG) !== 0
+// (LivingEntity.isVisuallySwimming: the swimming pose, or the gliding one without gliding)
+const isVisuallySwimming = (meta = {}) => meta.pose === SWIMMING || meta.pose === 'swimming' || (!isFallFlying(meta) && (meta.pose === FALL_FLYING || meta.pose === 'fall_flying'))
+
+// The beds' facings: the turn one asleep in it lies under (LivingEntityRenderer.sleepDirectionToRotation), and
+// the way to its head end
+const BED_FACINGS = { south: [90, [0, 1]], west: [0, [-1, 0]], north: [270, [0, -1]], east: [180, [1, 0]] }
+const degrees = (value) => value * Math.PI / 180
+
+/**
+ * Turn and move a living entity's body as its renderer's setupRotations does where that is more than its yaw:
+ * - gliding (AvatarRenderer): tipped forward by up to a quarter turn less its pitch, as it has glided for ten ticks;
+ * - swimming (AvatarRenderer): tipped forward by a quarter turn as the swim comes on (less its pitch in
+ *   water), and moved down a block and on 0.3 in the swimming pose;
+ * - asleep (LivingEntityRenderer): not turned to its yaw but to its bed (or, with none, to its body's yaw), on
+ *   its side as it falls when it dies, and moved to the bed's head end by its standing eye height less a tenth.
+ * Anything else is left as poseLiving and the yaw put it, and taken back from the above.
+ */
+function placeBody (mesh, record, moment, body, inWater) {
+  const inner = mesh.children[0]
+  const meta = record.meta ?? {}
+  const avatar = mesh.gameModel?.avatar
+  // (the pitch as the game counts it: degrees, positive down)
+  const xRot = -(record.pitch ?? 0) * 180 / Math.PI
+  const turn = new THREE.Matrix4()
+  let moved = new THREE.Vector3()
+  let worldYaw
+  if (avatar && isFallFlying(meta)) {
+    const scale = Math.min(1, Math.max(0, (moment.fallFlyingTicks ?? 0) ** 2 / 100))
+    turn.makeRotationX(degrees(scale * (-90 - xRot)))
+  } else if (avatar && (moment.swimAmount ?? 0) > 0) {
+    const target = inWater?.(mesh.position) ? -90 - xRot : -90
+    turn.makeRotationX(degrees(moment.swimAmount * target))
+    if (isVisuallySwimming(meta)) moved = new THREE.Vector3(0, -1, 0.3).applyMatrix4(turn)
+  } else if (isSleeping(meta)) {
+    const bed = BED_FACINGS[record.bedFacing]
+    // (to the body's yaw, as the game counts it, where there is no bed: the viewer's is pi less it)
+    const angle = bed ? degrees(bed[0]) : Math.PI - (body ?? 0)
+    const flip = FALLS_OVER.has(mesh.entityName) ? 180 : 90
+    turn.makeRotationY(angle).multiply(new THREE.Matrix4().makeRotationZ(degrees(flip))).multiply(new THREE.Matrix4().makeRotationY(degrees(270)))
+    worldYaw = 0
+    if (bed) {
+      const reach = (gameEntity(mesh.modelKey)?.eye ?? record.height ?? 0) - 0.1
+      moved = new THREE.Vector3(-bed[1][0] * reach, 0, -bed[1][1] * reach)
+    }
+  } else {
+    if (mesh.bodyPlaced) {
+      mesh.bodyPlaced = false
+      inner.position.x = inner.position.z = 0
+      inner.rotation.x = 0
+      if (body !== undefined) mesh.rotation.y = body
+    }
+    return
+  }
+  mesh.bodyPlaced = true
+  if (worldYaw !== undefined) mesh.rotation.y = worldYaw
+  // (the file's pose has the game's half turn for a yaw of 0 in it, which the inner group takes back as ever;
+  // the turn comes before it, the death's fall before both)
+  const fall = new THREE.Matrix4().makeRotationZ(inner.rotation.z)
+  const matrix = fall.multiply(turn).multiply(new THREE.Matrix4().makeRotationY(Math.PI))
+  inner.quaternion.setFromRotationMatrix(matrix)
+  inner.position.set(moved.x, inner.position.y + moved.y, moved.z)
+}
+
 // Those whose renderer's getFlipDegrees is 180: they die on their backs
 const FALLS_OVER = new Set(['spider', 'cave_spider', 'silverfish', 'endermite'])
 
@@ -622,7 +692,7 @@ class Entities {
     const player = record.name === 'player'
     // (the viewer's yaw is pi less the game's)
     const look = record.headYaw ?? record.yaw
-    living.advance(ticks, { x: mesh.position.x, z: mesh.position.z, yaw: player && look !== undefined ? Math.PI - (record.yaw ?? look) : undefined })
+    living.advance(ticks, { x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, yaw: player && look !== undefined ? Math.PI - (record.yaw ?? look) : undefined })
     let moment = living.moment()
     if (this.stillItems) moment = heldMoment(moment, this.hold ?? {})
     // The head's yaw less the body's, as the game counts, and its pitch positive down: both the other way
@@ -649,6 +719,7 @@ class Entities {
       // (the game's degrees, to the body's yaw, which the viewer has the other way round)
       const shake = shivers(record.name, record.meta ?? {}, this.piglinsZombify) ? Math.cos(Math.floor(moment.age) * 3.25) * Math.PI * 0.4 * Math.PI / 180 : 0
       mesh.children[0].rotation.y = Math.PI - shake
+      placeBody(mesh, record, moment, body, this.inWater)
     }
     if (mesh.hurt !== moment.hurt) {
       mesh.hurt = moment.hurt
@@ -759,6 +830,7 @@ class Entities {
       if (entity.meta) record.meta = { ...record.meta, ...entity.meta }
       // (who holds its lead, by id: null for none; what it rides)
       if (entity.leashHolder !== undefined) record.leashHolder = entity.leashHolder
+      if (entity.bedFacing !== undefined) record.bedFacing = entity.bedFacing
       if (entity.vehicle !== undefined) record.vehicle = entity.vehicle
       if (entity.frameItem !== undefined) {
         record.frameItem = entity.frameItem
@@ -849,6 +921,8 @@ class Entities {
       // (`swing`: the hand, 'main' or 'off'; a spear takes longer than a bare hand)
       if (entity.swing) e.living.swing(entity.swing, swingOf(record?.equipment?.[entity.swing === 'off' ? 1 : 0]).ticks)
       e.living.use(usedHand(record?.meta))
+      e.living.swimming = isVisuallySwimming(record?.meta)
+      e.living.fallFlying = isFallFlying(record?.meta)
       e.living.baby = !!record?.meta?.baby
     }
     if (record && HANGING.has(record.name)) {

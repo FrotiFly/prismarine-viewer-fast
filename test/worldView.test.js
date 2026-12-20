@@ -5,7 +5,7 @@
 
 const EventEmitter = require('events')
 const { Vec3 } = require('vec3')
-const { WorldView, shownItem, droppedItem, entityLook } = require('../viewer/lib/worldView')
+const { WorldView, shownItem, droppedItem, entityLook, bedFacing } = require('../viewer/lib/worldView')
 
 // A world whose getColumnAt stays pending until the test resolves it, so a load can be left in
 // flight while the column is unloaded or the world is replaced.
@@ -155,6 +155,15 @@ describe('what WorldView tells of entities and blocks', () => {
     expect([loaded(896), loaded(900)]).toEqual(['arrow', 'rocket'])
     // (before components)
     expect(shownItem({ name: 'leather_boots', nbt: { value: { display: { value: { color: { value: 0xff0000 } } } } } }, registry)).toEqual({ name: 'leather_boots', dye: 0xff0000 })
+  })
+
+  test('one asleep lies the way the bed at their sleeping place faces; anywhere else, in no bed', () => {
+    const blocks = { '1,64,2': { name: 'red_bed', getProperties: () => ({ facing: 'east', part: 'head' }) }, '5,64,5': { name: 'stone' } }
+    const bot = { registry: { entitiesByName: { villager: { metadataKeys: ['pose', 'sleeping_pos'] } } }, blockAt: (at) => blocks[`${at.x},${at.y},${at.z}`] ?? null }
+    expect(bedFacing(bot, { name: 'villager', metadata: [2, { x: 1, y: 64, z: 2 }] })).toBe('east')
+    expect(bedFacing(bot, { name: 'villager', metadata: [2, { x: 5, y: 64, z: 5 }] })).toBe(null)
+    expect(bedFacing(bot, { name: 'villager', metadata: [0, undefined] })).toBe(null)
+    expect(bedFacing(bot, { name: 'arrow', metadata: [] })).toBe(null)
   })
 
   test('a dropped item and a framed one say whether they glint, from their slot', () => {

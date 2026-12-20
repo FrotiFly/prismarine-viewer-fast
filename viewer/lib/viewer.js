@@ -440,6 +440,8 @@ class Viewer {
     this.followBiome()
     this.updateFog()
     this.entities.setLight((pos, emission) => this.entityLightAt(pos, emission))
+    // (whether a swimmer is in water, Entity.isInWater: by the water at its feet, a little up)
+    if (!this.entities.inWater) this.entities.inWater = (pos) => typeof this.lightSource?.inWater === 'function' && !!this.lightSource.inWater({ x: pos.x, y: pos.y + 0.1, z: pos.z })
     // (a lead is lit along its length by the light's levels, each turned into a colour by the lightmap)
     if (!this.entities.leashLight) {
       this.entities.leashLight = {

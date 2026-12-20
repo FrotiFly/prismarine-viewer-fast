@@ -337,9 +337,11 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   a dropped item is gone at 16 blocks), which the file gives per type.
 - **Players**, from the same file: the model of either arm width in the player's own skin and cape, showing
   the second layers they show, posed as `HumanoidModel.setupAnim` poses them (`viewer/lib/humanoid.js`, held
-  against 400 poses the real client worked out: `test/fixtures/playerPoses.json`): the look, the walk,
-  sneaking, riding, idle arms that sway, and what the arms do with a bow, a crossbow, a shield, a trident, a
-  spyglass, a horn, a brush or a spear. The body comes round after the head as it does in the game.
+  against 500 poses the real client worked out: `test/fixtures/playerPoses.json`): the look, the walk,
+  sneaking, riding, swimming, gliding, idle arms that sway, and what the arms do with a bow, a crossbow, a
+  shield, a trident, a spyglass, a horn, a brush or a spear. The body comes round after the head as it does in
+  the game, and lies down to swim (along the look in water) and to glide as `AvatarRenderer` lays it, the
+  wings spread.
 - **Armour and held items** (`viewer/lib/wearing.js`): each wearer's own armour model as its renderer has it,
   in its material's pictures, dyed leather, trims, elytra; heads and blocks on the head; items in either hand
   in the game's pose for it, at the stage of being used they are at (a bow drawn, a crossbow loaded). A mob
@@ -362,8 +364,9 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
 - **What becomes of entities**: the invisible are not drawn (but what they wear and hold is, and a spectator
   sees them faintly), what burns is in the game's two flames and lit as fire lights it, the glowing are
   outlined in their team's colour as the game's outline effect draws it (`viewer/lib/outline.js`), a lead hangs
-  from its creature to its holder or a fence knot (`LeashFeatureRenderer`), and riders sit where their
-  vehicle seats them, in the pose for it.
+  from its creature to its holder or a fence knot (`LeashFeatureRenderer`), riders sit where their vehicle
+  seats them, in the pose for it, and sleepers lie in their beds (`LivingEntityRenderer`: turned to the bed,
+  their heads at its head end).
 - **Banners** with their patterns (up to 16, each its own picture in its dye's colour, as `BannerRenderer`
   draws them; the patterns as a banner's data has had them since 1.20.5), the flag swaying by the world's age
   and where the banner stands.
@@ -384,15 +387,15 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
 Players without skin data wear the game's default skin for their UUID (`DefaultPlayerSkin`), at the game's
 15/16 scale, their heads nodding with their pitch.
 
-Known to differ from the game: the glint of block items, shields and tridents; swimming, gliding and sleeping
-players (they stand), a cape's flutter, a spear's charge; the haste or fatigue of a swing; characters the game
-takes from GNU Unifont (written in a font of the machine's); what a block entity's own data adds besides a
-sign's text and a banner's patterns (the patterns on shields, banner patterns as worlds before 1.20.5 kept
-them, the skin on a player's head, the items on a campfire), thunder flashes and lightning, particles (rain
-splashes among them), mipmaps (the game's default has them; the comparison is made without), the weighted
-blend of smooth light on faces that cover part of a block's side, Fancy clouds (the viewer's are Fast, one
-flat layer), and the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays in the
-wrong byte order; the viewer detects and corrects that.
+Known to differ from the game: the glint of block items, shields and tridents; a glider turned to where it
+flies rather than where it looks, a cape's flutter, a spear's charge; the haste or fatigue of a swing;
+characters the game takes from GNU Unifont (written in a font of the machine's); what a block entity's own
+data adds besides a sign's text and a banner's patterns (the patterns on shields, banner patterns as worlds
+before 1.20.5 kept them, the skin on a player's head, the items on a campfire), thunder flashes and lightning,
+particles (rain splashes among them), mipmaps (the game's default has them; the comparison is made without),
+the weighted blend of smooth light on faces that cover part of a block's side, Fancy clouds (the viewer's are
+Fast, one flat layer), and the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light
+arrays in the wrong byte order; the viewer detects and corrects that.
 
 ## Rendering beside a bot without slowing it
 

@@ -1,6 +1,6 @@
 // How the game poses a player's model (Minecraft 26.1.2, net.minecraft.client.model.HumanoidModel.setupAnim
 // with AnimationUtils, SpearAnimations and PlayerModel): the look, the walk, a swing of the arm, what the
-// hands do with what they hold, sneaking, riding, and the sway of idle arms. Mobs do not come through here:
+// hands do with what they hold, sneaking, riding, swimming, gliding, and the sway of idle arms. Mobs do not come through here:
 // the models file says how their parts move (gameModels.js).
 //
 // Plain numbers in, plain numbers out: angles in radians, places in the model's sixteenths, all in the
@@ -9,6 +9,15 @@
 const PI = Math.PI
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
 const lerp = (by, from, to) => from + by * (to - from)
+// Mth.rotLerpRad: the short way round
+function rotLerpRad (by, from, to) {
+  let diff = to - from
+  while (diff < -PI) diff += PI * 2
+  while (diff >= PI) diff -= PI * 2
+  return from + by * diff
+}
+// HumanoidModel.quadraticArmUpdate
+const quadratic = (x) => -65 * x + x * x
 
 // HumanoidModel.ArmPose: whether the pose takes both arms, and whether it sets the other arm as well
 const TWO_HANDED = new Set(['BOW_AND_ARROW', 'CROSSBOW_CHARGE', 'CROSSBOW_HOLD'])
@@ -36,12 +45,14 @@ const inOutExpo = (x) => x === 0 ? 0 : x === 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * 
  *   using, useHand, mainArm, useTicks, chargeTicks   an item in use: in the 'main' or 'off' hand, for how
  *                          long, and how long a crossbow takes to load
  *   crouching, riding
+ *   swimAmount             0..1, how far into swimming (LivingEntity.getSwimAmount)
+ *   fallFlying, speedValue gliding on wings, and how fast (HumanoidRenderState.speedValue: the walk is slowed by it)
  */
 function humanoidPose (state = {}) {
   const {
     headYaw = 0, headPitch = 0, walkPos = 0, walkSpeed = 0, age = 0, attackTime = 0, attackArm = 'right', swing = 'WHACK',
     rightPose = 'EMPTY', leftPose = 'EMPTY', using = false, useHand = 'main', mainArm = 'right', useTicks = 0, chargeTicks = 25,
-    crouching = false, riding = false
+    crouching = false, riding = false, swimAmount = 0, fallFlying = false, speedValue = 1
   } = state
   const pose = {}
   for (const [name, [x, y, z]] of Object.entries(REST)) pose[name] = { x, y, z, xRot: 0, yRot: 0, zRot: 0 }
@@ -49,11 +60,14 @@ function humanoidPose (state = {}) {
 
   head.xRot = headPitch
   head.yRot = headYaw
+  // (gliding, the head looks ahead; swimming, it turns that way as the swim comes on)
+  if (fallFlying) head.xRot = -PI / 4
+  else if (swimAmount > 0) head.xRot = rotLerpRad(swimAmount, head.xRot, -PI / 4)
   const stride = walkPos * 0.6662
-  rightArm.xRot = Math.cos(stride + PI) * walkSpeed
-  leftArm.xRot = Math.cos(stride) * walkSpeed
-  rightLeg.xRot = Math.cos(stride) * 1.4 * walkSpeed
-  leftLeg.xRot = Math.cos(stride + PI) * 1.4 * walkSpeed
+  rightArm.xRot = Math.cos(stride + PI) * 2 * walkSpeed * 0.5 / speedValue
+  leftArm.xRot = Math.cos(stride) * 2 * walkSpeed * 0.5 / speedValue
+  rightLeg.xRot = Math.cos(stride) * 1.4 * walkSpeed / speedValue
+  leftLeg.xRot = Math.cos(stride + PI) * 1.4 * walkSpeed / speedValue
   rightLeg.yRot = 0.005
   leftLeg.yRot = -0.005
   rightLeg.zRot = 0.005
@@ -173,6 +187,40 @@ function humanoidPose (state = {}) {
 
   if (rightPose !== 'SPYGLASS') sway(rightArm, age, 1)
   if (leftPose !== 'SPYGLASS') sway(leftArm, age, -1)
+
+  if (swimAmount > 0) {
+    // The stroke, through 26 steps of the walk: arms forward and round (the right arm by lerp, the left by
+    // rotLerpRad, as the game has them), an arm that strikes or holds a spear left out; the legs kick
+    const at = walkPos % 26
+    const rightSwim = rightPose !== 'SPEAR' && (attackArm !== 'right' || !(attackTime > 0)) ? swimAmount : 0
+    const leftSwim = leftPose !== 'SPEAR' && (attackArm !== 'left' || !(attackTime > 0)) ? swimAmount : 0
+    if (!using) {
+      let left, right
+      if (at < 14) {
+        const reach = 1.8707964 * quadratic(at) / quadratic(14)
+        left = [0, PI, PI + reach]
+        right = [0, PI, PI - reach]
+      } else if (at >= 14 && at < 22) {
+        const along = (at - 14) / 8
+        left = [PI / 2 * along, PI, 5.012389 - 1.8707964 * along]
+        right = [PI / 2 * along, PI, 1.2707963 + 1.8707964 * along]
+      } else if (at >= 22 && at < 26) {
+        const along = (at - 22) / 4
+        left = [PI / 2 - PI / 2 * along, PI, PI]
+        right = [PI / 2 - PI / 2 * along, PI, PI]
+      }
+      if (left) {
+        leftArm.xRot = rotLerpRad(leftSwim, leftArm.xRot, left[0])
+        rightArm.xRot = lerp(rightSwim, rightArm.xRot, right[0])
+        leftArm.yRot = rotLerpRad(leftSwim, leftArm.yRot, left[1])
+        rightArm.yRot = lerp(rightSwim, rightArm.yRot, right[1])
+        leftArm.zRot = rotLerpRad(leftSwim, leftArm.zRot, left[2])
+        rightArm.zRot = lerp(rightSwim, rightArm.zRot, right[2])
+      }
+    }
+    leftLeg.xRot = lerp(swimAmount, leftLeg.xRot, 0.3 * Math.cos(walkPos * 0.33333334 + PI))
+    rightLeg.xRot = lerp(swimAmount, rightLeg.xRot, 0.3 * Math.cos(walkPos * 0.33333334))
+  }
   return pose
 }
 

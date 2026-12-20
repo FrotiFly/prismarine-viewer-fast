@@ -684,8 +684,12 @@ function poseAvatar (mesh) {
       group.rotation.set(at.xRot, at.yRot, at.zRot, 'ZYX')
     }
   }
-  // ElytraModel.setupAnim, for wings that are folded (ElytraAnimationState's targets standing and sneaking)
-  const [xRot, yRot, zRot, y] = model.crouching ? [Math.PI * 2 / 9, 0.08726646, -Math.PI / 4, 3] : [Math.PI / 12, 0, -Math.PI / 12, 0]
+  // ElytraModel.setupAnim, at ElytraAnimationState's targets: gliding (spread, by how steeply it comes down:
+  // glideRatio), sneaking, standing
+  const ratio = model.glideRatio ?? 1
+  const [xRot, yRot, zRot, y] = model.fallFlying
+    ? [0.2617994 + ratio * (0.34906584 - 0.2617994), 0, -0.2617994 + ratio * (-Math.PI / 2 + 0.2617994), 0]
+    : model.crouching ? [Math.PI * 2 / 9, 0.08726646, -Math.PI / 4, 3] : [Math.PI / 12, 0, -Math.PI / 12, 0]
   for (const [name, side] of [['left_wing', 1], ['right_wing', -1]]) {
     for (const group of model.parts[name] ?? []) {
       group.position.y = y / 16

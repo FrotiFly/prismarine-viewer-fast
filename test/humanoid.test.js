@@ -1,14 +1,14 @@
 /* eslint-env jest */
 const { humanoidPose, armPoses, armSway, spearThrust } = require('../viewer/lib/humanoid')
 
-// 400 states and what the real client's HumanoidModel.setupAnim made of each
+// 500 states and what the real client's HumanoidModel.setupAnim made of each (the last 100 swimming and gliding)
 // (test/screenshots: `npm run shots -- models` writes it)
 const CASES = require('./fixtures/playerPoses.json')
 const FIELDS = ['x', 'y', 'z', 'xRot', 'yRot', 'zRot']
 const RADIANS = Math.PI / 180
 
 describe('a player is posed as the game poses one', () => {
-  test.each([['one thing at a time', 0, 100], ['everything at once', 100, 400]])('%s', (name, from, to) => {
+  test.each([['one thing at a time', 0, 100], ['everything at once', 100, 400], ['swimming and gliding', 400, 500]])('%s', (name, from, to) => {
     const wrong = []
     for (const [index, { state, parts }] of CASES.slice(from, to).entries()) {
       const pose = humanoidPose({ ...state, headYaw: state.yaw * RADIANS, headPitch: state.pitch * RADIANS })
@@ -22,8 +22,10 @@ describe('a player is posed as the game poses one', () => {
     expect(wrong.slice(0, 5)).toEqual([])
   })
 
-  test('the cases cover swings with either arm, sneaking, riding and every arm pose', () => {
-    expect(CASES.length).toBe(400)
+  test('the cases cover swings with either arm, sneaking, riding, swimming, gliding and every arm pose', () => {
+    expect(CASES.length).toBe(500)
+    expect(CASES.filter(({ state }) => state.swimAmount === 1 && !state.using).length).toBeGreaterThan(10)
+    expect(CASES.filter(({ state }) => state.fallFlying).length).toBeGreaterThan(10)
     expect(CASES.filter(({ state }) => state.attackTime > 0 && state.attackArm === 'left').length).toBeGreaterThan(5)
     expect(CASES.some(({ state }) => state.crouching)).toBe(true)
     expect(CASES.some(({ state }) => state.riding)).toBe(true)

@@ -1,7 +1,7 @@
 // The clocks of a living entity, as the game client keeps them between the server's packets (Minecraft
 // 26.1.2, net.minecraft.world.entity.LivingEntity and WalkAnimationState): its age, its walk, the swing of
-// its arm, the red of being hurt, its death, how long it has been using an item, and for a player the turn
-// of the body after the head. They move in ticks of 50 ms; what is drawn lies between two of them.
+// its arm, the red of being hurt, its death, how long it has been using an item, how far into swimming it
+// is and how long it has glided, and for a player the turn of the body after the head. They move in ticks of 50 ms; what is drawn lies between two of them.
 const HURT_TICKS = 10 // LivingEntity.handleDamageEvent: hurtDuration
 const DEATH_TICKS = 20
 const SWING_TICKS = 6 // SwingAnimation.DEFAULT
@@ -29,6 +29,12 @@ class Living {
     this.dead = false
     this.using = null // 'main' or 'off'
     this.useTicks = 0
+    this.swimming = false // (isVisuallySwimming: the swimming pose; set from outside)
+    this.swimAmount = 0
+    this.swimAmountOld = 0
+    this.fallFlying = false // (isFallFlying: the shared flag; set from outside)
+    this.fallFlyTicks = 0
+    this.motion = [0, 0, 0] // how far it went in its last tick (getDeltaMovement)
     this.body = undefined // the body's yaw, as the game counts (radians), once turnBody has been told one
     this.bodyOld = undefined
     this.last = null
@@ -59,14 +65,16 @@ class Living {
 
   // Let `ticks` (a fraction counts) go by, for an entity that now stands at x, z and looks at `yaw` (the
   // game's, radians; only a player's body is turned by it)
-  advance (ticks, { x, z, yaw } = {}) {
+  advance (ticks, { x, y = 0, z, yaw } = {}) {
     this.partial += ticks
     const whole = Math.min(MOST_TICKS, Math.floor(this.partial))
     if (whole === 0 && this.last) return
     this.partial -= Math.floor(this.partial)
     const dx = this.last ? x - this.last.x : 0
+    const dy = this.last ? y - this.last.y : 0
     const dz = this.last ? z - this.last.z : 0
-    this.last = { x, z }
+    this.last = { x, y, z }
+    if (whole > 0) this.motion = [dx / whole, dy / whole, dz / whole]
     for (let i = 0; i < whole; i++) this.tick(dx / whole, dz / whole, yaw)
   }
 
@@ -75,6 +83,10 @@ class Living {
     if (this.hurtTime > 0) this.hurtTime--
     if (this.dead && this.deathTime < DEATH_TICKS) this.deathTime++
     if (this.using) this.useTicks++
+    // updateSwimAmount, and the count of ticks gliding (LivingEntity.tick)
+    this.swimAmountOld = this.swimAmount
+    this.swimAmount = this.swimming ? Math.min(1, this.swimAmount + 0.09) : Math.max(0, this.swimAmount - 0.09)
+    this.fallFlyTicks = this.fallFlying ? this.fallFlyTicks + 1 : 0
 
     // updateSwingTime
     this.attackOld = this.attack
@@ -116,6 +128,18 @@ class Living {
     if (Math.abs(behind) > MAX_HEAD_TURN) this.body += behind - Math.sign(behind) * MAX_HEAD_TURN
   }
 
+  // What gliding takes from how it moves: speedValue (HumanoidMobRenderer: the square of its speed over 0.2,
+  // cubed, at least 1), and how far its wings spread (ElytraAnimationState.tick: all the way unless it comes
+  // down, less the steeper it does)
+  gliding () {
+    if (!this.fallFlying) return { speedValue: 1, glideRatio: 1 }
+    const [dx, dy, dz] = this.motion
+    const square = dx * dx + dy * dy + dz * dz
+    const speed = square / 0.2
+    const length = Math.sqrt(square)
+    return { speedValue: Math.max(1, speed * speed * speed), glideRatio: dy < 0 && length > 0 ? 1 - Math.pow(-dy / length, 1.5) : 1 }
+  }
+
   /** What there is to draw now (HumanoidRenderState's names): between the last tick and the next. */
   moment () {
     const { walk, partial } = this
@@ -134,6 +158,10 @@ class Living {
       using: this.using,
       useTicks: this.using ? this.useTicks + partial : 0,
       riding: this.riding,
+      swimAmount: lerp(partial, this.swimAmountOld, this.swimAmount),
+      fallFlying: this.fallFlying,
+      fallFlyingTicks: this.fallFlying ? this.fallFlyTicks + partial : 0,
+      ...this.gliding(),
       bodyYaw: this.body === undefined ? undefined : this.bodyOld + wrap(this.body - this.bodyOld) * partial
     }
   }

@@ -112,3 +112,35 @@ describe('the walk and the turn of the body', () => {
     expect(walker.moment().bodyYaw).toBeCloseTo(-Math.PI / 2, 1)
   })
 })
+
+describe('swimming and gliding', () => {
+  test('the swim comes on by 0.09 a tick and goes again as fast (drawn between the last two ticks)', () => {
+    const living = new Living()
+    living.advance(0, { x: 0, z: 0 })
+    living.swimming = true
+    living.advance(5, { x: 0, z: 0 })
+    expect(living.moment().swimAmount).toBeCloseTo(0.36)
+    living.advance(0.5, { x: 0, z: 0 })
+    expect(living.moment().swimAmount).toBeCloseTo(0.405)
+    living.advance(10, { x: 0, z: 0 })
+    expect(living.moment().swimAmount).toBe(1)
+    living.swimming = false
+    living.advance(3, { x: 0, z: 0 })
+    expect(living.moment().swimAmount).toBeCloseTo(0.775)
+  })
+
+  test('gliding counts its ticks; standing still the wings spread wide, coming down steeply less so, fast the walk slows', () => {
+    const living = new Living()
+    living.advance(0, { x: 0, y: 10, z: 0 })
+    living.fallFlying = true
+    living.advance(4, { x: 0, y: 10, z: 0 })
+    expect(living.moment()).toMatchObject({ fallFlying: true, fallFlyingTicks: 4, glideRatio: 1, speedValue: 1 })
+    // (straight down: no spread left; a tick of a block and a half: (2.25 / 0.2) cubed)
+    living.advance(1, { x: 0, y: 8.5, z: 0 })
+    expect(living.moment().glideRatio).toBeCloseTo(0)
+    expect(living.moment().speedValue).toBeCloseTo(Math.pow(2.25 / 0.2, 3))
+    living.fallFlying = false
+    living.advance(1, { x: 0, y: 8.5, z: 0 })
+    expect(living.moment()).toMatchObject({ fallFlying: false, fallFlyingTicks: 0, speedValue: 1 })
+  })
+})
