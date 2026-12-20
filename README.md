@@ -296,7 +296,8 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   texture (`lightmap.fsh`), sampled as the game samples it.
 - **Textures.** The atlas is sampled as `terrain.fsh` samples it (flat texels with soft edges up close,
   blended when small); cut-out textures are cut at half alpha and blended ones blended, in passes of their
-  own (`ChunkSectionLayer`); a block state's weighted variants and a plant's offset come from the position's
+  own (`ChunkSectionLayer`; blended too where the model marks a texture `force_translucent`: glass, its panes,
+  redstone dust); a block state's weighted variants and a plant's offset come from the position's
   seed (`Mth.getSeed`), so a field of grass has the game's pattern; `uvlock`; animated textures.
 - **Fog and sky.** The game's two fog ramps (`fog.glsl`) with the fog colour of `FogRenderer`, under
   water too; the sky as `SkyRenderer` draws it (the sky colour overhead fading into the fog colour, the
@@ -395,8 +396,9 @@ font of the machine's); what a block entity's own data adds besides a sign's tex
 patterns on shields, banner patterns as worlds before 1.20.5 kept them, the skin on a player's head, the items
 on a campfire), thunder flashes and lightning, particles (rain splashes among them), mipmaps (the game's
 default has them; the comparison is made without), the weighted blend of smooth light on faces that cover part
-of a block's side, and the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays
-in the wrong byte order; the viewer detects and corrects that.
+of a block's side, the sun or moon below the horizon seen from high above it (the viewer's is not drawn), and
+the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order;
+the viewer detects and corrects that.
 
 ## Rendering beside a bot without slowing it
 
