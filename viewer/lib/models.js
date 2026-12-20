@@ -839,7 +839,27 @@ function getSectionGeometry (sx, sy, sz, world, blocksStates, near) {
 // HalfTransparentBlock.skipRendering (and PowderSnowBlock's): no face is drawn between two blocks of the kind
 const HIDES_ITS_LIKE = new Set(['ice', 'frosted_ice', 'slime_block', 'slime', 'honey_block', 'powder_snow'])
 function hidesItsLike (name) {
-  return name.includes('glass') || name.endsWith('copper_grate') || HIDES_ITS_LIKE.has(name)
+  return (name.includes('glass') && !name.endsWith('_pane')) || name.endsWith('copper_grate') || HIDES_ITS_LIKE.has(name)
+}
+
+// A face's direction by the step to its neighbour
+const DIRECTION_OF_STEP = new Map([[STEP_X, 'east'], [-STEP_X, 'west'], [STEP_Y, 'up'], [-STEP_Y, 'down'], [STEP_Z, 'south'], [-STEP_Z, 'north']])
+const OPPOSITE = { east: 'west', west: 'east', up: 'down', down: 'up', south: 'north', north: 'south' }
+// BlockTags.BARS: iron bars and the copper ones
+const isBars = (name) => name === 'iron_bars' || name.endsWith('copper_bars')
+
+// IronBarsBlock.skipRendering (bars and panes): against the same block, or bars against bars, no face up or
+// down, nor one to a side where both reach across; MangroveRootsBlock's: none up or down against its like
+function hidesAgainst (block, neighbor, step) {
+  const direction = DIRECTION_OF_STEP.get(step)
+  if (!direction) return false
+  const vertical = direction === 'up' || direction === 'down'
+  if (block.name === 'mangrove_roots') return vertical && neighbor.name === 'mangrove_roots'
+  if (!(block.name.endsWith('_pane') || isBars(block.name))) return false
+  if (!(neighbor.name === block.name || (isBars(block.name) && isBars(neighbor.name)))) return false
+  if (vertical) return true
+  const reaches = (of, side) => String(of.getProperties?.()[side]) === 'true'
+  return reaches(block, direction) && reaches(neighbor, OPPOSITE[direction])
 }
 
 function meshSection (sx, sy, sz, world, blocksStates) {
@@ -881,6 +901,7 @@ function meshSection (sx, sy, sz, world, blocksStates) {
               const neighbor = blocks[at + step]
               if (!neighbor || (flags[at + step] & SOLID)) continue
               if (neighbor.type === block.type && hidesItsLike(block.name)) continue
+              if (hidesAgainst(block, neighbor, step)) continue
               if (sy + y + (face.cullDy ?? face.dy) < minY) continue
             }
             if (offset === undefined) offset = modelOffset(block.name, sx + x, sz + z) ?? NO_OFFSET
