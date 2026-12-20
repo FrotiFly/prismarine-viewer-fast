@@ -287,8 +287,8 @@ function buildPart (part, material, model) {
   for (const child of part.k ?? []) group.add(buildPart(child, material, model))
   if (!model.parts[part.n]) model.parts[part.n] = []
   model.parts[part.n].push(group)
-  if (part.ly || part.lp || part.w || part.a || part.b || part.r) {
-    model.moving.push({ group, rest: [xRot, yRot, zRot], place: [x, y, z], lookYaw: part.ly, lookPitch: part.lp, walk: part.w, attack: part.a, sway: part.b, ride: part.r })
+  if (part.ly || part.lp || part.w || part.a || part.b || part.r || part.st) {
+    model.moving.push({ group, rest: [xRot, yRot, zRot], place: [x, y, z], lookYaw: part.ly, lookPitch: part.lp, walk: part.w, attack: part.a, sway: part.b, ride: part.r, sit: part.st })
   }
   return group
 }
@@ -537,11 +537,12 @@ function poseGameModel (mesh, state = {}) {
       rotation[0] += part.sway * swayX
       rotation[2] += part.sway * swayZ
     }
-    // (HumanoidModel's pose for one riding: its legs forward and its arms a little raised)
-    if (part.ride) {
-      const riding = model.riding ? part.ride : [0, 0, 0, 0, 0, 0]
-      for (let axis = 0; axis < 3; axis++) rotation[axis] += riding[3 + axis]
-      if (!part.attack) part.group.position.set((part.place[0] + riding[0]) / 16, (part.place[1] + riding[1]) / 16, (part.place[2] + riding[2]) / 16)
+    // (HumanoidModel's pose for one riding: its legs forward and its arms a little raised; a pet's, told to sit)
+    if (part.ride || part.sit) {
+      const riding = model.riding && part.ride ? part.ride : [0, 0, 0, 0, 0, 0]
+      const sitting = model.sitting && part.sit ? part.sit : [0, 0, 0, 0, 0, 0]
+      for (let axis = 0; axis < 3; axis++) rotation[axis] += riding[3 + axis] + sitting[3 + axis]
+      if (!part.attack) part.group.position.set((part.place[0] + riding[0] + sitting[0]) / 16, (part.place[1] + riding[1] + sitting[1]) / 16, (part.place[2] + riding[2] + sitting[2]) / 16)
     }
     if (part.attack) {
       // (a swing ends where it started: past the last of its moments is none at all)
