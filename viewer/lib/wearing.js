@@ -4,9 +4,9 @@
 // Where things go on whom is in the models file: the armour model of each wearer, young and old, the
 // part a held item or a hat hangs on and the pose under it; and so is what each material is drawn with.
 //
-// An item is { name, dye?, charged?, trim? } or just its name: `dye` the colour of dyed leather (0xrrggbb),
-// `charged` what a crossbow is loaded with ('arrow' or 'rocket'), `trim` { material, pattern } by the
-// numbers the server gives them.
+// An item is { name, dye?, charged?, trim?, glint? } or just its name: `dye` the colour of dyed leather
+// (0xrrggbb), `charged` what a crossbow is loaded with ('arrow' or 'rocket'), `trim` { material, pattern } by
+// the numbers the server gives them, `glint` whether it glints (ItemStack.hasFoil: enchanted, or so by nature).
 const THREE = require('three')
 const { gameData, gameEntity, gameItem, buildLayers, trimPicture } = require('./gameModels')
 const { getItemMesh } = require('./entity/Item')
@@ -18,6 +18,13 @@ const WORN = { 5: 'head', 4: 'chest', 3: 'legs', 2: 'feet' }
 
 const itemName = (item) => typeof item === 'string' ? item : item?.name ?? null
 
+// Whether an item glints: as WorldView says, else as its kind does (the models file's `foil`: an enchanted
+// book, a nether star)
+function glints (item) {
+  if (typeof item === 'object' && typeof item?.glint === 'boolean') return item.glint
+  return gameData()?.foil?.includes(itemName(item)) ?? false
+}
+
 // The entry that says how an entity is dressed: its own, or (a variant, one with its arms up) its type's
 function wearerEntry (key, has) {
   const [type, ...looks] = key.split('#')
@@ -27,7 +34,8 @@ function wearerEntry (key, has) {
 
 /**
  * The layers a worn item adds to a wearer, ready for buildLayers: the wearer's own armour model once for
- * each picture its material has (leather: the dyed one and the stitching), and once more for a trim. Empty
+ * each picture its material has (leather: the dyed one and the stitching), the glint over the first of them
+ * where it glints (EquipmentLayerRenderer.renderLayers), and once more for a trim. Empty
  * for something that is not worn in that slot, or that the file knows nothing of.
  * `wings`: the picture a player's cape gives an elytra.
  */
@@ -42,6 +50,7 @@ function wornLayers (key, slot, item, version, wings) {
   for (const model of [...(armour?.[slot] ?? []), ...(slot === 'chest' ? armour?.wings ?? [] : [])]) {
     // (textures/entity/equipment/<layer type>/<asset>.png; a player's wings were dumped with their cape)
     const type = /equipment\/([a-z_]+)\//.exec(model.tex)?.[1] ?? 'wings'
+    let glint = glints(item)
     for (const picture of materials[type] ?? []) {
       let tint
       if (picture.dye !== undefined) {
@@ -49,6 +58,8 @@ function wornLayers (key, slot, item, version, wings) {
         if (tint === 0) continue // (drawn only when dyed)
       }
       layers.push({ ...model, tex: picture.player && wings ? wings : picture.tex, tint: tint === undefined ? undefined : (0xff000000 | tint) >> 0 })
+      if (glint) layers.push({ ...model, rt: 'armor_entity_glint', tint: undefined })
+      glint = false
     }
     const trim = item.trim && data.trims && type !== 'humanoid_baby' && materials[type]
       ? { pattern: data.trims.patterns[item.trim.pattern], material: data.trims.materials[item.trim.material] }
@@ -205,7 +216,7 @@ function hang (mesh, { at, item, key, display, skull, shift }, is, version) {
   if (shift) inner.position.set(...shift)
   pose.add(inner)
   const owned = []
-  const held = skull ? buildLayers([skull], version, { parts: {}, moving: [] }, owned, []) : getItemMesh(key, version, () => new THREE.Object3D(), display, { dye: item.dye })
+  const held = skull ? buildLayers([skull], version, { parts: {}, moving: [] }, owned, []) : getItemMesh(key, version, () => new THREE.Object3D(), display, { dye: item.dye, glint: glints(item) })
   inner.add(held)
   return {
     is,
@@ -259,4 +270,4 @@ function undress (mesh) {
   mesh.hung = undefined
 }
 
-module.exports = { wearArmour, wornLayers, holdItems, heldItemKey, thrustSpear, swingOf, undress, itemName }
+module.exports = { wearArmour, wornLayers, holdItems, heldItemKey, thrustSpear, swingOf, undress, itemName, glints }

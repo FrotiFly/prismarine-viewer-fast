@@ -151,10 +151,85 @@ function withTexture (path, cb, made) {
   })
 }
 
+// The glint of enchanted things (RenderTypes armorEntityGlint, entityGlint, glint, glintTranslucent): the glint
+// picture added over what it lies on (BlendFunction.GLINT: source colour, one), where that already is (depth
+// equal, not written), both sides, unlit, at the glint's strength (glintStrength, 0.75 by default: GlintAlpha),
+// its picture moved by TextureTransform.setupGlintTexturing at the render type's scale. The pictures of one
+// scale share a texture, whose matrix animateGlint turns.
+const GLINTS = {
+  armor_entity_glint: { picture: 'misc/enchanted_glint_armor.png', scale: 0.16 },
+  entity_glint: { picture: 'misc/enchanted_glint_item.png', scale: 0.5 },
+  glint: { picture: 'misc/enchanted_glint_item.png', scale: 8 },
+  glint_translucent: { picture: 'misc/enchanted_glint_item.png', scale: 8 }
+}
+const GLINT_STRENGTH = 0.75
+const glintTextures = new Map() // key -> { texture, scale }
+
+function glintMaterial (version, renderType, owned) {
+  const { picture, scale } = GLINTS[renderType]
+  const material = new THREE.MeshBasicMaterial({
+    transparent: true,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.SrcColorFactor,
+    blendDst: THREE.OneFactor,
+    depthFunc: THREE.EqualDepth,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    alphaTest: 0.1,
+    fog: false
+  })
+  material.color.setScalar(GLINT_STRENGTH)
+  Object.assign(material.userData, { bright: true, glint: true, tint: [1, 1, 1] })
+  material.visible = false
+  const key = `glint:${version}:${picture}:${scale}`
+  withTexture(key, (map) => {
+    if (!glintTextures.has(key)) {
+      // (blurred and repeating: the picture's .mcmeta has blur, and the glint runs over and over it)
+      map.magFilter = THREE.LinearFilter
+      map.minFilter = THREE.LinearFilter
+      map.wrapS = THREE.RepeatWrapping
+      map.wrapT = THREE.RepeatWrapping
+      map.matrixAutoUpdate = false
+      map.needsUpdate = true
+      glintTextures.set(key, { texture: map, scale })
+      setGlint(glintTextures.get(key), glintMillis)
+    }
+    material.map = map
+    material.visible = !material.userData.hidden
+    material.needsUpdate = true
+  }, { key, from: (done) => loadTexture(`textures/${version}/${picture}`, done) })
+  owned.push(material)
+  return material
+}
+
+// The glint's time (TextureTransform.setupGlintTexturing: the milliseconds the game has run, times the glint
+// speed option and 8), as it was last turned to
+let glintMillis = 0
+
+function setGlint ({ texture, scale }, millis) {
+  const across = (millis % 110000) / 110000
+  const down = (millis % 30000) / 30000
+  const angle = Math.PI / 18
+  // translation(-across, down) . rotateZ(10 degrees) . scale
+  texture.matrix.set(
+    scale * Math.cos(angle), -scale * Math.sin(angle), -across,
+    scale * Math.sin(angle), scale * Math.cos(angle), down,
+    0, 0, 1
+  )
+}
+
+// Move every glint to a moment: `millis` as setupGlintTexturing has it (0 holds it where a still picture has it)
+function animateGlint (millis) {
+  glintMillis = Math.floor(millis)
+  for (const glint of glintTextures.values()) setGlint(glint, glintMillis)
+}
+
 // The material of a layer: its render type decides whether it is cut out, blended or glows
 // (net.minecraft.client.renderer.rendertype.RenderTypes), `cull` whether back faces are drawn
 // (`overlay`: it reddens when its entity is hurt)
 function layerMaterial (version, renderType, cull, texture, tint, owned, overlay = false) {
+  if (GLINTS[renderType]) return glintMaterial(version, renderType, owned)
   const bright = /^eyes|emissive/.test(renderType)
   const blended = /translucent|^eyes|banner_pattern/.test(renderType)
   const options = {
@@ -736,6 +811,8 @@ module.exports = {
   texturePath,
   saddle,
   wearOnBody,
+  animateGlint,
+  glintMaterial,
   withTexture,
   texturesPending,
   REST_AGE,

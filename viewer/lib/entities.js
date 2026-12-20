@@ -7,7 +7,7 @@ const { dispose3 } = require('./dispose')
 const { gameEntity, hasGameModel, gameModelFar, gameModelBox, variantNames, gameEntityMesh, poseGameModel, showSkinParts, hangCape, rotateGameModelPart, faceGameModel, REST_AGE, withTexture, texturePath, saddle, wearOnBody } = require('./gameModels')
 const { flameMesh, faceFlames } = require('./entity/flame')
 const { leashMesh, placeLeash, turnedOffset } = require('./entity/leash')
-const { wearArmour, holdItems, thrustSpear, swingOf, undress, itemName } = require('./wearing')
+const { wearArmour, holdItems, thrustSpear, swingOf, undress, itemName, glints } = require('./wearing')
 const { humanoidPose, armPoses } = require('./humanoid')
 const { Living, fallen } = require('./living')
 const { NameTag, tagHeight, tagKey } = require('./nameTag')
@@ -222,8 +222,8 @@ function applyLook (mesh, entity) {
       for (const part of parts) rotateGameModelPart(mesh, part, [pose.pitch ?? pose.x ?? 0, pose.yaw ?? pose.y ?? 0, pose.roll ?? pose.z ?? 0])
     }
   }
-  if ((entity.name === 'item_frame' || entity.name === 'glow_item_frame') && mesh.framed !== (entity.frameItem ?? null) + ':' + (meta.rotation ?? 0)) {
-    mesh.framed = (entity.frameItem ?? null) + ':' + (meta.rotation ?? 0)
+  if ((entity.name === 'item_frame' || entity.name === 'glow_item_frame') && mesh.framed !== (entity.frameItem ?? null) + ':' + (meta.rotation ?? 0) + ':' + entity.frameGlint) {
+    mesh.framed = (entity.frameItem ?? null) + ':' + (meta.rotation ?? 0) + ':' + entity.frameGlint
     if (mesh.framedItem) {
       mesh.framedItem.parent.remove(mesh.framedItem)
       dispose3(mesh.framedItem)
@@ -233,7 +233,7 @@ function applyLook (mesh, entity) {
       // ItemFrameRenderer.submit, for a frame facing south as the model is: out to the wall's face
       // (0.46875), turned half round, back by 0.4375, turned an eighth for each step of the item's
       // rotation, at half size
-      const item = getItemMesh(entity.frameItem, entity.version, () => new THREE.Object3D(), 'fixed')
+      const item = getItemMesh(entity.frameItem, entity.version, () => new THREE.Object3D(), 'fixed', { glint: glints({ name: entity.frameItem, glint: entity.frameGlint }) })
       const holder = new THREE.Group()
       holder.position.set(0, 0, 0.46875)
       holder.rotation.set(0, Math.PI, 0)
@@ -263,7 +263,7 @@ function defaultSkinPath (entity, version) {
 
 function getEntityMesh (entity, scene, version) {
   // A dropped item is its own item's model, and the stack only arrives after the spawn.
-  if (entity.itemName) return getItemMesh(entity.itemName, version, () => missingModel(entity), 'ground', { count: entity.itemCount, seed: entity.itemId })
+  if (entity.itemName) return getItemMesh(entity.itemName, version, () => missingModel(entity), 'ground', { count: entity.itemCount, seed: entity.itemId, glint: glints({ name: entity.itemName, glint: entity.itemGlint }) })
   if (entity.name === 'item') return null
   // The game's own model where the game's models have been loaded
   const key = modelKey(entity)
@@ -760,7 +760,10 @@ class Entities {
       // (who holds its lead, by id: null for none; what it rides)
       if (entity.leashHolder !== undefined) record.leashHolder = entity.leashHolder
       if (entity.vehicle !== undefined) record.vehicle = entity.vehicle
-      if (entity.frameItem !== undefined) record.frameItem = entity.frameItem
+      if (entity.frameItem !== undefined) {
+        record.frameItem = entity.frameItem
+        record.frameGlint = entity.frameGlint
+      }
       if (entity.equipment) record.equipment = entity.equipment
       if (entity.nameTag !== undefined) record.nameTag = entity.nameTag
       for (const key of ['pos', 'yaw', 'pitch', 'headYaw']) if (entity[key] !== undefined) record[key] = entity[key]
@@ -773,7 +776,7 @@ class Entities {
         this.discard(entity.id)
       }
       const { name, width, height, meta, username, skin, skinModel, cape, defaultSkin } = record
-      entity = { ...entity, name, width, height, meta, username, skin, skinModel, cape, defaultSkin, frameItem: record.frameItem, equipment: record.equipment, version: this.version }
+      entity = { ...entity, name, width, height, meta, username, skin, skinModel, cape, defaultSkin, frameItem: record.frameItem, frameGlint: record.frameGlint, equipment: record.equipment, version: this.version }
       if (HANGING.has(record.name) && record.pos) {
         const key = gameModelKey(record.name, record.meta)
         if (key) entity.pos = hangingPosition(record.name, record.pos, record.yaw, record.pitch, gameModelBox(key))
@@ -786,12 +789,13 @@ class Entities {
 
     // A dropped item's stack arrives after its spawn and can change; its mesh is that stack's model.
     const known = this.entities[entity.id]
-    if (known && entity.itemName !== undefined && known.itemName !== entity.itemName) this.discard(entity.id)
+    if (known && entity.itemName !== undefined && (known.itemName !== entity.itemName || known.itemGlint !== entity.itemGlint)) this.discard(entity.id)
     if (!this.entities[entity.id]) {
       if (!entity.pos) return
       const mesh = getEntityMesh(entity, this.scene, this.version)
       if (!mesh) return
       mesh.itemName = entity.itemName
+      mesh.itemGlint = entity.itemGlint
       // (by the model it was given where it has one: a painting's distance goes by its size)
       if (entity.name !== 'player') mesh.drawFar = drawDistance(mesh.modelKey ?? entity.name, entity.width, entity.height)
       mesh.head = mesh.getObjectByName ? mesh.getObjectByName('head') : undefined

@@ -344,6 +344,11 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   in its material's pictures, dyed leather, trims, elytra; heads and blocks on the head; items in either hand
   in the game's pose for it, at the stage of being used they are at (a bow drawn, a crossbow loaded). A mob
   about to strike has its arms up. The web viewer shows the bot itself that way too.
+- **The glint of enchanted things** on worn armour and wings, and on sprite items held, dropped and framed:
+  the game's glint picture added over them (`RenderTypes` `armorEntityGlint` and `glint`), moved as
+  `TextureTransform` moves it (over an item's place in the game's atlas, which the models file gives), held
+  still in a still picture. Enchanted items glint, and so do those the server says glint and those that do by
+  nature (an enchanted book).
 - **Strikes, hurt and death** (`viewer/lib/living.js`, the client's own clocks): the arm swings for six ticks
   (a spear's thrust for its own time), what is hurt is red for ten (`OverlayTexture`; its armour is not), and
   the dead fall over.
@@ -379,16 +384,15 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
 Players without skin data wear the game's default skin for their UUID (`DefaultPlayerSkin`), at the game's
 15/16 scale, their heads nodding with their pitch.
 
-Known to differ from the game: the glint of enchanted things; swimming, gliding and sleeping players (they
-stand), a cape's flutter, a spear's charge; the haste or fatigue of a swing; characters the game takes from
-GNU Unifont (written in a font of the machine's); what a block entity's own data adds besides a sign's text
-and a banner's patterns (the patterns on shields, banner patterns as worlds before 1.20.5 kept them, the skin
-on a player's head, the items on a campfire),
-thunder flashes and lightning, particles (rain splashes among
-them), mipmaps (the game's default has them; the comparison is made without), the weighted blend of
-smooth light on faces that cover part of a block's side, Fancy clouds (the viewer's are Fast, one flat
-layer), and the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order; the
-viewer detects and corrects that.
+Known to differ from the game: the glint of block items, shields and tridents; swimming, gliding and sleeping
+players (they stand), a cape's flutter, a spear's charge; the haste or fatigue of a swing; characters the game
+takes from GNU Unifont (written in a font of the machine's); what a block entity's own data adds besides a
+sign's text and a banner's patterns (the patterns on shields, banner patterns as worlds before 1.20.5 kept
+them, the skin on a player's head, the items on a campfire), thunder flashes and lightning, particles (rain
+splashes among them), mipmaps (the game's default has them; the comparison is made without), the weighted
+blend of smooth light on faces that cover part of a block's side, Fancy clouds (the viewer's are Fast, one
+flat layer), and the altitude adjustment of snow. prismarine-chunk (seen in 1.41.0) loads light arrays in the
+wrong byte order; the viewer detects and corrects that.
 
 ## Rendering beside a bot without slowing it
 

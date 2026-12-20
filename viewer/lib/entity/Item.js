@@ -1,5 +1,5 @@
 const THREE = require('three')
-const { gameItemDisplay, gameItemMesh, gameItemPose, texturePath: gameTexturePath } = require('../gameModels')
+const { gameData, gameItemDisplay, gameItemMesh, gameItemPose, glintMaterial, texturePath: gameTexturePath } = require('../gameModels')
 const { javaRandom } = require('../blockRandom')
 const { loadTexture, loadPixels, loadJSON } = globalThis.isElectron ? require('../utils.electron.js') : require('../utils')
 
@@ -74,6 +74,21 @@ function spriteGeometry (pixels, size, depth) {
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   return geometry
+}
+
+// The glint over a sprite (ItemFeatureRenderer: each quad again in the glint's render type): the sprite's
+// geometry with its picture's place turned into the place the picture has in the game's atlas (`rect`: [u0,
+// v0, u1, v1], v down), which is what the glint's picture is moved over. `frames`: how many frames the picture
+// stacks (its first is drawn).
+function glintGeometry (geometry, rect, frames) {
+  const [u0, v0, u1, v1] = rect
+  const glint = geometry.clone()
+  const uv = glint.getAttribute('uv')
+  for (let i = 0; i < uv.count; i++) {
+    // (the sprite's v runs up its whole picture; the atlas's down its first frame)
+    uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + (1 - uv.getY(i)) * frames * (v1 - v0))
+  }
+  return glint
 }
 
 // The model a block's item is drawn with, from the prepared block states: the block's own model as it
@@ -187,7 +202,8 @@ function cluster (pivot, made, count, seed) {
   })
 }
 
-function getItemMesh (itemName, version, fallback, display = 'ground', { dye, count, seed } = {}) {
+// `glint`: whether it glints (a sprite's glint is drawn where the file says where its picture is in the atlas)
+function getItemMesh (itemName, version, fallback, display = 'ground', { dye, count, seed, glint = false } = {}) {
   const group = new THREE.Object3D()
   const pivot = new THREE.Object3D()
   group.add(pivot)
@@ -252,6 +268,15 @@ function getItemMesh (itemName, version, fallback, display = 'ground', { dye, co
         mesh.matrixAutoUpdate = false
         mesh.matrix.copy(pose)
         attach(pivot, mesh)
+        const rect = glint ? gameData()?.atlas?.[texture] : undefined
+        if (rect) {
+          const frames = pixels.height > pixels.width && pixels.height % pixels.width === 0 ? pixels.height / pixels.width : 1
+          const shine = new THREE.Mesh(glintGeometry(mesh.geometry, rect, frames), glintMaterial(version, 'glint', []))
+          shine.renderOrder = index + 0.5
+          shine.matrixAutoUpdate = false
+          shine.matrix.copy(pose)
+          attach(pivot, shine)
+        }
         rest()
       }))
     })

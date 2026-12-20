@@ -2,7 +2,7 @@
 const THREE = require('three')
 global.THREE = THREE
 const gameModels = require('../viewer/lib/gameModels')
-const { wornLayers, wearArmour, holdItems, heldItemKey, swingOf } = require('../viewer/lib/wearing')
+const { wornLayers, wearArmour, holdItems, heldItemKey, swingOf, glints } = require('../viewer/lib/wearing')
 const { Entities } = require('../viewer/lib/entities')
 
 const SQUARE = [0, 0, -1, 0, 0, 0, 0, 0, 16, 0, 0, 1, 0, 16, 16, 0, 1, 1, 0, 16, 0, 0, 1]
@@ -39,6 +39,7 @@ function fixture () {
       leather: { humanoid: [{ tex: 'minecraft:leather.png', dye: 0xa06540 }, { tex: 'minecraft:overlay.png' }] },
       elytra: { wings: [{ tex: 'minecraft:elytra.png', player: true }] }
     },
+    foil: ['enchanted_book'],
     equippable: { iron_helmet: ['head', 'iron'], iron_chestplate: ['chest', 'iron'], iron_leggings: ['legs', 'iron'], leather_chestplate: ['chest', 'leather'], elytra: ['chest', 'elytra'] },
     trims: { patterns: ['bolt', 'coast'], materials: [{ palette: 'amethyst', darker: {} }, { palette: 'iron', darker: { iron: 'iron_darker' } }] },
     swings: { iron_spear: ['STAB', 19, 0.38] },
@@ -59,6 +60,15 @@ describe('armour', () => {
     expect(wornLayers('player', 'legs', 'iron_leggings', '26.1').map(({ tex }) => tex)).toEqual(['minecraft:iron_legs.png'])
     expect(wornLayers('player', 'head', 'iron_chestplate', '26.1')).toEqual([]) // not worn there
     expect(wornLayers('player', 'head', 'dirt', '26.1')).toEqual([])
+  })
+
+  test('what glints has the glint over its first picture, once', () => {
+    const types = (item) => wornLayers('player', 'chest', item, '26.1').map(({ rt }) => rt)
+    expect(types({ name: 'iron_chestplate', glint: true })).toEqual(['armor_cutout_no_cull', 'armor_entity_glint'])
+    expect(types({ name: 'leather_chestplate', glint: true })).toEqual(['armor_cutout_no_cull', 'armor_entity_glint', 'armor_cutout_no_cull'])
+    expect(types('iron_chestplate')).toEqual(['armor_cutout_no_cull'])
+    // (as WorldView says, else as its kind glints)
+    expect([glints({ name: 'iron_sword', glint: true }), glints({ name: 'enchanted_book', glint: false }), glints('enchanted_book'), glints('iron_sword')]).toEqual([true, false, true, false])
   })
 
   test('leather is dyed and its stitching is not; undyed it is brown', () => {

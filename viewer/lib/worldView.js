@@ -30,8 +30,24 @@ function defaultSkin (uuid) {
   return { skinModel: index < 9 ? 'slim' : undefined, defaultSkin: DEFAULT_SKINS[index % 9] }
 }
 
-// What lies on the ground as a dropped item: { itemName, itemCount, itemId } (its number, which picks where the
-// copies of a stack lie), or {}
+// Whether the item in a slot of metadata (a dropped item's, a frame's) glints: true or false where it says,
+// undefined where it glints as its kind does (as shownItem has it)
+function slotGlint (slot) {
+  const components = Array.isArray(slot?.components) ? slot.components : undefined
+  const component = (type) => components?.find(one => one.type === type)?.data
+  return glintOf(component('enchantment_glint_override'), components ? component('enchantments')?.enchantments : (slot?.nbtData?.value?.Enchantments ?? slot?.nbtData?.value?.ench)?.value?.value)
+}
+
+// ItemStack.hasFoil, of what can be told: the glint override where there is one, else whether it is
+// enchanted; undefined for neither
+function glintOf (override, enchantments) {
+  if (typeof override === 'boolean') return override
+  if (enchantments?.length > 0) return true
+  return undefined
+}
+
+// What lies on the ground as a dropped item: { itemName, itemCount, itemId (its number, which picks where the
+// copies of a stack lie), itemGlint? }, or {}
 function droppedItem (registry, entity) {
   if (entity.name !== 'item' || !entity.metadata) return {}
   const keys = registry.entitiesByName?.item?.metadataKeys
@@ -39,7 +55,8 @@ function droppedItem (registry, entity) {
   const slot = slots.find(slot => slot && typeof slot === 'object' && slot.present !== false && slot.itemCount !== 0 && (slot.itemId ?? slot.blockId) >= 0)
   if (!slot) return {}
   const id = slot.itemId ?? slot.blockId
-  return { itemName: registry.items[id]?.name, itemCount: slot.itemCount ?? 1, itemId: id }
+  const glint = slotGlint(slot)
+  return { itemName: registry.items[id]?.name, itemCount: slot.itemCount ?? 1, itemId: id, ...(glint === undefined ? {} : { itemGlint: glint }) }
 }
 
 // The entity metadata that decides how an entity is drawn, by the names minecraft-data gives the keys
@@ -48,13 +65,14 @@ const LOOK_KEYS = new Set(['flags', 'collar_color', 'anger_end_time', 'shared_fl
   'left_arm_pose', 'right_arm_pose', 'left_leg_pose', 'right_leg_pose', 'rotation', 'painting_variant', 'size', 'value',
   'puff_state', 'color', 'immune_to_zombification', 'drowned_conversion'])
 
-// { meta: { key: value }, frameItem } for an entity: its look-deciding metadata and, for an item frame,
+// { meta: { key: value }, frameItem, frameGlint? } for an entity: its look-deciding metadata and, for an item frame,
 // the name of the item in it (null for none). Empty when the entity has no metadata yet.
 function entityLook (registry, entity) {
   const keys = registry.entitiesByName?.[entity.name]?.metadataKeys
   if (!keys || !entity.metadata) return {}
   const meta = {}
   let frameItem
+  let frameGlint
   for (let index = 0; index < keys.length; index++) {
     const value = entity.metadata[index]
     if (value === undefined) continue
@@ -62,13 +80,16 @@ function entityLook (registry, entity) {
     if (keys[index] === 'item' && (entity.name === 'item_frame' || entity.name === 'glow_item_frame')) {
       const id = value && typeof value === 'object' && value.itemCount !== 0 && value.present !== false ? (value.itemId ?? value.blockId) : undefined
       frameItem = id === undefined || id < 0 ? null : (registry.items[id]?.name ?? null)
+      if (frameItem) frameGlint = slotGlint(value)
     }
   }
-  return frameItem === undefined ? { meta } : { meta, frameItem }
+  if (frameItem === undefined) return { meta }
+  return frameGlint === undefined ? { meta, frameItem } : { meta, frameItem, frameGlint }
 }
 
 // An item as the viewer draws it on someone (viewer/lib/wearing.js): its name, or with what of its
-// components shows { name, dye, trim: { material, pattern }, charged }; null for none
+// components shows { name, dye, trim: { material, pattern }, charged, glint }; null for none. `glint`: true
+// where it is enchanted or told to glint, false where told not to; absent where it glints as its kind does.
 function shownItem (item, registry) {
   if (!item || !item.name) return null
   const component = (type) => item.components?.find?.(one => one.type === type)?.data
@@ -81,6 +102,8 @@ function shownItem (item, registry) {
   const material = trim?.material?.materialId ?? trim?.material
   const pattern = trim?.pattern?.patternId ?? trim?.pattern
   if (typeof material === 'number' && typeof pattern === 'number') shown.trim = { material, pattern }
+  const glint = glintOf(component('enchantment_glint_override'), item.components?.length > 0 ? component('enchantments')?.enchantments : (item.nbt?.value?.Enchantments ?? item.nbt?.value?.ench)?.value?.value)
+  if (glint !== undefined) shown.glint = glint
   const projectiles = component('charged_projectiles')?.projectiles
   if (projectiles?.length > 0) shown.charged = registry?.items[projectiles[0].itemId]?.name === 'firework_rocket' ? 'rocket' : 'arrow'
   else if (item.name === 'crossbow' && item.nbt?.value?.Charged?.value) shown.charged = 'arrow'
@@ -242,8 +265,8 @@ class WorldView extends EventEmitter {
         send(entityDescription(bot, e))
       },
       entityUpdate: function (e) {
-        const { itemName, itemCount, itemId } = droppedItem(bot.registry, e)
-        if (itemName !== undefined) worldView.emitter.emit('entity', { id: e.id, pos: e.position, itemName, itemCount, itemId })
+        const dropped = droppedItem(bot.registry, e)
+        if (dropped.itemName !== undefined) worldView.emitter.emit('entity', { id: e.id, pos: e.position, ...dropped })
         else if (!hidden(e) && e.name !== 'item') {
           // (metadata arrives after the spawn, and changes: a sheep is shorn, a frame is given an item)
           const look = entityLook(bot.registry, e)
@@ -602,4 +625,4 @@ class WorldView extends EventEmitter {
   }
 }
 
-module.exports = { shownItem, entityNameTag, defaultSkin, WorldView, lightSections }
+module.exports = { shownItem, droppedItem, entityLook, entityNameTag, defaultSkin, WorldView, lightSections }

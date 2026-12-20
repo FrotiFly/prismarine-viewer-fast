@@ -5,7 +5,7 @@
 
 const EventEmitter = require('events')
 const { Vec3 } = require('vec3')
-const { WorldView, shownItem } = require('../viewer/lib/worldView')
+const { WorldView, shownItem, droppedItem, entityLook } = require('../viewer/lib/worldView')
 
 // A world whose getColumnAt stays pending until the test resolves it, so a load can be left in
 // flight while the column is unloaded or the world is replaced.
@@ -155,5 +155,25 @@ describe('what WorldView tells of entities and blocks', () => {
     expect([loaded(896), loaded(900)]).toEqual(['arrow', 'rocket'])
     // (before components)
     expect(shownItem({ name: 'leather_boots', nbt: { value: { display: { value: { color: { value: 0xff0000 } } } } } }, registry)).toEqual({ name: 'leather_boots', dye: 0xff0000 })
+  })
+
+  test('a dropped item and a framed one say whether they glint, from their slot', () => {
+    const items = { entitiesByName: { item: { metadataKeys: ['shared_flags', 'item'] }, item_frame: { metadataKeys: ['shared_flags', 'item', 'rotation'] } }, items: { 7: { name: 'iron_sword' } } }
+    const slot = (components) => ({ itemId: 7, itemCount: 1, components })
+    const enchanted = [{ type: 'enchantments', data: { enchantments: [{ id: 1, level: 1 }] } }]
+    expect(droppedItem(items, { name: 'item', metadata: [0, slot(enchanted)] })).toEqual({ itemName: 'iron_sword', itemCount: 1, itemId: 7, itemGlint: true })
+    expect(droppedItem(items, { name: 'item', metadata: [0, slot([])] })).toEqual({ itemName: 'iron_sword', itemCount: 1, itemId: 7 })
+    expect(entityLook(items, { name: 'item_frame', metadata: [0, slot([{ type: 'enchantment_glint_override', data: true }]), 0] })).toMatchObject({ frameItem: 'iron_sword', frameGlint: true })
+    expect(entityLook(items, { name: 'item_frame', metadata: [0, slot([]), 0] })).not.toHaveProperty('frameGlint')
+  })
+
+  test('whether an item glints: enchanted, or told to glint or not; else nothing said', () => {
+    const enchanted = { type: 'enchantments', data: { enchantments: [{ id: 12, level: 2 }] } }
+    expect(shownItem({ name: 'iron_sword', components: [enchanted] }, registry)).toEqual({ name: 'iron_sword', glint: true })
+    expect(shownItem({ name: 'iron_sword', components: [enchanted, { type: 'enchantment_glint_override', data: false }] }, registry)).toEqual({ name: 'iron_sword', glint: false })
+    expect(shownItem({ name: 'iron_sword', components: [{ type: 'enchantment_glint_override', data: true }] }, registry)).toEqual({ name: 'iron_sword', glint: true })
+    expect(shownItem({ name: 'iron_sword', components: [{ type: 'enchantments', data: { enchantments: [] } }] }, registry)).toBe('iron_sword')
+    // (before components: the item's NBT lists its enchantments)
+    expect(shownItem({ name: 'iron_sword', nbt: { value: { Enchantments: { value: { value: [{ id: { value: 'minecraft:sharpness' } }] } } } } }, registry)).toEqual({ name: 'iron_sword', glint: true })
   })
 })
