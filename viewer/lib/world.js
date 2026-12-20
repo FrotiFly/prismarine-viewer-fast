@@ -51,8 +51,8 @@ function swappedLightX (x) {
 // Blocks that are water as well as themselves without a waterlogged property
 const WATER_PLANTS = new Set(['kelp', 'kelp_plant', 'seagrass', 'tall_seagrass', 'bubble_column'])
 
-// How many sections' block states are kept unpacked (16 KB each)
-const UNPACKED_SECTIONS = 256
+// How many sections' block states are kept unpacked (8 KB each with Uint16Array, 16 KB with Uint32Array)
+const UNPACKED_SECTIONS = 64
 
 // The 4096 values of a packed section (prismarine-chunk's BitArrayNoSpan: as many whole values to each 64-bit
 // word, kept as two halves, low first, as fit in it), through its palette if it has one, into `out`
@@ -85,6 +85,12 @@ class World {
     this.minY = new this.Chunk().minY ?? 0
     this.lightByteOrderSwapped = lightByteOrderSwapped(this.Chunk)
     this.blocksByStateId = mcData(version).blocksByStateId
+    let maxStateId = 0
+    for (const id in this.blocksByStateId) {
+      const n = Number(id)
+      if (n > maxStateId) maxStateId = n
+    }
+    this.StateArray = maxStateId <= 65535 ? Uint16Array : Uint32Array
     this.lightInfoCache = {}
     this.columnTops = {}
     this.lightScratch = new Vec3(0, 0, 0)
@@ -182,7 +188,7 @@ class World {
     const bz = Math.floor(z)
     const column = this.columnAt(bx, bz)
     if (!column) return null
-    const at = (yy) => this.blocksByStateId[column.getBlockStateId(new Vec3(bx & 15, yy, bz & 15))]
+    const at = (yy) => this.blocksByStateId[column.getBlockStateId(this.posScratch.set(bx & 15, yy, bz & 15))]
     const block = at(by)
     if (block?.name === 'powder_snow') return { kind: 'powder_snow', level: 1 }
     if (block?.name !== 'lava') return null
@@ -196,7 +202,7 @@ class World {
     const bz = Math.floor(z)
     const column = this.columnAt(bx, bz)
     if (!column) return 0
-    const at = (yy) => this.blocksByStateId[column.getBlockStateId(new Vec3(bx & 15, yy, bz & 15))]
+    const at = (yy) => this.blocksByStateId[column.getBlockStateId(this.posScratch.set(bx & 15, yy, bz & 15))]
     const block = at(by)
     if (!block) return 0
     if (block.name !== 'water') {
@@ -255,7 +261,7 @@ class World {
     for (let y = minY + (column.worldHeight ?? 256) - 1; y >= minY; y--) {
       // an empty section holds nothing to stop the rain
       if ((y & 15) === 15 && !column.sections[(y - minY) >> 4]) { y -= 15; continue }
-      const stateId = column.getBlockStateId(new Vec3(lx, y, lz))
+      const stateId = column.getBlockStateId(this.posScratch.set(lx, y, lz))
       if (stateId === 0) continue
       const block = this.blocksByStateId[stateId]
       if (block && (block.boundingBox === 'block' || block.name === 'water' || block.name === 'lava')) { top = y + 1; break }
@@ -309,7 +315,7 @@ class World {
     const column = this.columnAt(x, z)
     const minY = column?.minY ?? 0
     if (!column || y < minY || y >= minY + (column.worldHeight ?? 256)) return null
-    return this.lightInfoOf(column.getBlockStateId(new Vec3(x & 15, y, z & 15)))
+    return this.lightInfoOf(column.getBlockStateId(this.posScratch.set(x & 15, y, z & 15)))
   }
 
   // Recompute the light around a changed block (see lighting.js). Returns how many positions changed.
@@ -391,7 +397,7 @@ class World {
       const [oldest, array] = this.unpacked.entries().next().value
       this.unpacked.delete(oldest)
       states = array
-    } else states = new Uint32Array(4096)
+    } else states = new this.StateArray(4096)
     const container = section.data
     if (container && container.value !== undefined && container.capacity === 4096) states.fill(container.value)
     else if (container?.data?.valuesPerLong && container.data.capacity === 4096) unpackStates(container.data, container.palette, states)

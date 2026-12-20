@@ -1,7 +1,21 @@
 const THREE = require('three')
 const { gameData, gameItemDisplay, gameItemMesh, gameItemPose, glintMaterial, texturePath: gameTexturePath } = require('../gameModels')
 const { javaRandom } = require('../blockRandom')
-const { loadTexture, loadPixels, loadJSON } = globalThis.isElectron ? require('../utils.electron.js') : require('../utils')
+const { lazyJson } = require('../lazyJson')
+const { loadTexture, loadPixels, loadJSON, loadBytes, readShared } = globalThis.isElectron ? require('../utils.electron.js') : require('../utils')
+
+const blockStatesCache = {}
+function loadBlocksStates (version, cb) {
+  if (blockStatesCache[version]) return blockStatesCache[version].then(cb)
+  if (readShared) {
+    blockStatesCache[version] = Promise.resolve(lazyJson(readShared(`blocksStates/${version}.json`)))
+  } else if (loadBytes) {
+    blockStatesCache[version] = new Promise(resolve => loadBytes(`blocksStates/${version}.json`, bytes => resolve(lazyJson(bytes))))
+  } else {
+    blockStatesCache[version] = new Promise(resolve => loadJSON(`blocksStates/${version}.json`, resolve))
+  }
+  blockStatesCache[version].then(cb)
+}
 
 // Ground display of the two item model parents: item/generated is the sprite at half scale extruded one
 // pixel deep, block/block is the block at quarter scale.
@@ -297,7 +311,7 @@ function getItemMesh (itemName, version, fallback, display = 'ground', { dye, co
       // scale models/block/block.json gives the display (a quarter on the ground, raised three
       // sixteenths; a half in a frame). One texture on a plain box, as this used to be drawn, put a
       // log's end grain on all six sides. (Tinted faces, a grass block's top, are left untinted here.)
-      loadJSON(`blocksStates/${version}.json`, blocksStates => {
+      loadBlocksStates(version, blocksStates => {
         if (disposed) return
         const model = blockItemModel(blocksStates, itemName)
         if (!model) return boxItem()

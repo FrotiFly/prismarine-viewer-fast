@@ -64,6 +64,9 @@ class EntityOutline {
     this.blit = pass(BLIT, {}, true)
     this.silhouettes = new Map()
     this.targets = null
+    this._size = new THREE.Vector2()
+    this._clearColor = new THREE.Color()
+    this._swapped = []
   }
 
   // The render targets at a size: the silhouettes' (its texels taken as they are, with a depth of its own),
@@ -121,26 +124,29 @@ class EntityOutline {
     if (glowing.length === 0) return
     // (the context's own size: a renderer drawing to a context it did not make may not know it)
     const gl = renderer.getContext()
-    const size = new THREE.Vector2(gl.drawingBufferWidth, gl.drawingBufferHeight)
+    const size = this._size.set(gl.drawingBufferWidth, gl.drawingBufferHeight)
     const { outline, swap, across } = this.targetsAt(size.x, size.y)
     const autoClear = renderer.autoClear
-    const clearColor = renderer.getClearColor(new THREE.Color())
+    const clearColor = renderer.getClearColor(this._clearColor)
     const clearAlpha = renderer.getClearAlpha()
     renderer.autoClear = false
     renderer.setRenderTarget(outline)
     renderer.setClearColor(0x000000, 0)
     renderer.clear(true, true, false)
-    for (const mesh of glowing) {
-      const swapped = []
+    const swapped = this._swapped
+    for (let i = 0; i < glowing.length; i++) {
+      const mesh = glowing[i]
+      const outlineColor = mesh.outlineColor ?? [1, 1, 1]
+      swapped.length = 0
       mesh.traverse((object) => {
         if (!object.isMesh || !object.material || object.name === 'flames' || object.parent?.name === 'flames' || !object.visible) return
         if (Array.isArray(object.material)) return
-        swapped.push([object, object.material])
-        object.material = this.silhouetteOf(object.material, mesh.outlineColor ?? [1, 1, 1])
+        swapped.push(object, object.material)
+        object.material = this.silhouetteOf(object.material, outlineColor)
       })
       // (the entity alone, where it stands in the world)
       renderer.render(mesh, camera)
-      for (const [object, material] of swapped) object.material = material
+      for (let j = 0; j < swapped.length; j += 2) swapped[j].material = swapped[j + 1]
     }
     this.runPass(renderer, this.sobel, outline, swap, size)
     this.runPass(renderer, this.blurAcross, swap, across, size)

@@ -869,26 +869,30 @@ function growUint32 (arr, needed) {
 
 // Vertices as they are made, in typed arrays that grow and are used again for the next section
 class Vertices {
-  constructor () {
+  constructor (initialRoom = 2048, maxIdleRoom = 16384, indexRoom = 1024, flagRoom = 128) {
     this.room = 0
-    this.indices = WAYS.map(() => new Uint32Array(2048))
+    this.initialRoom = initialRoom
+    this.maxIdleRoom = maxIdleRoom
+    this.indices = WAYS.map(() => new Uint32Array(indexRoom))
     this.wayCounts = new Int32Array(WAYS.length)
-    this.blendIndices = new Uint32Array(1024)
+    this.blendIndices = new Uint32Array(indexRoom >> 1 || 64)
     this.blendCount = 0
-    this.single = new Uint8Array(512)
-    this.blend = new Uint8Array(512)
+    this.single = new Uint8Array(flagRoom)
+    this.blend = new Uint8Array(flagRoom)
     this.liquidFaceCount = 0
-    this.grow(4096)
+    this.grow(initialRoom)
     this.clear()
   }
 
   clear () {
-    if (this.room > 16384) this.resetSize(4096)
+    if (this.room > this.maxIdleRoom) this.resetSize(this.initialRoom)
     this.count = 0
     this.wayCounts.fill(0)
     this.blendCount = 0
     this.liquidFaceCount = 0
     this.animated = false
+    this.hasMultiFrame = false
+    this.maxCell = 0
   }
 
   resetSize (room) {
@@ -1015,6 +1019,13 @@ class Vertices {
     this.uvs[at2] = u
     this.uvs[at2 + 1] = v
     this.tiles[at] = frames
+    if (frames >= TILE) {
+      const cell = (frames / TILE) | 0
+      if (cell > this.maxCell) this.maxCell = cell
+      if (frames - cell * TILE !== 1) this.hasMultiFrame = true
+    } else if (frames !== 1) {
+      this.hasMultiFrame = true
+    }
     if (this.animated) {
       this.animations[at2] = frametime
       this.animations[at2 + 1] = framestep
@@ -1031,8 +1042,8 @@ class Vertices {
   }
 }
 
-const solids = new Vertices()
-const liquids = new Vertices()
+const solids = new Vertices(2048, 16384, 1024, 64)
+const liquids = new Vertices(512, 4096, 64, 128)
 const sectionView = new SectionView()
 const chosenScratch = []
 
@@ -1333,12 +1344,29 @@ function finish (sx, sy, sz, near, packPositions = false) {
   if (l2 > 0) lights.set(liquids.lights.subarray(0, l2), s2)
   geometry.lights = lights
 
-  const tiles = new Float32Array(count)
-  if (sCount > 0) tiles.set(solids.tiles.subarray(0, sCount))
-  if (lCount > 0) tiles.set(liquids.tiles.subarray(0, lCount), sCount)
-  geometry.tiles = tiles
+  const hasAnim = solids.animated || liquids.animated
+  const canPackTiles = packPositions && !hasAnim && !solids.hasMultiFrame && !liquids.hasMultiFrame && solids.maxCell <= 65535 && liquids.maxCell <= 65535
+  if (canPackTiles) {
+    const tiles = new Uint16Array(count)
+    const sTiles = solids.tiles
+    for (let i = 0; i < sCount; i++) {
+      const f = sTiles[i]
+      tiles[i] = f >= TILE ? (f / TILE) | 0 : 0
+    }
+    const lTiles = liquids.tiles
+    for (let i = 0; i < lCount; i++) {
+      const f = lTiles[i]
+      tiles[sCount + i] = f >= TILE ? (f / TILE) | 0 : 0
+    }
+    geometry.tiles = tiles
+  } else {
+    const tiles = new Float32Array(count)
+    if (sCount > 0) tiles.set(solids.tiles.subarray(0, sCount))
+    if (lCount > 0) tiles.set(liquids.tiles.subarray(0, lCount), sCount)
+    geometry.tiles = tiles
+  }
 
-  if (solids.animated || liquids.animated) {
+  if (!canPackTiles) {
     const animations = new Float32Array(c2)
     if (solids.animated) {
       animations.set(solids.animations.subarray(0, s2))

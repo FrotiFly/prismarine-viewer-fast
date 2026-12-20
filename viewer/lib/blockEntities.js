@@ -305,7 +305,7 @@ class BlockEntities {
     const states = {}
     for (const [key, value] of Object.entries(properties ?? {})) states[key] = String(value)
     // (a campfire itself is a block the mesher draws: here only what cooks on it, an empty group for nothing)
-    if (/campfire$/.test(blockName)) {
+    if (blockName.endsWith('campfire')) {
       const items = campfireItems(this.blockData.get(posKey), states.facing, this.version) ?? new THREE.Group()
       // (which of its four slots hold something: they smoke as they cook)
       const held = plain(this.blockData.get(posKey))?.Items
@@ -383,7 +383,9 @@ class BlockEntities {
 
   // Show what depends on how far the camera is (the outlines of glowing sign text)
   nearCamera (position) {
-    for (const group of Object.values(this.meshes)) {
+    const meshes = this.meshes
+    for (const key in meshes) {
+      const group = meshes[key]
       if (group.signText) showOutlines(group.signText, group.lightAt, position)
     }
   }
@@ -469,13 +471,16 @@ class BlockEntities {
     const age = this.still ? this.gameTime : this.gameTime + (now - this.toldAt) / 50
     const whole = Math.floor(age)
     const partial = age - whole
-    for (const group of Object.values(this.meshes)) {
-      const flags = /banner$/.test(group.blockName ?? '') ? group.gameModel?.parts.flag : undefined
+    const meshes = this.meshes
+    for (const key in meshes) {
+      const group = meshes[key]
+      const blockName = group.blockName
+      const flags = blockName && blockName.endsWith('banner') ? group.gameModel?.parts.flag : undefined
       if (!flags) continue
       const at = group.position
       const phase = ((((at.x * 7 + at.y * 9 + at.z * 13 + whole) % 100) + 100) % 100 + partial) / 100
       const xRot = (-0.0125 + 0.01 * Math.cos(Math.PI * 2 * phase)) * Math.PI
-      for (const flag of flags) flag.rotation.x = xRot
+      for (let i = 0; i < flags.length; i++) flags[i].rotation.x = xRot
     }
   }
 
@@ -485,7 +490,9 @@ class BlockEntities {
   // `colorAt(pos, emission)`: the light's colour at a place, `emission` the least block and sky light (text
   // that glows is drawn at full light, 15)
   setLight (colorAt) {
-    for (const group of Object.values(this.meshes)) {
+    const meshes = this.meshes
+    for (const key in meshes) {
+      const group = meshes[key]
       const color = colorAt(group.lightAt)
       if (!color) continue
       if (group.lightMaterial) group.lightMaterial.color.setRGB(color[0], color[1], color[2])
@@ -495,9 +502,10 @@ class BlockEntities {
         group.traverse((part) => {
           const material = part.material
           if (!material || material.userData.bright) return
-          const tint = material.userData.tint ?? [1, 1, 1]
+          const tint = material.userData.tint
           const light = material.userData.emission ? (full = full ?? colorAt(group.lightAt, material.userData.emission) ?? color) : color
-          material.color.setRGB(light[0] * tint[0], light[1] * tint[1], light[2] * tint[2])
+          if (tint) material.color.setRGB(light[0] * tint[0], light[1] * tint[1], light[2] * tint[2])
+          else material.color.setRGB(light[0], light[1], light[2])
         })
       }
     }

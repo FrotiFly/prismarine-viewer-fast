@@ -75,6 +75,22 @@ class Viewer {
     this.domElement = renderer.domElement
     this.playerHeight = 1.6
     this.isSneaking = false
+    this._fogForward = new THREE.Vector3()
+    this._fogInput = { renderDistance: 0, flat: false, waterVision: 1, minY: 0, effects: null, forward: [0, 0, 0], inWater: false, inFluid: undefined, spectator: false, rainFog: 0, cameraY: 0 }
+    this._skyOptions = { moonPhase: 'full_moon', gameTime: 0, clouds: true, fog: null, darkDisc: false }
+    this._nearestPlayerCb = (x, y, z) => this.nearestPlayer(x, y, z)
+    this._entityLightCb = (pos, emission) => this.entityLightAt(pos, emission)
+    this._weatherLightScratch = { x: 0, y: 0, z: 0 }
+    this._weatherPrecipCb = (x, z) => {
+      const weather = typeof this.lightSource.precipitationAt === 'function' ? this.lightSource : this.world.asked
+      return weather.precipitationAt(x, z)
+    }
+    this._weatherLightCb = (x, y, z) => {
+      const p = this._weatherLightScratch
+      p.x = x; p.y = y; p.z = z
+      return this.lightSource.lightAt(p)
+    }
+    this._weatherColorCb = (block, sky) => lightmapColor(block / 15, sky / 15, this.environment)
   }
 
   // Set the time of day and weather. `timeline` and `dimension` are the game's own data files
@@ -198,10 +214,14 @@ class Viewer {
       for (let i = 0; i < ticks; i++) this.eatingBits()
       for (let i = 0; i < ticks; i++) this.rocketTrails()
       for (let i = 0; i < ticks; i++) {
-        for (const group of Object.values(this.world.blockEntities?.meshes ?? {})) {
-          if (!/campfire$/.test(group.blockName ?? '') || !(group.properties?.lit === true || group.properties?.lit === 'true') || !group.lightAt) continue
-          const signal = group.properties.signal_fire === true || group.properties.signal_fire === 'true'
-          campfireTick({ x: group.lightAt.x - 0.5, y: group.lightAt.y - 0.5, z: group.lightAt.z - 0.5 }, { signal, facing: group.properties.facing, cooking: group.cooking ?? [] }, add)
+        const meshes = this.world.blockEntities?.meshes
+        if (meshes) {
+          for (const key in meshes) {
+            const group = meshes[key]
+            if (!group.blockName || !group.blockName.endsWith('campfire') || !(group.properties?.lit === true || group.properties?.lit === 'true') || !group.lightAt) continue
+            const signal = group.properties.signal_fire === true || group.properties.signal_fire === 'true'
+            campfireTick({ x: group.lightAt.x - 0.5, y: group.lightAt.y - 0.5, z: group.lightAt.z - 0.5 }, { signal, facing: group.properties.facing, cooking: group.cooking ?? [] }, add)
+          }
         }
       }
     }
@@ -388,34 +408,43 @@ class Viewer {
     const env = this.environment
     if (!this.fogSettings) {
       if (!this.scene.background || !this.scene.background.isColor) this.scene.background = new THREE.Color()
-      this.scene.background.setRGB(...env.skyColor)
+      const sc = env.skyColor
+      this.scene.background.setRGB(sc[0], sc[1], sc[2])
       this.scene.fog = null
       this.fog = null
       return
     }
     const position = this.camera.position
-    if (!this._fogForward) this._fogForward = new THREE.Vector3()
     const forward = this.camera.getWorldDirection(this._fogForward)
     const light = this.lightSource ? this.lightSource.lightAt(position) : null
     // (not known yet: as it was a moment ago)
     if (light) this.skyAtCamera = light.sky
     const openSky = Math.min(1, Math.max(0, ((this.skyAtCamera ?? 15) - 8) / 7))
-    const fog = computeFog(env, {
-      ...this.fogSettings,
-      forward: [forward.x, forward.y, forward.z],
-      ...cameraFluid(this.lightSource, position),
-      spectator: this.entities.spectatorCamera,
-      rainFog: (env.rain ?? 0) * openSky,
-      cameraY: position.y
-    })
+    const fluid = cameraFluid(this.lightSource, position)
+    const input = this._fogInput
+    input.renderDistance = this.fogSettings.renderDistance
+    input.flat = this.fogSettings.flat
+    input.waterVision = this.fogSettings.waterVision
+    input.minY = this.fogSettings.minY
+    input.effects = this.fogSettings.effects
+    input.forward[0] = forward.x
+    input.forward[1] = forward.y
+    input.forward[2] = forward.z
+    input.inWater = fluid.inWater
+    input.inFluid = fluid.inFluid
+    input.spectator = this.entities.spectatorCamera
+    input.rainFog = (env.rain ?? 0) * openSky
+    input.cameraY = position.y
+    const fog = computeFog(env, input)
     this.fog = fog
     if (!this.scene.fog) this.scene.fog = new THREE.Fog(0xffffff, 1, 2)
-    this.scene.fog.color.setRGB(...fog.color)
+    const fc = fog.color
+    this.scene.fog.color.setRGB(fc[0], fc[1], fc[2])
     this.scene.fog.near = fog.renderDistanceStart
     this.scene.fog.far = fog.renderDistanceEnd
     fogUniforms.mcFogEnv.value.set(fog.environmentalStart, fog.environmentalEnd)
     if (!this.scene.background || !this.scene.background.isColor) this.scene.background = new THREE.Color()
-    this.scene.background.setRGB(...fog.color)
+    this.scene.background.setRGB(fc[0], fc[1], fc[2])
   }
 
   // Draw the frame with a WebGLRenderer, and over it the outlines of what glows (outline.js)
@@ -588,10 +617,16 @@ class Viewer {
   relightPending (budgetMs = Infinity, near = this.camera.position) {
     if (!this.relightQueue || this.relightQueue.size === 0) return 0
     const until = performance.now() + budgetMs
-    const order = [...this.relightQueue.keys()].map((cell) => {
-      const [cx, cy, cz] = cell.split(',').map(Number)
-      return { cell, distance: Math.hypot(cx * 16 + 8 - near.x, cy * 16 + 8 - near.y, cz * 16 + 8 - near.z) }
-    }).sort((a, b) => a.distance - b.distance)
+    const order = []
+    for (const cell of this.relightQueue.keys()) {
+      const c1 = cell.indexOf(',')
+      const c2 = cell.indexOf(',', c1 + 1)
+      const dx = Number(cell.slice(0, c1)) * 16 + 8 - near.x
+      const dy = Number(cell.slice(c1 + 1, c2)) * 16 + 8 - near.y
+      const dz = Number(cell.slice(c2 + 1)) * 16 + 8 - near.z
+      order.push({ cell, d2: dx * dx + dy * dy + dz * dz })
+    }
+    order.sort((a, b) => a.d2 - b.d2)
     for (const { cell } of order) {
       const light = []
       this.localWorld.relightPositions([...this.relightQueue.get(cell).values()], light)
@@ -689,32 +724,31 @@ class Viewer {
     this.entities.animate(this.camera)
     this.animateParticles()
     this.placeFaces()
-    this.world.blockEntities.animate((x, y, z) => this.nearestPlayer(x, y, z))
+    this.world.blockEntities.animate(this._nearestPlayerCb)
     // (the glint runs with the time the game has run, times its speed, 0.5 by default; a still picture holds it)
     animateGlint(this.entities.stillItems ? 0 : performance.now() * 0.5 * 8)
     this.world.blockEntities.nearCamera(this.camera.position)
     this.followBiome()
     this.followFlash()
     this.updateFog()
-    this.entities.setLight((pos, emission) => this.entityLightAt(pos, emission))
+    this.entities.setLight(this._entityLightCb)
     // (whether a swimmer is in water, Entity.isInWater: by the water at its feet, a little up)
     if (!this.entities.inWater) this.entities.inWater = (pos) => typeof this.lightSource?.inWater === 'function' && !!this.lightSource.inWater({ x: pos.x, y: pos.y + 0.1, z: pos.z })
     // (a lead is lit along its length by the light's levels, each turned into a colour by the lightmap)
     if (!this.entities.leashLight) {
       this.entities.leashLight = {
         levels: (pos) => this.lightSource && this.lightSource.lightAt(pos),
-        color: (block, sky) => lightmapColor(block / 15, sky / 15, this.environment)
+        color: this._weatherColorCb
       }
     }
-    this.world.blockEntities.setLight((pos, emission) => this.entityLightAt(pos, emission))
+    this.world.blockEntities.setLight(this._entityLightCb)
     if (this.precipitation.level > 0) {
-      const weather = typeof this.lightSource.precipitationAt === 'function' ? this.lightSource : this.world.asked
       this.precipitation.update(
         this.camera,
-        (x, z) => weather.precipitationAt(x, z),
+        this._weatherPrecipCb,
         this.weatherTicks ?? this.skyState?.gameTime ?? 0,
-        (x, y, z) => this.lightSource.lightAt({ x, y, z }),
-        (block, sky) => lightmapColor(block / 15, sky / 15, this.environment),
+        this._weatherLightCb,
+        this._weatherColorCb,
         // (the server's, else the game's own: 63, or -63 in a superflat world)
         this.seaLevel ?? (this.fogSettings && this.fogSettings.flat ? -63 : 63)
       )
@@ -723,7 +757,13 @@ class Viewer {
     if (this.skyState) {
       // ClientLevelData.getHorizonHeight: 63, or the bottom of a superflat world
       const horizon = this.fogSettings && this.fogSettings.flat ? this.world.minY : 63
-      this.sky.update(this.camera, this.environment, { ...this.skyState, fog: this.fog, darkDisc: this.camera.position.y < horizon })
+      const opts = this._skyOptions
+      opts.moonPhase = this.skyState.moonPhase
+      opts.gameTime = this.skyState.gameTime
+      opts.clouds = this.skyState.clouds
+      opts.fog = this.fog
+      opts.darkDisc = this.camera.position.y < horizon
+      this.sky.update(this.camera, this.environment, opts)
     }
   }
 
@@ -731,17 +771,35 @@ class Viewer {
   // (Level.getNearestPlayer, as the enchanting table's book asks). In the first person the camera is one.
   nearestPlayer (x, y, z) {
     const players = this.entities.players()
-    if (this.firstPerson) players.push({ x: this.camera.position.x, y: this.camera.position.y - this.playerHeight, z: this.camera.position.z })
-    let nearest = null
-    let least = 3
-    for (const at of players) {
-      const away = Math.hypot(at.x - x, at.y - y, at.z - z)
-      if (away < least) {
-        least = away
-        nearest = [at.x - x, at.z - z]
+    let nearestX = 0
+    let nearestZ = 0
+    let found = false
+    let leastSq = 9
+    for (let i = 0; i < players.length; i++) {
+      const at = players[i]
+      const dx = at.x - x
+      const dy = at.y - y
+      const dz = at.z - z
+      const d2 = dx * dx + dy * dy + dz * dz
+      if (d2 < leastSq) {
+        leastSq = d2
+        nearestX = dx
+        nearestZ = dz
+        found = true
       }
     }
-    return nearest
+    if (this.firstPerson) {
+      const dx = this.camera.position.x - x
+      const dy = this.camera.position.y - this.playerHeight - y
+      const dz = this.camera.position.z - z
+      const d2 = dx * dx + dy * dy + dz * dz
+      if (d2 < leastSq) {
+        nearestX = dx
+        nearestZ = dz
+        found = true
+      }
+    }
+    return found ? [nearestX, nearestZ] : null
   }
 
   async waitForChunksToRender () {

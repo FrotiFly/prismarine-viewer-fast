@@ -11,7 +11,6 @@
 
 // The sides of a section, and the bit of each: 0 -x, 1 +x, 2 -y, 3 +y, 4 -z, 5 +z
 const ALL_OPEN = 63
-const DIRECTIONS = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]
 
 const stack = new Int16Array(4096)
 const seen = new Uint8Array(4096)
@@ -68,39 +67,94 @@ function openSides (blocks) {
  * (y * nz + z) * nx + x. `open`: six numbers per section (openSides; 63 throughout for one that is not
  * known). cx, cy, cz: the camera's section.
  */
+const DX = new Int8Array([-1, 1, 0, 0, 0, 0])
+const DY = new Int8Array([0, 0, -1, 1, 0, 0])
+const DZ = new Int8Array([0, 0, 0, 0, -1, 1])
+
+let sightEntered = new Uint8Array(0)
+let qx = new Int16Array(4096)
+let qy = new Int16Array(4096)
+let qz = new Int16Array(4096)
+let qAt = new Int32Array(4096)
+let qOut = new Uint8Array(4096)
+
+function ensureQueue (needed) {
+  if (qx.length >= needed) return
+  let cap = qx.length
+  while (cap < needed) cap *= 2
+  const grow = (prev, Type) => {
+    const next = new Type(cap)
+    next.set(prev)
+    return next
+  }
+  qx = grow(qx, Int16Array)
+  qy = grow(qy, Int16Array)
+  qz = grow(qz, Int16Array)
+  qAt = grow(qAt, Int32Array)
+  qOut = grow(qOut, Uint8Array)
+}
+
 function sectionsInSight (open, nx, ny, nz, cx, cy, cz) {
   const count = nx * ny * nz
   const visible = new Uint8Array(count)
   const start = (cy * nz + cz) * nx + cx
   visible[start] = 1
-  const steps = [-1, 1, -nx * nz, nx * nz, -nx, nx]
-  const entered = new Uint8Array(count)
-  const queue = []
+  const stepY = nx * nz
+  const steps = [-1, 1, -stepY, stepY, -nx, nx]
+  if (sightEntered.length < count) sightEntered = new Uint8Array(count)
+  const entered = sightEntered.subarray(0, count)
   for (let octant = 0; octant < 8; octant++) {
-    const ways = [octant & 1, 2 + (octant >> 1 & 1), 4 + (octant >> 2 & 1)]
+    const w0 = octant & 1
+    const w1 = 2 + ((octant >> 1) & 1)
+    const w2 = 4 + ((octant >> 2) & 1)
+    const d0x = DX[w0]; const d0y = DY[w0]; const d0z = DZ[w0]; const s0 = steps[w0]; const bit0 = 1 << w0; const side0 = w0 ^ 1; const sb0 = 1 << side0
+    const d1x = DX[w1]; const d1y = DY[w1]; const d1z = DZ[w1]; const s1 = steps[w1]; const bit1 = 1 << w1; const side1 = w1 ^ 1; const sb1 = 1 << side1
+    const d2x = DX[w2]; const d2y = DY[w2]; const d2z = DZ[w2]; const s2 = steps[w2]; const bit2 = 1 << w2; const side2 = w2 ^ 1; const sb2 = 1 << side2
     entered.fill(0)
-    queue.length = 0
-    // (a place: its x, y, z, index, and the sides open to where it was come into from)
-    queue.push(cx, cy, cz, start, ALL_OPEN)
-    for (let head = 0; head < queue.length; head += 5) {
-      const x = queue[head]
-      const y = queue[head + 1]
-      const z = queue[head + 2]
-      const at = queue[head + 3]
-      const out = queue[head + 4]
-      for (const way of ways) {
-        if (!(out & (1 << way))) continue
-        const direction = DIRECTIONS[way]
-        const nextX = x + direction[0]
-        const nextY = y + direction[1]
-        const nextZ = z + direction[2]
-        if (nextX < 0 || nextY < 0 || nextZ < 0 || nextX >= nx || nextY >= ny || nextZ >= nz) continue
-        const next = at + steps[way]
-        const side = way ^ 1 // come into by the opposite side
-        if (entered[next] & (1 << side)) continue
-        entered[next] |= 1 << side
-        visible[next] = 1
-        queue.push(nextX, nextY, nextZ, next, open[next * 6 + side])
+    let tail = 1
+    qx[0] = cx; qy[0] = cy; qz[0] = cz; qAt[0] = start; qOut[0] = ALL_OPEN
+    for (let head = 0; head < tail; head++) {
+      const x = qx[head]
+      const y = qy[head]
+      const z = qz[head]
+      const at = qAt[head]
+      const out = qOut[head]
+      if (tail + 3 > qx.length) ensureQueue(tail + 3)
+      if (out & bit0) {
+        const nextX = x + d0x; const nextY = y + d0y; const nextZ = z + d0z
+        if (nextX >= 0 && nextY >= 0 && nextZ >= 0 && nextX < nx && nextY < ny && nextZ < nz) {
+          const next = at + s0
+          if (!(entered[next] & sb0)) {
+            entered[next] |= sb0
+            visible[next] = 1
+            qx[tail] = nextX; qy[tail] = nextY; qz[tail] = nextZ; qAt[tail] = next; qOut[tail] = open[next * 6 + side0]
+            tail++
+          }
+        }
+      }
+      if (out & bit1) {
+        const nextX = x + d1x; const nextY = y + d1y; const nextZ = z + d1z
+        if (nextX >= 0 && nextY >= 0 && nextZ >= 0 && nextX < nx && nextY < ny && nextZ < nz) {
+          const next = at + s1
+          if (!(entered[next] & sb1)) {
+            entered[next] |= sb1
+            visible[next] = 1
+            qx[tail] = nextX; qy[tail] = nextY; qz[tail] = nextZ; qAt[tail] = next; qOut[tail] = open[next * 6 + side1]
+            tail++
+          }
+        }
+      }
+      if (out & bit2) {
+        const nextX = x + d2x; const nextY = y + d2y; const nextZ = z + d2z
+        if (nextX >= 0 && nextY >= 0 && nextZ >= 0 && nextX < nx && nextY < ny && nextZ < nz) {
+          const next = at + s2
+          if (!(entered[next] & sb2)) {
+            entered[next] |= sb2
+            visible[next] = 1
+            qx[tail] = nextX; qy[tail] = nextY; qz[tail] = nextZ; qAt[tail] = next; qOut[tail] = open[next * 6 + side2]
+            tail++
+          }
+        }
       }
     }
   }
@@ -122,26 +176,43 @@ const PLUG_DEPTH = 0.05
  */
 function plugs (visible, nx, ny, nz, drawn = () => true) {
   const positions = []
-  const size = [nx, ny, nz]
-  const steps = [1, nx * nz, nx]
+  const stepY = nx * nz
   for (let y = 0, at = 0; y < ny; y++) {
+    if (!drawn(y)) { at += stepY; continue }
+    const y0 = y * 16
+    const y1 = y0 + 16
+    const drawnDown = y > 0 && drawn(y - 1)
+    const drawnUp = y + 1 < ny && drawn(y + 1)
     for (let z = 0; z < nz; z++) {
+      const z0 = z * 16
+      const z1 = z0 + 16
       for (let x = 0; x < nx; x++, at++) {
-        if (!visible[at] || !drawn(y)) continue
-        const place = [x, y, z]
-        for (let axis = 0; axis < 3; axis++) {
-          for (const way of [-1, 1]) {
-            const beyond = place[axis] + way
-            if (beyond < 0 || beyond >= size[axis] || visible[at + way * steps[axis]] || (axis === 1 && !drawn(beyond))) continue
-            const [u, v] = [(axis + 1) % 3, (axis + 2) % 3]
-            for (const [du, dv] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
-              const corner = [0, 0, 0]
-              corner[axis] = place[axis] * 16 + (way > 0 ? 16 + PLUG_DEPTH : -PLUG_DEPTH)
-              corner[u] = (place[u] + du) * 16
-              corner[v] = (place[v] + dv) * 16
-              positions.push(...corner)
-            }
-          }
+        if (!visible[at]) continue
+        const x0 = x * 16
+        const x1 = x0 + 16
+        if (x > 0 && !visible[at - 1]) {
+          const px = x0 - PLUG_DEPTH
+          positions.push(px, y0, z0, px, y1, z0, px, y1, z1, px, y0, z0, px, y1, z1, px, y0, z1)
+        }
+        if (x + 1 < nx && !visible[at + 1]) {
+          const px = x1 + PLUG_DEPTH
+          positions.push(px, y0, z0, px, y1, z0, px, y1, z1, px, y0, z0, px, y1, z1, px, y0, z1)
+        }
+        if (drawnDown && !visible[at - stepY]) {
+          const py = y0 - PLUG_DEPTH
+          positions.push(x0, py, z0, x0, py, z1, x1, py, z1, x0, py, z0, x1, py, z1, x1, py, z0)
+        }
+        if (drawnUp && !visible[at + stepY]) {
+          const py = y1 + PLUG_DEPTH
+          positions.push(x0, py, z0, x0, py, z1, x1, py, z1, x0, py, z0, x1, py, z1, x1, py, z0)
+        }
+        if (z > 0 && !visible[at - nx]) {
+          const pz = z0 - PLUG_DEPTH
+          positions.push(x0, y0, pz, x1, y0, pz, x1, y1, pz, x0, y0, pz, x1, y1, pz, x0, y1, pz)
+        }
+        if (z + 1 < nz && !visible[at + nx]) {
+          const pz = z1 + PLUG_DEPTH
+          positions.push(x0, y0, pz, x1, y0, pz, x1, y1, pz, x0, y0, pz, x1, y1, pz, x0, y1, pz)
         }
       }
     }

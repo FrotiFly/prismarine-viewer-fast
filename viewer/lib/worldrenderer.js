@@ -3,7 +3,7 @@ const { lightmapPixels, DAYLIGHT } = require('./environment')
 const { installShading, attachFogUniforms } = require('./shading')
 const THREE = require('three')
 const Vec3 = require('vec3').Vec3
-const { loadTexture, loadRawTexture, loadPixels, loadJSON, loadBytes, readShared } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
+const { loadTexture, loadRawTexture, loadPixels, loadJSON, loadBytes, readShared, releaseRawTexture } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
 const { EventEmitter } = require('events')
 const { dispose3 } = require('./dispose')
 const { BlockEntities } = require('./blockEntities')
@@ -22,26 +22,27 @@ const DEFAULT_MIPMAP_LEVELS = 4
 
 const TERRAIN_SAMPLING = `
 #ifdef USE_MAP
-  vec2 mcPixelSize = 1.0 / mcAtlasSize;
   vec2 mcDu = dFdx(vUv);
   vec2 mcDv = dFdy(vUv);
-  vec2 mcTexelScreenSize = max(sqrt(mcDu * mcDu + mcDv * mcDv), vec2(1.0e-8));
-  vec2 mcTexelCoords = vUv / mcPixelSize;
+  vec2 mcDuPx = mcDu * mcAtlasSize;
+  vec2 mcDvPx = mcDv * mcAtlasSize;
+  vec2 mcTexelCoords = vUv * mcAtlasSize;
   vec2 mcTexelCenter = floor(mcTexelCoords + 0.5) - 0.5;
   vec2 mcTexelOffset = mcTexelCoords - mcTexelCenter;
-  mcTexelOffset = clamp((mcTexelOffset - 0.5) * mcPixelSize / mcTexelScreenSize + 0.5, 0.0, 1.0);
+  vec2 mcInvScreen = inversesqrt(max(mcDuPx * mcDuPx + mcDvPx * mcDvPx, vec2(1.0e-16)));
+  mcTexelOffset = clamp((mcTexelOffset - 0.5) * mcInvScreen + 0.5, 0.0, 1.0);
   // (no further than the levels there are: the GPU is given all of them down to one pixel)
-  float mcRho = max(length(mcDu / mcPixelSize), length(mcDv / mcPixelSize));
+  float mcRho = sqrt(max(dot(mcDuPx, mcDuPx), dot(mcDvPx, mcDvPx)));
   float mcLod = clamp(log2(max(mcRho, 1.0e-8)), 0.0, mcMaxLod);
-  float mcShrink = mcRho > exp2(mcMaxLod) ? exp2(mcMaxLod) / mcRho : 1.0;
+  float mcShrink = mcRho > mcMaxScale ? mcMaxScale / mcRho : 1.0;
   // The game pads every sprite in its atlas (Stitcher: by a texel for each mipmap level), so filtering
   // never reaches the neighbouring sprite. This atlas has no padding: the sample is held within the
   // 16-pixel cell of the face instead (or of the fragment for a face over several), by half a texel of the
   // smaller level it reads.
-  vec2 mcCell = (vMcCell.x > -0.5 ? floor(vMcCell + 0.5) : floor(mcTexelCoords / 16.0)) * 16.0;
+  vec2 mcCell = (vMcCell.x > -0.5 ? floor(vMcCell + 0.5) : floor(mcTexelCoords * 0.0625)) * 16.0;
   float mcMargin = 0.5 * exp2(ceil(mcLod));
   vec2 mcSample = clamp(mcTexelCenter + mcTexelOffset, mcCell + mcMargin, mcCell + 16.0 - mcMargin);
-  vec4 texelColor = texture2DGradEXT(map, mcSample * mcPixelSize, mcDu * mcShrink, mcDv * mcShrink);
+  vec4 texelColor = texture2DGradEXT(map, mcSample * mcInvAtlasSize, mcDu * mcShrink, mcDv * mcShrink);
   diffuseColor *= texelColor;
   if (vMcTranslucent > 0.5) {
     if (diffuseColor.a < 0.01) discard;
@@ -56,12 +57,18 @@ const TERRAIN_SAMPLING = `
 // cell's number with the count of frames.
 const TERRAIN_FRAME = `
 #ifdef USE_UV
-  float mcTile = floor(tile / 1024.0);
-  float mcFrame = mod(floor(time / animation.x), tile - mcTile * 1024.0) * animation.y;
-  vUv.y += mcFrame;
+  float mcTile;
+  float mcFrame = 0.0;
+  if (animation.y < -0.5) {
+    mcTile = tile;
+  } else {
+    mcTile = floor(tile * (1.0 / 1024.0));
+    mcFrame = mod(floor(time / animation.x), tile - mcTile * 1024.0) * animation.y;
+    vUv.y += mcFrame;
+  }
   vMcCell = vec2(-1.0);
   if (mcTile > 0.5) {
-    vec2 mcCells = mcAtlasSize / 16.0;
+    vec2 mcCells = mcAtlasSize * 0.0625;
     float mcRow = floor((mcTile - 0.5) / mcCells.x);
     vMcCell = vec2(mcTile - 1.0 - mcRow * mcCells.x, mcRow + floor(mcFrame * mcCells.y + 0.5));
   }
@@ -112,17 +119,16 @@ function blendedFaces ({ indices, opaqueCount, positions }, posScale = 1) {
   const w = posScale / 6
   for (let face = 0; face < faces; face++) {
     const base = opaqueCount + face * 6
-    let mx = 0; let my = 0; let mz = 0
-    for (let corner = 0; corner < 6; corner++) {
-      const vertex = indices[base + corner] * 3
-      mx += positions[vertex]
-      my += positions[vertex + 1]
-      mz += positions[vertex + 2]
-    }
+    const v0 = indices[base] * 3
+    const v1 = indices[base + 1] * 3
+    const v2 = indices[base + 2] * 3
+    const v3 = indices[base + 3] * 3
+    const v4 = indices[base + 4] * 3
+    const v5 = indices[base + 5] * 3
     const f3 = face * 3
-    middles[f3] = mx * w
-    middles[f3 + 1] = my * w
-    middles[f3 + 2] = mz * w
+    middles[f3] = (positions[v0] + positions[v1] + positions[v2] + positions[v3] + positions[v4] + positions[v5]) * w
+    middles[f3 + 1] = (positions[v0 + 1] + positions[v1 + 1] + positions[v2 + 1] + positions[v3 + 1] + positions[v4 + 1] + positions[v5 + 1]) * w
+    middles[f3 + 2] = (positions[v0 + 2] + positions[v1 + 2] + positions[v2 + 2] + positions[v3 + 2] + positions[v4 + 2] + positions[v5 + 2]) * w
   }
   return { indices: indices.slice(opaqueCount), middles }
 }
@@ -273,13 +279,15 @@ class WorldRenderer {
       time: { value: 0 },
       mcLightmap: { value: this.lightmap },
       mcAtlasSize: { value: new THREE.Vector2(1024, 1024) },
+      mcInvAtlasSize: { value: new THREE.Vector2(1 / 1024, 1 / 1024) },
       // the atlas's mipmap levels besides its own (setMipmapLevels)
       mcMaxLod: { value: 0 },
+      mcMaxScale: { value: 1 },
       // 1 when light attribute is packed Uint8Array (0..120 + 128 translucent bit), 0 for legacy Float32Array
       mcLightPacked: { value: 0 }
     }
     this.mipmapLevels = DEFAULT_MIPMAP_LEVELS
-    this.material.defaultAttributeValues = this.blendMaterial.defaultAttributeValues = { animation: [1, 0] }
+    this.material.defaultAttributeValues = this.blendMaterial.defaultAttributeValues = { animation: [1, -1] }
     // (dFdx and dFdy in the fragment shader, and texture2DGradEXT)
     this.material.extensions = { derivatives: true, shaderTextureLOD: true }
     this.blendMaterial.extensions = { derivatives: true, shaderTextureLOD: true }
@@ -290,9 +298,9 @@ class WorldRenderer {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', 'attribute float tile;\nattribute vec2 animation;\nattribute vec2 light;\nvarying vec2 vMcLight;\nvarying float vMcTranslucent;\nvarying vec2 vMcCell;\nuniform vec2 mcAtlasSize;\nuniform float time;\nuniform float mcLightPacked;\n#include <common>')
         // (a vertex of a blended texture carries its block light plus 2, or +128 when packed as Uint8Array, see models.js)
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\nif (mcLightPacked > 0.5) {\n  vMcTranslucent = step(127.5, light.x);\n  vMcLight = vec2((light.x - 128.0 * vMcTranslucent) / 120.0, light.y / 120.0);\n} else {\n  vMcTranslucent = step(1.5, light.x);\n  vMcLight = vec2(light.x - 2.0 * vMcTranslucent, light.y);\n}\n' + TERRAIN_FRAME)
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nif (mcLightPacked > 0.5) {\n  vMcTranslucent = step(127.5, light.x);\n  vMcLight = vec2((light.x - 128.0 * vMcTranslucent) * (1.0 / 120.0), light.y * (1.0 / 120.0));\n} else {\n  vMcTranslucent = step(1.5, light.x);\n  vMcLight = vec2(light.x - 2.0 * vMcTranslucent, light.y);\n}\n' + TERRAIN_FRAME)
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', 'varying vec2 vMcLight;\nvarying float vMcTranslucent;\nvarying vec2 vMcCell;\nuniform sampler2D mcLightmap;\nuniform vec2 mcAtlasSize;\nuniform float mcMaxLod;\n#include <common>')
+        .replace('#include <common>', 'varying vec2 vMcLight;\nvarying float vMcTranslucent;\nvarying vec2 vMcCell;\nuniform sampler2D mcLightmap;\nuniform vec2 mcAtlasSize;\nuniform vec2 mcInvAtlasSize;\nuniform float mcMaxLod;\nuniform float mcMaxScale;\n#include <common>')
         .replace('#include <map_fragment>', TERRAIN_SAMPLING)
         // the material's own alpha test must not cut what the layer rule above has kept
         .replace('#include <alphatest_fragment>', '')
@@ -307,7 +315,7 @@ class WorldRenderer {
       else src += '/worker.js'
 
       // (the limit, Node's alone: meshing leaves little behind it, and a larger nursery only holds garbage)
-      const worker = new Worker(src, { resourceLimits: { maxYoungGenerationSizeMb: 16 } })
+      const worker = new Worker(src, { resourceLimits: { maxYoungGenerationSizeMb: 8 } })
       worker.onmessage = ({ data }) => {
         if (data.type === 'answer') return this.asked.hear(data)
         if (data.type === 'ambient') return this.onAmbient?.(data.spawns)
@@ -351,8 +359,9 @@ class WorldRenderer {
 
   setOpenSides (key, open) {
     // (a section meshed as its column was unloaded: it would lie outside the box updateSight goes through)
-    const [x, , z] = key.split(',')
-    if (!this.loadedChunks[`${x},${z}`]) open = null
+    const c1 = key.indexOf(',')
+    const c2 = key.indexOf(',', c1 + 1)
+    if (!this.loadedChunks[key.slice(0, c1) + ',' + key.slice(c2 + 1)]) open = null
     const before = this.openSections.get(key)
     if (open ? before && open.every((sides, i) => sides === before[i]) : !before) return
     if (open) this.openSections.set(key, open)
@@ -380,42 +389,66 @@ class WorldRenderer {
   updateSight (point) {
     const range = this.verticalRange
     if (!this.hideUnseen && range === undefined) return
-    const at = [point.x, point.y, point.z].map(v => Math.floor(v / 16))
-    if (!this.sightChanged && this.sightFrom && at.every((v, i) => v === this.sightFrom[i])) return
-    this.sightFrom = at
+    const ax = Math.floor(point.x / 16)
+    const ay = Math.floor(point.y / 16)
+    const az = Math.floor(point.z / 16)
+    if (!this.sightChanged && this.sightFrom && this.sightFrom[0] === ax && this.sightFrom[1] === ay && this.sightFrom[2] === az) return
+    if (this.sightFrom) { this.sightFrom[0] = ax; this.sightFrom[1] = ay; this.sightFrom[2] = az } else this.sightFrom = [ax, ay, az]
     this.sightChanged = false
-    const near = (key) => range === undefined || Math.abs(Number(key.split(',')[1]) / 16 - at[1]) <= range
+    const meshes = this.sectionMeshs
+    const nearY = (key) => {
+      if (range === undefined) return true
+      const c1 = key.indexOf(',')
+      const c2 = key.indexOf(',', c1 + 1)
+      return Math.abs(Number(key.slice(c1 + 1, c2)) / 16 - ay) <= range
+    }
     if (!this.hideUnseen) {
-      for (const [key, mesh] of Object.entries(this.sectionMeshs)) mesh.visible = near(key)
+      for (const key in meshes) meshes[key].visible = nearY(key)
       return
     }
-    const columns = Object.keys(this.loadedChunks).map(key => key.split(',').map(v => Number(v) / 16))
     // a box of all that is loaded, with a layer of open space around it, in which the camera may be
-    const low = [Infinity, Math.floor(this.minY / 16) - 1, Infinity]
-    const high = [-Infinity, Math.floor((this.minY + this.worldHeight) / 16), -Infinity]
-    for (const [x, z] of columns) {
-      low[0] = Math.min(low[0], x - 1)
-      low[2] = Math.min(low[2], z - 1)
-      high[0] = Math.max(high[0], x + 1)
-      high[2] = Math.max(high[2], z + 1)
+    let lowX = Infinity
+    let lowZ = Infinity
+    let highX = -Infinity
+    let highZ = -Infinity
+    const lowY = Math.floor(this.minY / 16) - 1
+    const highY = Math.floor((this.minY + this.worldHeight) / 16)
+    let colCount = 0
+    for (const key in this.loadedChunks) {
+      const c = key.indexOf(',')
+      const x = Number(key.slice(0, c)) / 16
+      const z = Number(key.slice(c + 1)) / 16
+      if (x - 1 < lowX) lowX = x - 1
+      if (x + 1 > highX) highX = x + 1
+      if (z - 1 < lowZ) lowZ = z - 1
+      if (z + 1 > highZ) highZ = z + 1
+      colCount++
     }
-    const size = low.map((v, i) => high[i] - v + 1)
-    const meshes = Object.entries(this.sectionMeshs)
+    const sx = highX - lowX + 1
+    const sy = highY - lowY + 1
+    const sz = highZ - lowZ + 1
     // (from outside the box anything might be seen; and a box of columns far apart is not worth the walk)
-    if (columns.length === 0 || at.some((v, i) => v < low[i] || v > high[i]) || size[0] * size[1] * size[2] > 200000) {
-      for (const [key, mesh] of meshes) mesh.visible = near(key)
-      this.setPlugs([], low)
+    if (colCount === 0 || ax < lowX || ax > highX || ay < lowY || ay > highY || az < lowZ || az > highZ || sx * sy * sz > 200000) {
+      for (const key in meshes) meshes[key].visible = nearY(key)
+      this.setPlugs([], [lowX, lowY, lowZ])
       return
     }
-    const index = (key) => {
-      const [x, y, z] = key.split(',')
-      return ((y / 16 - low[1]) * size[2] + z / 16 - low[2]) * size[0] + x / 16 - low[0]
+    const indexOfKey = (key) => {
+      const c1 = key.indexOf(',')
+      const c2 = key.indexOf(',', c1 + 1)
+      const x = Number(key.slice(0, c1)) / 16 - lowX
+      const y = Number(key.slice(c1 + 1, c2)) / 16 - lowY
+      const z = Number(key.slice(c2 + 1)) / 16 - lowZ
+      return (y * sz + z) * sx + x
     }
-    const open = new Uint8Array(size[0] * size[1] * size[2] * 6).fill(ALL_OPEN)
-    for (const [key, sides] of this.openSections) open.set(sides, index(key) * 6)
-    const visible = sectionsInSight(open, ...size, at[0] - low[0], at[1] - low[1], at[2] - low[2])
-    for (const [key, mesh] of meshes) mesh.visible = visible[index(key)] === 1 && near(key)
-    this.setPlugs(plugs(visible, ...size, (y) => range === undefined || Math.abs(y + low[1] - at[1]) <= range), low)
+    const openLen = sx * sy * sz * 6
+    if (!this._sightOpen || this._sightOpen.length < openLen) this._sightOpen = new Uint8Array(openLen)
+    const open = this._sightOpen.subarray(0, openLen)
+    open.fill(ALL_OPEN)
+    for (const [key, sides] of this.openSections) open.set(sides, indexOfKey(key) * 6)
+    const visible = sectionsInSight(open, sx, sy, sz, ax - lowX, ay - lowY, az - lowZ)
+    for (const key in meshes) meshes[key].visible = visible[indexOfKey(key)] === 1 && nearY(key)
+    this.setPlugs(plugs(visible, sx, sy, sz, (y) => range === undefined || Math.abs(y + lowY - ay) <= range), [lowX, lowY, lowZ])
   }
 
   // The plugs behind what is in sight (visibility.js), from the corner of a box of sections: as dark as the
@@ -432,7 +465,7 @@ class WorldRenderer {
     this.plugs.geometry.dispose()
     this.plugs.geometry = new THREE.BufferGeometry()
     this.plugs.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-    this.plugs.position.set(...corner.map(v => v * 16))
+    this.plugs.position.set(corner[0] * 16, corner[1] * 16, corner[2] * 16)
     this.plugs.visible = positions.length > 0
   }
 
@@ -628,6 +661,7 @@ class WorldRenderer {
       texture.minFilter = mips.length > 0 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
       texture.needsUpdate = true
       this.uniforms.mcMaxLod.value = mips.length > 0 ? levels : 0
+      this.uniforms.mcMaxScale.value = mips.length > 0 ? Math.pow(2, levels) : 1
     }
     if (levels === 0) return done([])
     const raw = texture.isDataTexture
@@ -647,6 +681,9 @@ class WorldRenderer {
           if (w <= 1 && h <= 1) break
         }
         done(chain)
+        if (!this.keepGeometry && releaseRawTexture) {
+          for (let l = 1; l <= levels; l++) releaseRawTexture(`textures/${this.assetsVersion}.mip${l}.png`)
+        }
       })
     }
   }
@@ -665,7 +702,10 @@ class WorldRenderer {
         material.map = texture
         material.needsUpdate = true
       }
-      if (texture.image && texture.image.width) this.uniforms.mcAtlasSize.value.set(texture.image.width, texture.image.height)
+      if (texture.image && texture.image.width) {
+        this.uniforms.mcAtlasSize.value.set(texture.image.width, texture.image.height)
+        this.uniforms.mcInvAtlasSize.value.set(1 / texture.image.width, 1 / texture.image.height)
+      }
       this.atlas = texture
       this.applyMipmaps()
     })
@@ -688,9 +728,13 @@ class WorldRenderer {
     }
     loadTextureAlpha().then((grid) => {
       if (grid) {
-        this.uniforms.mcAtlasSize.value.set(grid.columns * ALPHA_CELL, grid.rows * ALPHA_CELL)
+        const aw = grid.columns * ALPHA_CELL
+        const ah = grid.rows * ALPHA_CELL
+        this.uniforms.mcAtlasSize.value.set(aw, ah)
+        this.uniforms.mcInvAtlasSize.value.set(1 / aw, 1 / ah)
         for (const worker of this.workers) worker.postMessage({ type: 'textureAlpha', grid })
       }
+      if (!this.keepGeometry && releaseRawTexture) releaseRawTexture(`textures/${this.assetsVersion}.png`)
       // (in Node the workers share the file's text, and each parses what it comes to need of it)
       if (readShared && !this.blockStatesData) {
         const bytes = readShared(`blocksStates/${this.assetsVersion}.json`)
@@ -790,10 +834,18 @@ class WorldRenderer {
   // Put held geometry in the scene, the sections nearest `near` first, up to a number of vertices
   // (Infinity: all of it). Only used when verticesPerUpdate has been set.
   applyHeldGeometry (maxVertices = Infinity, near = this.nearPoint) {
-    let held = [...this.heldGeometry.values()]
-    if (maxVertices !== Infinity && near) {
-      const distance = (data) => Math.hypot(data.geometry.sx - near.x, data.geometry.sy - near.y, data.geometry.sz - near.z)
-      held = held.map((data) => ({ data, d: distance(data) })).sort((a, b) => a.d - b.d).map((entry) => entry.data)
+    const held = [...this.heldGeometry.values()]
+    if (maxVertices !== Infinity && near && held.length > 1) {
+      const nx = near.x
+      const ny = near.y
+      const nz = near.z
+      held.sort((a, b) => {
+        const ga = a.geometry
+        const gb = b.geometry
+        const adx = ga.sx - nx; const ady = ga.sy - ny; const adz = ga.sz - nz
+        const bdx = gb.sx - nx; const bdy = gb.sy - ny; const bdz = gb.sz - nz
+        return (adx * adx + ady * ady + adz * adz) - (bdx * bdx + bdy * bdy + bdz * bdz)
+      })
     }
     let vertices = 0
     for (const data of held) {
@@ -839,7 +891,7 @@ class WorldRenderer {
           if (y >= this.minY && y < this.minY + this.worldHeight) dirty.add(y)
         }
       }
-      for (const y of dirty) this.setSectionDirty(new Vec3(x, y, z))
+      for (const y of dirty) this.markSectionDirty(x, y, z)
     })
   }
 
@@ -887,12 +939,15 @@ class WorldRenderer {
     const seen = new Set()
     for (const dx of [-reach, 0, reach]) {
       for (const dy of [-reach, 0, reach]) {
+        const sy = Math.floor((pos.y + dy) / 16) * 16
+        if (sy < this.minY || sy >= this.minY + this.worldHeight) continue
         for (const dz of [-reach, 0, reach]) {
-          const section = new Vec3(Math.floor((pos.x + dx) / 16) * 16, Math.floor((pos.y + dy) / 16) * 16, Math.floor((pos.z + dz) / 16) * 16)
-          const key = `${section.x},${section.y},${section.z}`
-          if (seen.has(key) || section.y < this.minY || section.y >= this.minY + this.worldHeight) continue
+          const sx = Math.floor((pos.x + dx) / 16) * 16
+          const sz = Math.floor((pos.z + dz) / 16) * 16
+          const key = `${sx},${sy},${sz}`
+          if (seen.has(key)) continue
           seen.add(key)
-          if (this.loadedChunks[`${section.x},${section.z}`]) this.setSectionDirty(section)
+          if (this.loadedChunks[`${sx},${sz}`]) this.markSectionDirty(sx, sy, sz)
         }
       }
     }
@@ -929,19 +984,23 @@ class WorldRenderer {
     for (const update of updates) around(Math.floor(update.pos.x), Math.floor(update.pos.y), Math.floor(update.pos.z))
     for (let i = 0; i < light.length; i += 5) around(light[i], light[i + 1], light[i + 2])
     for (const [sx, sy, sz] of dirty.values()) {
-      if (this.loadedChunks[`${sx},${sz}`]) this.setSectionDirty(new Vec3(sx, sy, sz))
+      if (this.loadedChunks[`${sx},${sz}`]) this.markSectionDirty(sx, sy, sz)
     }
     return dirty.size
   }
 
   // Have a section (its corner) meshed again
   setSectionDirty (pos) {
+    this.markSectionDirty(pos.x, pos.y, pos.z)
+  }
+
+  markSectionDirty (px, py, pz) {
     // Dispatch sections to workers based on position
     // This guarantees uniformity accross workers and that a given section
     // is always dispatched to the same worker
-    const x = Math.floor(pos.x / 16)
-    const y = Math.floor(pos.y / 16)
-    const z = Math.floor(pos.z / 16)
+    const x = Math.floor(px / 16)
+    const y = Math.floor(py / 16)
+    const z = Math.floor(pz / 16)
     const serial = ++this.dirtySerial
     this.sectionsOutstanding.set(`${x * 16},${y * 16},${z * 16}`, serial)
     if (!this.dirtyQueues) {

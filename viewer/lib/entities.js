@@ -623,6 +623,8 @@ class Entities {
     // What is known of each entity that has a game model: later updates carry only what changed
     this.known = {}
     this.lastAnimate = performance.now()
+    this._lightPos = { x: 0, y: 0, z: 0 }
+    this._glowing = []
     // false hides players' name tags (the game hides them with the HUD)
     this.nameTags = true
     // true holds dropped items at the start of their spin and bob, and everything alive at one moment of
@@ -653,7 +655,14 @@ class Entities {
 
   // The meshes of the entities that glow, each with its outlineColor
   glowing () {
-    return Object.values(this.entities).filter((mesh) => mesh.glowing && mesh.visible)
+    const out = this._glowing
+    out.length = 0
+    const entities = this.entities
+    for (const id in entities) {
+      const mesh = entities[id]
+      if (mesh.glowing && mesh.visible) out.push(mesh)
+    }
+    return out
   }
 
   setSpectatorCamera (spectator) {
@@ -679,18 +688,26 @@ class Entities {
     const now = performance.now()
     const ticks = (now - this.lastAnimate) / 50
     this.lastAnimate = now
+    const entities = this.entities
     if (camera) {
-      for (const mesh of Object.values(this.entities)) {
+      const viewScale = this.viewScale
+      const camPos = camera.position
+      for (const id in entities) {
+        const mesh = entities[id]
         if (mesh.gameModel) faceGameModel(mesh, camera)
         if (mesh.flames) faceFlames(mesh.flames, camera, mesh.rotation.y)
         // (not drawn beyond its type's distance, as in the game)
-        if (mesh.drawFar !== undefined) mesh.visible = mesh.position.distanceTo(camera.position) < mesh.drawFar * this.viewScale
+        if (mesh.drawFar !== undefined) {
+          const far = mesh.drawFar * viewScale
+          mesh.visible = mesh.position.distanceToSquared(camPos) < far * far
+        }
       }
     }
     this.seatRiders()
     this.placeLeashes()
     if (ticks === 0) return
-    for (const [id, mesh] of Object.entries(this.entities)) {
+    for (const id in entities) {
+      const mesh = entities[id]
       if (mesh.living) this.animateLiving(mesh, this.known[id], ticks)
       if (mesh.item) animateItem(mesh, ticks, this.stillItems)
     }
@@ -700,7 +717,8 @@ class Entities {
     while (this.flashClock >= 1) {
       this.flashClock--
       if (this.skyFlashTime > 0) this.skyFlashTime--
-      for (const mesh of Object.values(this.entities)) {
+      for (const id in entities) {
+        const mesh = entities[id]
         if (!mesh.bolt) continue
         tickBolt(mesh)
         if (mesh.bolt.flashing) this.skyFlashTime = 2
@@ -712,9 +730,11 @@ class Entities {
   // Sit every rider on what it rides, as the client does each tick (Entity.positionRider): the vehicle's place and
   // its seat for a passenger, less where on the rider it sits (both turned with their own entity; the file's)
   seatRiders () {
-    for (const [id, mesh] of Object.entries(this.entities)) {
+    const entities = this.entities
+    for (const id in entities) {
+      const mesh = entities[id]
       const record = this.known[id]
-      const vehicle = record?.vehicle !== undefined && record.vehicle !== null ? this.entities[record.vehicle] : undefined
+      const vehicle = record?.vehicle !== undefined && record.vehicle !== null ? entities[record.vehicle] : undefined
       if (!vehicle) continue
       const seat = gameEntity(vehicle.modelKey ?? this.known[record.vehicle]?.name)?.seat
       const mount = gameEntity(mesh.modelKey ?? record.name)?.mount ?? [0, 0, 0]
@@ -735,9 +755,11 @@ class Entities {
   // Lay every lead from its creature to what holds it (LeashFeatureRenderer), lit by `leashLight`'s
   // { levels(pos) -> { block, sky }, color(block, sky) -> [r, g, b] } (Viewer sets it)
   placeLeashes () {
-    for (const [id, mesh] of Object.entries(this.entities)) {
+    const entities = this.entities
+    for (const id in entities) {
+      const mesh = entities[id]
       const record = this.known[id]
-      const holder = record?.leashHolder !== undefined && record.leashHolder !== null ? this.entities[record.leashHolder] : undefined
+      const holder = record?.leashHolder !== undefined && record.leashHolder !== null ? entities[record.leashHolder] : undefined
       if (!holder || !this.leashLight) {
         this.untie(mesh)
         continue
@@ -816,12 +838,22 @@ class Entities {
 
   // Where every player stands
   players () {
-    return Object.entries(this.entities).filter(([id]) => this.known[id]?.name === 'player').map(([, mesh]) => ({ x: mesh.position.x, y: mesh.position.y, z: mesh.position.z }))
+    const out = []
+    const entities = this.entities
+    for (const id in entities) {
+      if (this.known[id]?.name === 'player') {
+        const p = entities[id].position
+        out.push({ x: p.x, y: p.y, z: p.z })
+      }
+    }
+    return out
   }
 
   // The name tags, each over its entity and turned to the camera
   placeTags (camera) {
-    for (const [id, mesh] of Object.entries(this.entities)) {
+    const entities = this.entities
+    for (const id in entities) {
+      const mesh = entities[id]
       const tag = mesh.nameTag
       if (!tag) continue
       const record = this.known[id] ?? {}
@@ -869,15 +901,20 @@ class Entities {
   // materials are multiplied by: the lightmap for the light at its position (entity.vsh multiplies
   // the two fixed lights' shade, which shading.js gives every Lambert material, by that).
   setLight (colorAt) {
-    for (const mesh of Object.values(this.entities)) {
+    const lightPos = this._lightPos
+    const entities = this.entities
+    for (const id in entities) {
+      const mesh = entities[id]
       // (lit by the light at its eyes, Entity.getLightProbePosition; something on fire as block light 15 is
       // there, flames and all: EntityRenderer.getBlockLightLevel)
       const eye = (mesh.modelKey && gameEntity(mesh.modelKey)?.eye) ?? 0.5
-      const color = colorAt({ x: mesh.position.x, y: mesh.position.y + eye, z: mesh.position.z }, mesh.flames ? 15 : undefined)
+      const pos = mesh.position
+      lightPos.x = pos.x; lightPos.y = pos.y + eye; lightPos.z = pos.z
+      const color = colorAt(lightPos, mesh.flames ? 15 : undefined)
       if (!color) continue
       // (a name is never quite dark: LightCoordsUtil.lightCoordsWithEmission(light, 2), but for someone sneaking)
       // (at the same place as the entity's own light: EntityRenderer's lightCoords)
-      if (mesh.nameTag) mesh.nameTag.light(mesh.nameTag.content.sneaking ? color : colorAt({ x: mesh.position.x, y: mesh.position.y + eye, z: mesh.position.z }, 2) ?? color)
+      if (mesh.nameTag) mesh.nameTag.light(mesh.nameTag.content.sneaking ? color : colorAt(lightPos, 2) ?? color)
       mesh.light = color
       if (mesh.hurt) redden(mesh)
       mesh.traverse((part) => {

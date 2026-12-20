@@ -227,7 +227,11 @@ function dayTimelineIn (dimension) {
 
 // ARGB.srgbLerp: colours are blended as their 8-bit values (Mth.lerpInt truncates)
 function lerpColor8 (t, a, b) {
-  return [0, 1, 2].map((i) => Math.floor(lerp(t, Math.round(a[i] * 255), Math.round(b[i] * 255))) / 255)
+  return [
+    Math.floor(lerp(t, Math.round(a[0] * 255), Math.round(b[0] * 255))) / 255,
+    Math.floor(lerp(t, Math.round(a[1] * 255), Math.round(b[1] * 255))) / 255,
+    Math.floor(lerp(t, Math.round(a[2] * 255), Math.round(b[2] * 255))) / 255
+  ]
 }
 
 // LavaFogEnvironment's and PowderedSnowFogEnvironment's colours
@@ -255,13 +259,28 @@ function computeFog (env, { renderDistance = 6, forward = [0, 0, -1], inWater = 
   let color
   if (inFluid === 'lava' || inFluid === 'powder_snow') {
     color = inFluid === 'lava' ? LAVA_FOG_COLOR : POWDER_SNOW_FOG_COLOR
-    if (spectator) Object.assign(fog, { environmentalStart: -8, environmentalEnd: blocks * 0.5 })
-    else if (inFluid === 'lava' && effects.fireResistance) Object.assign(fog, { environmentalStart: 0, environmentalEnd: 5 })
-    else Object.assign(fog, inFluid === 'lava' ? { environmentalStart: 0.25, environmentalEnd: 1 } : { environmentalStart: 0, environmentalEnd: 2 })
+    if (spectator) {
+      fog.environmentalStart = -8
+      fog.environmentalEnd = blocks * 0.5
+    } else if (inFluid === 'lava' && effects.fireResistance) {
+      fog.environmentalStart = 0
+      fog.environmentalEnd = 5
+    } else if (inFluid === 'lava') {
+      fog.environmentalStart = 0.25
+      fog.environmentalEnd = 1
+    } else {
+      fog.environmentalStart = 0
+      fog.environmentalEnd = 2
+    }
     fog.skyEnd = fog.environmentalEnd
     // (their colour is neither darkened nor brightened by the eyes' adaptation; night vision still brightens it)
     const brighten = effects.nightVision > 0 && !effects.darkness ? effects.nightVision : 0
-    fog.color = brighten > 0 ? color.map((c) => lerp(brighten, c, c / Math.max(...color))) : color
+    if (brighten > 0) {
+      const m = Math.max(color[0], color[1], color[2])
+      fog.color = [lerp(brighten, color[0], color[0] / m), lerp(brighten, color[1], color[1] / m), lerp(brighten, color[2], color[2] / m)]
+    } else {
+      fog.color = color
+    }
     // (LevelRenderer.addSkyPass: no sky in either)
     fog.skyHidden = true
     const span = Math.min(64, Math.max(4, blocks / 10))
@@ -276,8 +295,8 @@ function computeFog (env, { renderDistance = 6, forward = [0, 0, -1], inWater = 
     fog.skyEnd = fog.environmentalEnd
   } else {
     color = env.fogColor
-    const sunrise = env.sunriseColor ?? [0, 0, 0, 0]
-    if (renderDistance >= 4 && sunrise[3] > 0) {
+    const sunrise = env.sunriseColor
+    if (renderDistance >= 4 && sunrise && sunrise[3] > 0) {
       const sunX = Math.sin(env.sunAngle * Math.PI / 180) > 0 ? -1 : 1
       const towardsSun = forward[0] * sunX
       if (towardsSun > 0) color = lerpColor8(towardsSun * sunrise[3], color, sunrise)
@@ -286,7 +305,8 @@ function computeFog (env, { renderDistance = 6, forward = [0, 0, -1], inWater = 
     const rainScale = 1 - (env.rain ?? 0) * 0.5
     const rainBlue = 1 - (env.rain ?? 0) * 0.4
     const thunderScale = 1 - (env.thunder ?? 0) * 0.5
-    const sky = [env.skyColor[0] * rainScale * thunderScale, env.skyColor[1] * rainScale * thunderScale, env.skyColor[2] * rainBlue * thunderScale]
+    const rt = rainScale * thunderScale
+    const sky = [env.skyColor[0] * rt, env.skyColor[1] * rt, env.skyColor[2] * rainBlue * thunderScale]
     const skyFogEnd = Math.min((env.skyFogEnd ?? 512) / 16, renderDistance)
     const mix = 1 - Math.pow(lerp(Math.min(1, Math.max(0, skyFogEnd / 32)), 0.25, 1), 0.25)
     color = lerpColor8(mix, color, sky)
@@ -305,22 +325,26 @@ function computeFog (env, { renderDistance = 6, forward = [0, 0, -1], inWater = 
   else if (darknessEffect) darkness = Math.max(darknessEffect.blend ?? 1, darkness)
   if (darkness > 0) {
     const brightness = (1 - darkness) * (1 - darkness)
-    color = color.map((c) => c * brightness)
+    color = [color[0] * brightness, color[1] * brightness, color[2] * brightness]
   }
   // brightened towards its brightest channel: as the eyes have adapted under water, else by night vision
   const brighten = inWater ? waterVision : (effects.nightVision > 0 && !darknessEffect ? effects.nightVision : 0)
-  if (brighten > 0 && color.every((c) => c !== 0)) {
-    const scale = 1 / Math.max(...color)
-    color = color.map((c) => lerp(brighten, c, c * scale))
+  if (brighten > 0 && color[0] !== 0 && color[1] !== 0 && color[2] !== 0) {
+    const scale = 1 / Math.max(color[0], color[1], color[2])
+    color = [lerp(brighten, color[0], color[0] * scale), lerp(brighten, color[1], color[1] * scale), lerp(brighten, color[2], color[2] * scale)]
   }
   fog.color = color
   // The distances: blindness's or darkness's, before the water's or the air's (FogRenderer.FOG_ENVIRONMENTS)
   if (blindness) {
     const distance = blindness.infinite ? 5 : lerp(Math.min(1, blindness.duration / 20), blocks, 5)
-    Object.assign(fog, { environmentalStart: distance * 0.25, environmentalEnd: distance, skyEnd: distance * 0.8 })
+    fog.environmentalStart = distance * 0.25
+    fog.environmentalEnd = distance
+    fog.skyEnd = distance * 0.8
   } else if (darknessEffect) {
     const distance = lerp(darknessEffect.blend ?? 1, blocks, 15)
-    Object.assign(fog, { environmentalStart: distance * 0.75, environmentalEnd: distance, skyEnd: distance })
+    fog.environmentalStart = distance * 0.75
+    fog.environmentalEnd = distance
+    fog.skyEnd = distance
   }
   // Camera.extractRenderState: blindness and darkness hide the sky (LevelRenderer.addSkyPass)
   fog.skyHidden = !!(blindness || darknessEffect)
@@ -374,23 +398,28 @@ function nightVisionScale ({ duration, infinite }) {
 //   under water with conduit power the eyes' adaptation); env.darkness: the darkness effect's blend and the
 //   moment of its pulse (darknessLight)
 function lightmapColor (blockLevel, skyLevel, env, { blockFactor = 1.4, brightness = 0.5 - (env.darkness?.blend ?? 0), blockLightTint = env.blockLightTint ?? BLOCK_LIGHT_TINT } = {}) {
-  brightness = Math.max(0, brightness)
-  const curve = (level) => level / (4 - 3 * level)
-  const blockBrightness = curve(blockLevel) * blockFactor
-  const skyBrightness = curve(skyLevel) * env.skyLightFactor
+  if (brightness < 0) brightness = 0
+  const blockBrightness = (blockLevel / (4 - 3 * blockLevel)) * blockFactor
+  const skyBrightness = (skyLevel / (4 - 3 * skyLevel)) * env.skyLightFactor
   const parabolic = (2 * blockLevel - 1) * (2 * blockLevel - 1)
+  const pMix = 0.9 * parabolic
   const nightVision = env.nightVision ?? 0
+  const nvColor = env.nightVisionColor ?? NIGHT_VISION_COLOR
+  const amb = env.ambientColor
+  const skyCol = env.skyLightColor
   const darkness = env.darkness ? darknessScale(env.darkness) : 0
-  const color = [0, 1, 2].map((i) => {
-    const blockColor = lerp(0.9 * parabolic, blockLightTint[i], 1)
-    const ambient = Math.max(env.ambientColor[i], (env.nightVisionColor ?? NIGHT_VISION_COLOR)[i] * nightVision)
-    return Math.min(1, Math.max(0, ambient + env.skyLightColor[i] * skyBrightness + blockColor * blockBrightness - darkness))
-  })
-  const max = Math.max(color[0], color[1], color[2])
-  if (max <= 0) return color
+  const c0 = Math.min(1, Math.max(0, Math.max(amb[0], nvColor[0] * nightVision) + skyCol[0] * skyBrightness + lerp(pMix, blockLightTint[0], 1) * blockBrightness - darkness))
+  const c1 = Math.min(1, Math.max(0, Math.max(amb[1], nvColor[1] * nightVision) + skyCol[1] * skyBrightness + lerp(pMix, blockLightTint[1], 1) * blockBrightness - darkness))
+  const c2 = Math.min(1, Math.max(0, Math.max(amb[2], nvColor[2] * nightVision) + skyCol[2] * skyBrightness + lerp(pMix, blockLightTint[2], 1) * blockBrightness - darkness))
+  const max = Math.max(c0, c1, c2)
+  if (max <= 0) return [c0, c1, c2]
   const inverted = 1 - max
-  const scaled = 1 - inverted * inverted * inverted * inverted
-  return color.map((c) => lerp(brightness, c, c * (scaled / max)))
+  const scaled = (1 - inverted * inverted * inverted * inverted) / max
+  return [
+    lerp(brightness, c0, c0 * scaled),
+    lerp(brightness, c1, c1 * scaled),
+    lerp(brightness, c2, c2 * scaled)
+  ]
 }
 
 // The lightmap as the game keeps it: a 16x16 texture, one texel per pair of light levels (block light

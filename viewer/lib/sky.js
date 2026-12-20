@@ -52,22 +52,41 @@ function cloudPlacement (cells, cameraX, cameraZ, gameTime) {
  */
 function flatCloudGeometry (cells, cellX, cellZ, range = CLOUD_RANGE) {
   const radius = Math.ceil(range * 16 / CLOUD_CELL)
-  const positions = []
+  const radiusSq = radius * radius
+  const { width, height, filled } = cells
+  let count = 0
   for (let x = -radius; x <= radius; x++) {
+    const xSq = x * x
+    const column = ((cellX + x) % width + width) % width
     for (let z = -radius; z <= radius; z++) {
-      if (x * x + z * z > radius * radius) continue
-      const column = ((cellX + x) % cells.width + cells.width) % cells.width
-      const row = ((cellZ + z) % cells.height + cells.height) % cells.height
-      if (!cells.filled[column + row * cells.width]) continue
-      const x0 = x * CLOUD_CELL
+      if (xSq + z * z > radiusSq) continue
+      const row = ((cellZ + z) % height + height) % height
+      if (filled[column + row * width]) count++
+    }
+  }
+  const positions = new Float32Array(count * 18)
+  let p = 0
+  for (let x = -radius; x <= radius; x++) {
+    const xSq = x * x
+    const column = ((cellX + x) % width + width) % width
+    const x0 = x * CLOUD_CELL
+    const x1 = x0 + CLOUD_CELL
+    for (let z = -radius; z <= radius; z++) {
+      if (xSq + z * z > radiusSq) continue
+      const row = ((cellZ + z) % height + height) % height
+      if (!filled[column + row * width]) continue
       const z0 = z * CLOUD_CELL
-      const x1 = x0 + CLOUD_CELL
       const z1 = z0 + CLOUD_CELL
-      positions.push(x0, 0, z0, x1, 0, z0, x1, 0, z1, x0, 0, z0, x1, 0, z1, x0, 0, z1)
+      positions[p++] = x0; positions[p++] = 0; positions[p++] = z0
+      positions[p++] = x1; positions[p++] = 0; positions[p++] = z0
+      positions[p++] = x1; positions[p++] = 0; positions[p++] = z1
+      positions[p++] = x0; positions[p++] = 0; positions[p++] = z0
+      positions[p++] = x1; positions[p++] = 0; positions[p++] = z1
+      positions[p++] = x0; positions[p++] = 0; positions[p++] = z1
     }
   }
   const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   return geometry
 }
 
@@ -101,38 +120,62 @@ function cloudSide (bottom) {
  */
 function fancyCloudGeometry (cells, cellX, cellZ, side, range = CLOUD_RANGE) {
   const radius = Math.ceil(range * 16 / CLOUD_CELL)
+  const radiusSq = radius * radius
   const { width, height, filled } = cells
-  const empty = (column, row) => !filled[((column % width) + width) % width + (((row % height) + height) % height) * width]
+  const isEmpty = (column, row) => {
+    const wx = ((column % width) + width) % width
+    const wz = ((row % height) + height) % height
+    return !filled[wx + wz * width]
+  }
   const positions = []
   const shades = []
-  const face = (x, z, direction, inside) => {
+  const pushFace = (x, z, direction, inside) => {
     const corners = FACE_CORNERS[direction]
-    for (const corner of [0, 1, 2, 0, 2, 3]) {
-      const [cx, cy, cz] = corners[inside ? 3 - corner : corner]
-      positions.push((cx + x) * CLOUD_CELL, cy * CLOUD_HEIGHT, (cz + z) * CLOUD_CELL)
-      shades.push(FACE_SHADES[direction])
-    }
+    const shade = FACE_SHADES[direction]
+    const c0 = corners[inside ? 3 : 0]
+    const c1 = corners[inside ? 2 : 1]
+    const c2 = corners[inside ? 1 : 2]
+    const c3 = corners[inside ? 0 : 3]
+    const bx = x * CLOUD_CELL
+    const bz = z * CLOUD_CELL
+    positions.push(
+      bx + c0[0] * CLOUD_CELL, c0[1] * CLOUD_HEIGHT, bz + c0[2] * CLOUD_CELL,
+      bx + c1[0] * CLOUD_CELL, c1[1] * CLOUD_HEIGHT, bz + c1[2] * CLOUD_CELL,
+      bx + c2[0] * CLOUD_CELL, c2[1] * CLOUD_HEIGHT, bz + c2[2] * CLOUD_CELL,
+      bx + c0[0] * CLOUD_CELL, c0[1] * CLOUD_HEIGHT, bz + c0[2] * CLOUD_CELL,
+      bx + c2[0] * CLOUD_CELL, c2[1] * CLOUD_HEIGHT, bz + c2[2] * CLOUD_CELL,
+      bx + c3[0] * CLOUD_CELL, c3[1] * CLOUD_HEIGHT, bz + c3[2] * CLOUD_CELL
+    )
+    shades.push(shade, shade, shade, shade, shade, shade)
   }
-  const cell = (x, z) => {
+  const drawUp = side !== 'below'
+  const drawDown = side !== 'above'
+  const emitCell = (x, z) => {
     const column = cellX + x
     const row = cellZ + z
-    if (empty(column, row)) return
-    if (side !== 'below') face(x, z, UP, false)
-    if (side !== 'above') face(x, z, DOWN, false)
+    if (isEmpty(column, row)) return
+    if (drawUp) pushFace(x, z, UP, false)
+    if (drawDown) pushFace(x, z, DOWN, false)
     // (the game wraps the picture's x by its height too: clouds.png is square)
-    const wrapX = (value) => ((value % height) + height) % height
-    if (empty(column, row - 1) && z > 0) face(x, z, NORTH, false)
-    if (empty(column, row + 1) && z < 0) face(x, z, SOUTH, false)
-    if (empty(wrapX(column - 1), row) && x > 0) face(x, z, WEST, false)
-    if (empty(wrapX(column + 1), row) && x < 0) face(x, z, EAST, false)
-    if (Math.abs(x) <= 1 && Math.abs(z) <= 1) for (let direction = 0; direction < 6; direction++) face(x, z, direction, true)
+    if (z > 0 && isEmpty(column, row - 1)) pushFace(x, z, NORTH, false)
+    if (z < 0 && isEmpty(column, row + 1)) pushFace(x, z, SOUTH, false)
+    if (x > 0 && isEmpty(((column - 1) % height + height) % height, row)) pushFace(x, z, WEST, false)
+    if (x < 0 && isEmpty(((column + 1) % height + height) % height, row)) pushFace(x, z, EAST, false)
+    if (x >= -1 && x <= 1 && z >= -1 && z <= 1) {
+      pushFace(x, z, 0, true)
+      pushFace(x, z, 1, true)
+      pushFace(x, z, 2, true)
+      pushFace(x, z, 3, true)
+      pushFace(x, z, 4, true)
+      pushFace(x, z, 5, true)
+    }
   }
   for (let ring = 0; ring <= 2 * radius; ring++) {
     for (let x = -ring; x <= ring; x++) {
       const z = ring - Math.abs(x)
-      if (z < 0 || z > radius || x * x + z * z > radius * radius) continue
-      if (z !== 0) cell(x, -z)
-      cell(x, z)
+      if (z < 0 || z > radius || x * x + z * z > radiusSq) continue
+      if (z !== 0) emitCell(x, -z)
+      emitCell(x, z)
     }
   }
   const geometry = new THREE.BufferGeometry()
@@ -388,7 +431,9 @@ class Sky {
       side: THREE.FrontSide
     })
     this.cloudCells = null
-    this.cloudCell = null
+    this.cloudCellX = null
+    this.cloudCellZ = null
+    this.cloudCellSide = null
     this.clouds = new THREE.Mesh(new THREE.BufferGeometry(), this.cloudMaterial)
     this.clouds.visible = false
     this.clouds.frustumCulled = false
@@ -418,7 +463,9 @@ class Sky {
     })
     loadPixels(`${dir}/clouds.png`, (pixels) => {
       this.cloudCells = cloudCells(pixels)
-      this.cloudCell = null
+      this.cloudCellX = null
+      this.cloudCellZ = null
+      this.cloudCellSide = null
     })
   }
 
@@ -446,8 +493,9 @@ class Sky {
     this.endSky.visible = skybox === 'end' && !!this.endSky.material.map
     if (skybox === 'none') {
       this.dome.visible = true
-      this.domeUniforms.mcSkyColor.value.setRGB(...(fog?.color ?? env.fogColor))
-      this.domeUniforms.mcFogColor.value.setRGB(...(fog?.color ?? env.fogColor))
+      const fc = fog?.color ?? env.fogColor
+      this.domeUniforms.mcSkyColor.value.setRGB(fc[0], fc[1], fc[2])
+      this.domeUniforms.mcFogColor.value.setRGB(fc[0], fc[1], fc[2])
       this.domeUniforms.mcDarkDisc.value = 0
     }
     if (skybox !== 'overworld') {
@@ -455,10 +503,12 @@ class Sky {
       this.updateClouds(camera, env, clouds && !fog?.skyHidden, gameTime)
       return
     }
-    this.domeUniforms.mcSkyColor.value.setRGB(...env.skyColor)
+    const sc = env.skyColor
+    this.domeUniforms.mcSkyColor.value.setRGB(sc[0], sc[1], sc[2])
     this.domeUniforms.mcDarkDisc.value = darkDisc ? 1 : 0
     if (fog) {
-      this.domeUniforms.mcFogColor.value.setRGB(...fog.color)
+      const fc = fog.color
+      this.domeUniforms.mcFogColor.value.setRGB(fc[0], fc[1], fc[2])
       this.domeUniforms.mcSkyEnd.value = fog.skyEnd
     }
     const sunrise = env.sunriseColor ?? [0, 0, 0, 0]
@@ -503,9 +553,10 @@ class Sky {
       // the camera passes into another cell, or above, into or below Fancy clouds, as the game's are
       const place = cloudPlacement(this.cloudCells, camera.position.x, camera.position.z, gameTime)
       const side = fancy ? cloudSide(env.cloudHeight - camera.position.y) : 'flat'
-      const cell = `${place.cellX},${place.cellZ},${side}`
-      if (cell !== this.cloudCell) {
-        this.cloudCell = cell
+      if (place.cellX !== this.cloudCellX || place.cellZ !== this.cloudCellZ || side !== this.cloudCellSide) {
+        this.cloudCellX = place.cellX
+        this.cloudCellZ = place.cellZ
+        this.cloudCellSide = side
         this.clouds.geometry.dispose()
         this.clouds.geometry = fancy ? fancyCloudGeometry(this.cloudCells, place.cellX, place.cellZ, side) : flatCloudGeometry(this.cloudCells, place.cellX, place.cellZ)
         this.clouds.material = fancy ? this.fancyCloudMaterial : this.cloudMaterial

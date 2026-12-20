@@ -165,4 +165,9 @@ function readShared (file) {
   }
 }
 
-module.exports = { picturesLoading, loadTexture, loadRawTexture, loadPixels, loadJSON, resolveTexture, readShared }
+function releaseRawTexture (texture) {
+  delete textureCache['raw:' + texture]
+  delete pixelCache[texture]
+}
+
+module.exports = { picturesLoading, loadTexture, loadRawTexture, loadPixels, loadJSON, resolveTexture, readShared, releaseRawTexture }

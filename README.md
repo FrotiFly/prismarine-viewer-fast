@@ -491,20 +491,27 @@ Building on the fork's core fast-path work (no git metadata is present in this s
 - **Compact GPU vertex attributes (`viewer/lib/models.js`, `viewer/lib/worldrenderer.js`).** Vertex `colors` and `lights` are packed into `Uint8Array`s (`mcLightPacked` uniform), with optional `packPositions` storing `Int16Array` positions (`* 1024`) and `Uint16Array` UVs (`* 65535`). `worldrenderer.js` reuses `sortAway`/`sortIndexList` buffers in `sortBlended`, skips `faceTheCamera` work when the camera stays in the same block, and transfers/drops CPU buffers when `keepGeometry = false`.
 - **Faster lazy block-state indexing (`viewer/lib/lazyJson.js`).** A nested-skip scanner jumps directly over values at `depth >= 2` instead of running the full state machine on every byte, indexing the 13.06 MB `public/blocksStates/26.1.json` in **68.4 ms** average (5 runs) vs **129.7 ms** before and **301.7–418.4 ms** for `JSON.parse`.
 - **Zero-allocation mesher & worker hot paths (`viewer/lib/models.js`, `viewer/lib/blockRandom.js`, `viewer/lib/sectionView.js`, `viewer/lib/world.js`, `viewer/lib/lighting.js`, `viewer/lib/worker.js`, `viewer/lib/worldrenderer.js`).**
-  - `Uint32Array` index buffers replace JS arrays in `Vertices`, `animations` allocation is deferred until a section actually contains animated faces, and per-block flags (`isLiquid`, `hidesLike`, `hidesMode`, `hasOffset`, `isSeeThrough`, `onlyFaces`) are cached once per block state.
+  - `Uint32Array` index buffers replace JS arrays in `Vertices` (with smaller initial buffers for `solids` and `liquids`), `animations` allocation is deferred until a section actually contains animated faces, and per-block flags (`isLiquid`, `hidesLike`, `hidesMode`, `hasOffset`, `isSeeThrough`, `onlyFaces`) are cached once per block state.
+  - Static single-frame sections pack `tiles` into `Uint16Array` (`2 bytes/vertex` instead of `4 bytes/vertex`; `defaultAttributeValues.animation = [1, -1]` selects packed decoding in the vertex shader), cutting vertex attribute memory by ~10.5% on non-animated sections.
   - Fused bounding-box computation and `Int16Array`/`Uint16Array` packing avoid throwaway `Float32Array` copies; `!doAO` faces take an unrolled fast path; `renderLiquid` reuses module-level scratch buffers; `smoothCorners`/`renderFace`/`renderLiquid` inline cached `view.light` reads; `wholeSixteenths` and `copyPackedPositions` avoid `Math.floor`/`Math.round` overhead.
   - `modelOffset` removes `BigInt` via `seedProduct`, and `chooseVariantsInto` writes into caller-supplied scratch storage (with 64-bit carry math verified against `test/blockRandom.test.js`).
-  - `SectionView.load` fast-paths empty air sections (`states === null`) and unloaded columns with typed fills, hoists `lastState` across rows, and replaces `Math.floor`/`%` in `lightAt` with integer math. `World` expands `UNPACKED_SECTIONS` to 256 and reuses `posScratch` for biome lookups.
-  - `lighting.js` `relightAll` uses integer division/subtraction and flat `dirSteps`; `worker.js` sorts ready sections by squared distance and builds transfer lists without intermediate `.map()`/`.filter()` arrays; `worldrenderer.js` unrolls `blendedFaces`/`sortBlended` loops, caches `faceTheCamera` section keys, and parses `data.key` with `indexOf(',')`.
+  - `SectionView.load` fast-paths empty air sections (`states === null`) and unloaded columns with typed fills, hoists `lastState` across rows, and replaces `Math.floor`/`%` in `lightAt` with integer math. `World` picks `Uint16Array` for `unpacked` sections whenever `maxStateId <= 65535` (26.1 max is `29872`), caps `UNPACKED_SECTIONS` at `64` (`0.50 MB` vs `4.00 MB`), and reuses `posScratch` across hot lookups.
+  - `lighting.js` `relightAll` uses integer division/subtraction and flat `dirSteps`; `worker.js` sorts ready sections by squared distance and builds transfer lists without intermediate `.map()`/`.filter()` arrays; `worldrenderer.js` unrolls `blendedFaces`/`sortBlended` loops, caches `faceTheCamera` section keys, parses `data.key` with `indexOf(',')`, lowers worker `maxYoungGenerationSizeMb` from `16` to `8`, and drops duplicate cached raw atlas/mipmap RGBA buffers via `releaseRawTexture` when `keepGeometry = false`.
+  - `viewer/lib/entity/Item.js` lazy-loads `blocksStates` with `lazyJson` (cached per version) instead of eagerly running `JSON.parse` on 13 MB; `lib/renderProcess.js` defaults `workers = 1` (matching `lib/index.js`) to avoid duplicating the world, `minecraft-data`, and V8 isolate.
 - **Standalone chunk streaming & HTTP caching (`lib/standalone.js`, `lib/common.js`).** Radial closest-first chunk coordinates are precomputed once, `column.toJson()` payloads are cached in a `Map` (invalidated on `viewer.update()`) and shared across sockets, and `express.static` serves assets with `maxAge: '1h'` and `etag: true` (`Cache-Control: no-cache` for `.html`).
 
-Latest local Node 22 microbenchmark (25 generated 26.1 columns with terrain, water, flora, and dense oak trees; 27 meshed sections, `116,784` vertices, `2,579.8 KB` packed geometry):
+Latest local Node 22 memory microbenchmark (121 generated full 26.1 columns, 1,210 meshed sections, `298,036` vertices; `1,125/1,210` sections using packed `Uint16Array` `tiles`):
 
-| Metric | Measured |
-|---|---|
-| `blocksStates/26.1.json` (13.06 MB) `JSON.parse` vs `lazyJson` (5-run avg) | `301.7–418.4 ms` → `68.4 ms` (`129.7 ms` prior scanner) |
-| `addColumn` (25 columns) | `29.4 ms` |
-| Cold mesh (27 sections) | `143.6 ms` |
-| Warm mesh (81 sections, 3 passes) | `158.0 ms` (`1.95 ms/section`, `0.45 µs/vertex`) |
-| Process `heapUsed` | `35.3 MB` |
+| Metric | Before | After |
+|---|---|---|
+| `world.unpacked` cache | `256` × `Uint32Array` (`4.00 MB`) | `64` × `Uint16Array` (`0.50 MB`) |
+| Packed geometry (all 1,210 sections) | `7.34 MB` | `7.02 MB` |
+| `arrayBuffers` after meshing | `20.3 MB` | `16.6 MB` |
+| `external` after meshing | `22.9 MB` | `19.6 MB` |
+| Process `heapUsed` (121 cols + 1,210 secs) | `20.7 MB` | `20.7 MB` (`14.1 MB` `minecraft-data`) |
+| `blocksStates/26.1.json` (13.06 MB) `lazyJson` (5-run avg) | `129.7 ms` (`301.7–418.4 ms` `JSON.parse`) | `68.4 ms` |
+| `rss` after meshing (Node 22) | `215.2 MB` | `207.0 MB` |
+
+Note: total process RSS cannot drop below ~10 MB because Node/V8 itself, `minecraft-data` (`~14 MB`), the uncompressed `26.1.png` RGBA atlas (`8 MB` + `2.66 MB` mips), and WebGL/Chrome exceed 10 MB before loading world data.
+
 

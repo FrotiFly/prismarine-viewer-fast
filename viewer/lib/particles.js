@@ -202,29 +202,62 @@ class Particle {
  * `shapesAt(x, y, z)`: a block's boxes, [[x0, y0, z0, x1, y1, z1], ...] within it, or null for none.
  */
 function collide (bb, movement, shapesAt) {
-  const [xa, ya, za] = movement
+  const xa = movement[0]
+  const ya = movement[1]
+  const za = movement[2]
   const boxes = []
-  const low = [Math.min(bb[0], bb[0] + xa), Math.min(bb[1], bb[1] + ya), Math.min(bb[2], bb[2] + za)]
-  const high = [Math.max(bb[3], bb[3] + xa), Math.max(bb[4], bb[4] + ya), Math.max(bb[5], bb[5] + za)]
-  for (let x = Math.floor(low[0] - EPSILON) - 1; x <= Math.floor(high[0] + EPSILON) + 1; x++) {
-    for (let y = Math.floor(low[1] - EPSILON) - 1; y <= Math.floor(high[1] + EPSILON) + 1; y++) {
-      for (let z = Math.floor(low[2] - EPSILON) - 1; z <= Math.floor(high[2] + EPSILON) + 1; z++) {
-        for (const shape of shapesAt(x, y, z) ?? []) boxes.push([x + shape[0], y + shape[1], z + shape[2], x + shape[3], y + shape[4], z + shape[5]])
+  const minX = (xa < 0 ? bb[0] + xa : bb[0]) - EPSILON
+  const minY = (ya < 0 ? bb[1] + ya : bb[1]) - EPSILON
+  const minZ = (za < 0 ? bb[2] + za : bb[2]) - EPSILON
+  const maxX = (xa > 0 ? bb[3] + xa : bb[3]) + EPSILON
+  const maxY = (ya > 0 ? bb[4] + ya : bb[4]) + EPSILON
+  const maxZ = (za > 0 ? bb[5] + za : bb[5]) + EPSILON
+  const x0 = Math.floor(minX) - 1; const x1 = Math.floor(maxX) + 1
+  const y0 = Math.floor(minY) - 1; const y1 = Math.floor(maxY) + 1
+  const z0 = Math.floor(minZ) - 1; const z1 = Math.floor(maxZ) + 1
+  for (let x = x0; x <= x1; x++) {
+    for (let y = y0; y <= y1; y++) {
+      for (let z = z0; z <= z1; z++) {
+        const shapes = shapesAt(x, y, z)
+        if (!shapes) continue
+        for (let i = 0; i < shapes.length; i++) {
+          const s = shapes[i]
+          boxes.push([x + s[0], y + s[1], z + s[2], x + s[3], y + s[4], z + s[5]])
+        }
       }
     }
   }
-  const box = bb.slice()
+  const box0 = bb[0]; const box1 = bb[1]; const box2 = bb[2]
+  const box3 = bb[3]; const box4 = bb[4]; const box5 = bb[5]
+  const box = [box0, box1, box2, box3, box4, box5]
   const result = [xa, ya, za]
   // (Direction.axisStepOrder: y, then the larger of x and z)
-  const order = Math.abs(xa) < Math.abs(za) ? [1, 2, 0] : [1, 0, 2]
-  for (const axis of order) {
+  const o0 = 1
+  const o1 = Math.abs(xa) < Math.abs(za) ? 2 : 0
+  const o2 = o1 === 2 ? 0 : 2
+  const boxCount = boxes.length
+  for (let step = 0; step < 3; step++) {
+    const axis = step === 0 ? o0 : step === 1 ? o1 : o2
     let delta = result[axis]
     if (delta === 0) continue
-    const others = [0, 1, 2].filter((a) => a !== axis)
-    for (const other of boxes) {
-      if (!others.every((a) => other[a + 3] > box[a] + EPSILON && other[a] < box[a + 3] - EPSILON)) continue
-      if (delta > 0 && other[axis] >= box[axis + 3] - EPSILON) delta = Math.min(delta, other[axis] - box[axis + 3])
-      else if (delta < 0 && other[axis + 3] <= box[axis] + EPSILON) delta = Math.max(delta, other[axis + 3] - box[axis])
+    const a1 = axis === 0 ? 1 : 0
+    const a2 = axis === 2 ? 1 : 2
+    const b1Min = box[a1] + EPSILON
+    const b1Max = box[a1 + 3] - EPSILON
+    const b2Min = box[a2] + EPSILON
+    const b2Max = box[a2 + 3] - EPSILON
+    const baMin = box[axis]
+    const baMax = box[axis + 3]
+    for (let i = 0; i < boxCount; i++) {
+      const other = boxes[i]
+      if (!(other[a1 + 3] > b1Min && other[a1] < b1Max && other[a2 + 3] > b2Min && other[a2] < b2Max)) continue
+      if (delta > 0 && other[axis] >= baMax - EPSILON) {
+        const d = other[axis] - baMax
+        if (d < delta) delta = d
+      } else if (delta < 0 && other[axis + 3] <= baMin + EPSILON) {
+        const d = other[axis + 3] - baMin
+        if (d > delta) delta = d
+      }
     }
     result[axis] = delta
     box[axis] += delta
@@ -2294,6 +2327,14 @@ class ParticleEngine {
     this.atlas = null
     this.blockAtlas = null
     this.waiting = []
+    this._layers = { opaque: [], translucent: [], blocks_opaque: [], blocks_translucent: [], items_opaque: [] }
+    this._layerKeys = ['opaque', 'translucent', 'blocks_opaque', 'blocks_translucent', 'items_opaque']
+    this._quadParticles = []
+    this._quadTurns = []
+    this._turnPool = []
+    this._rollQuat = new THREE.Quaternion()
+    this._corner0 = new THREE.Vector3()
+    this._corner1 = new THREE.Vector3()
     this.loadAtlas(sprites)
   }
 
@@ -2657,21 +2698,35 @@ class ParticleEngine {
       }
       this.waiting = still
     }
-    for (const particle of this.particles.slice()) particle.tick()
-    this.particles = this.particles.filter((particle) => !particle.removed)
+    const initialCount = this.particles.length
+    for (let i = 0; i < initialCount; i++) this.particles[i].tick()
+    let write = 0
+    const total = this.particles.length
+    for (let i = 0; i < total; i++) {
+      const particle = this.particles[i]
+      if (!particle.removed) this.particles[write++] = particle
+    }
+    this.particles.length = write
   }
 
   /** Lay every particle out facing the camera (SingleQuadParticle.extract, QuadParticleRenderState). */
   draw (camera) {
     this.camera.copy(camera.position)
     // (by the atlas each is drawn from, and whether it is blended)
-    const layers = { opaque: [], translucent: [], blocks_opaque: [], blocks_translucent: [], items_opaque: [] }
-    for (const particle of this.particles) {
+    const layers = this._layers
+    const keys = this._layerKeys
+    for (let i = 0; i < keys.length; i++) layers[keys[i]].length = 0
+    const particles = this.particles
+    for (let i = 0; i < particles.length; i++) {
+      const particle = particles[i]
       if (!particle.sprite || particle.hidden) continue
       const key = (particle.atlas ? particle.atlas + '_' : '') + (particle.layer === 'translucent' ? 'translucent' : 'opaque')
       layers[key].push(particle)
     }
-    for (const [layer, list] of Object.entries(layers)) this.drawLayer(layer, list, camera)
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]
+      this.drawLayer(key, layers[key], camera)
+    }
   }
 
   drawLayer (layer, list, camera) {
@@ -2688,56 +2743,111 @@ class ParticleEngine {
     mesh.visible = list.length > 0 && !!atlas
     if (!mesh.visible) return
     // (each particle's quads: one turned to the camera, or those it turns itself, fixed in the world)
-    const quads = []
+    const quadParticles = this._quadParticles
+    const quadTurns = this._quadTurns
+    const turnPool = this._turnPool
+    const rollQuat = this._rollQuat
+    quadParticles.length = 0
+    quadTurns.length = 0
+    let pooled = 0
     const partialTick = this.partial
-    for (const particle of list) {
+    const camQ = camera.quaternion
+    for (let i = 0; i < list.length; i++) {
+      const particle = list[i]
       const own = particle.quads?.(partialTick)
       if (own) {
-        for (const turn of own) quads.push([particle, turn])
+        for (let j = 0; j < own.length; j++) {
+          quadParticles.push(particle)
+          quadTurns.push(own[j])
+        }
         continue
       }
-      const turn = camera.quaternion.clone()
+      let turn = turnPool[pooled]
+      if (!turn) {
+        turn = new THREE.Quaternion()
+        turnPool[pooled] = turn
+      }
+      pooled++
+      turn.copy(camQ)
       // (FacingCameraMode.LOOKAT_Y: turned only about the upright)
       if (particle.facing === 'y') turn.set(0, turn.y, 0, turn.w).normalize()
       const roll = particle.oRoll + (particle.roll - particle.oRoll) * partialTick
-      if (roll !== 0) turn.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), roll))
-      quads.push([particle, turn])
+      if (roll !== 0) {
+        const half = roll * 0.5
+        rollQuat.set(0, 0, Math.sin(half), Math.cos(half))
+        turn.multiply(rollQuat)
+      }
+      quadParticles.push(particle)
+      quadTurns.push(turn)
     }
-    const count = quads.length * 4
+    const quadCount = quadParticles.length
+    const count = quadCount * 4
     const geometry = mesh.geometry
-    if (!geometry.getAttribute('position') || geometry.getAttribute('position').count < count) {
+    let posAttr = geometry.getAttribute('position')
+    if (!posAttr || posAttr.count < count) {
       const room = Math.max(64, count * 2)
-      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(room * 3), 3))
+      posAttr = new THREE.BufferAttribute(new Float32Array(room * 3), 3)
+      geometry.setAttribute('position', posAttr)
       geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(room * 2), 2))
       geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(room * 4), 4))
       const indices = new Uint32Array(room / 4 * 6)
-      for (let i = 0, v = 0; i < indices.length; i += 6, v += 4) indices.set([v, v + 1, v + 2, v, v + 2, v + 3], i)
+      for (let i = 0, v = 0; i < indices.length; i += 6, v += 4) {
+        indices[i] = v; indices[i + 1] = v + 1; indices[i + 2] = v + 2
+        indices[i + 3] = v; indices[i + 4] = v + 2; indices[i + 5] = v + 3
+      }
       geometry.setIndex(new THREE.BufferAttribute(indices, 1))
     }
-    const positions = geometry.getAttribute('position').array
-    const uvs = geometry.getAttribute('uv').array
-    const colors = geometry.getAttribute('color').array
-    const partial = this.partial
-    const corner = new THREE.Vector3()
-    const CORNERS = [[1, -1, 1, 3], [1, 1, 1, 2], [-1, 1, 0, 2], [-1, -1, 0, 3]]
-    quads.forEach(([particle, turn], index) => {
-      const x = particle.xo + (particle.x - particle.xo) * partial
-      const y = particle.yo + (particle.y - particle.yo) * partial
-      const z = particle.zo + (particle.z - particle.zo) * partial
-      const size = particle.quadSizeAt(partial)
-      const [block, sky] = particle.lightAt(partial)
-      const light = this.world.color?.(block, sky) ?? [1, 1, 1]
+    const uvAttr = geometry.getAttribute('uv')
+    const colAttr = geometry.getAttribute('color')
+    const positions = posAttr.array
+    const uvs = uvAttr.array
+    const colors = colAttr.array
+    const corner0 = this._corner0
+    const corner1 = this._corner1
+    const colorFn = this.world.color
+    for (let index = 0; index < quadCount; index++) {
+      const particle = quadParticles[index]
+      const turn = quadTurns[index]
+      const x = particle.xo + (particle.x - particle.xo) * partialTick
+      const y = particle.yo + (particle.y - particle.yo) * partialTick
+      const z = particle.zo + (particle.z - particle.zo) * partialTick
+      const size = particle.quadSizeAt(partialTick)
+      const [block, sky] = particle.lightAt(partialTick)
+      const light = colorFn ? colorFn(block, sky) : null
+      const lr = light ? light[0] : 1
+      const lg = light ? light[1] : 1
+      const lb = light ? light[2] : 1
+      const r = particle.rCol * lr
+      const g = particle.gCol * lg
+      const b = particle.bCol * lb
+      const a = particle.alpha
       const sprite = particle.sprite
-      CORNERS.forEach(([nx, ny, u, v], i) => {
-        corner.set(nx, ny, 0).applyQuaternion(turn).multiplyScalar(size)
-        const at = (index * 4 + i)
-        positions.set([x + corner.x, y + corner.y, z + corner.z], at * 3)
-        uvs.set([sprite[u], sprite[v]], at * 2)
-        colors.set([particle.rCol * light[0], particle.gCol * light[1], particle.bCol * light[2], particle.alpha], at * 4)
-      })
-    })
-    geometry.setDrawRange(0, quads.length * 6)
-    for (const name of ['position', 'uv', 'color']) geometry.getAttribute(name).needsUpdate = true
+      const u0 = sprite[0]; const u1 = sprite[1]; const v0 = sprite[2]; const v1 = sprite[3]
+      // Corners (1,-1,0), (1,1,0), (-1,1,0), (-1,-1,0): opposite pairs are exact negations
+      corner0.set(1, -1, 0).applyQuaternion(turn).multiplyScalar(size)
+      corner1.set(1, 1, 0).applyQuaternion(turn).multiplyScalar(size)
+      const c0x = corner0.x; const c0y = corner0.y; const c0z = corner0.z
+      const c1x = corner1.x; const c1y = corner1.y; const c1z = corner1.z
+      const p = index * 12
+      positions[p] = x + c0x; positions[p + 1] = y + c0y; positions[p + 2] = z + c0z
+      positions[p + 3] = x + c1x; positions[p + 4] = y + c1y; positions[p + 5] = z + c1z
+      positions[p + 6] = x - c0x; positions[p + 7] = y - c0y; positions[p + 8] = z - c0z
+      positions[p + 9] = x - c1x; positions[p + 10] = y - c1y; positions[p + 11] = z - c1z
+      const u = index * 8
+      uvs[u] = u1; uvs[u + 1] = v1
+      uvs[u + 2] = u1; uvs[u + 3] = v0
+      uvs[u + 4] = u0; uvs[u + 5] = v0
+      uvs[u + 6] = u0; uvs[u + 7] = v1
+      const c = index * 16
+      colors[c] = r; colors[c + 1] = g; colors[c + 2] = b; colors[c + 3] = a
+      colors[c + 4] = r; colors[c + 5] = g; colors[c + 6] = b; colors[c + 7] = a
+      colors[c + 8] = r; colors[c + 9] = g; colors[c + 10] = b; colors[c + 11] = a
+      colors[c + 12] = r; colors[c + 13] = g; colors[c + 14] = b; colors[c + 15] = a
+    }
+    geometry.setDrawRange(0, quadCount * 6)
+    posAttr.updateRange.offset = 0; posAttr.updateRange.count = quadCount * 12; posAttr.needsUpdate = true
+    uvAttr.updateRange.offset = 0; uvAttr.updateRange.count = quadCount * 8; uvAttr.needsUpdate = true
+    colAttr.updateRange.offset = 0; colAttr.updateRange.count = quadCount * 16; colAttr.needsUpdate = true
   }
 
   clear () {
