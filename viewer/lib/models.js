@@ -385,6 +385,8 @@ const TRANSLUCENT_FLAG = 2
 // with only fully transparent pixels to the cutout layer). world.textureAlpha is a grid over the atlas,
 // one cell per 16x16 pixels, from the renderer; without it nothing is blended but liquids.
 function isTranslucentTexture (world, texture) {
+  // (a face whose model marks its texture force_translucent is blended whatever its pixels: glass)
+  if (texture?.forceTranslucent) return true
   const grid = world.textureAlpha
   if (!grid || !texture) return false
   if (texture.translucent === undefined) {

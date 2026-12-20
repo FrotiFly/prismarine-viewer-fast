@@ -38,14 +38,26 @@ function unwrapTexture (ref) {
   return typeof ref === 'object' && ref !== null ? ref.sprite : ref
 }
 
+// Whether a model texture ref is marked to be drawn blended whatever its pixels (26.x's Material
+// force_translucent: glass, its panes, redstone dust)
+const forcesTranslucent = (ref) => typeof ref === 'object' && ref !== null && ref.force_translucent === true
+
 function prepareModel (model, texturesJson) {
-  // resolve texture names eg west: #all -> blocks/stone
+  // resolve texture names eg west: #all -> blocks/stone, noting those that come to a ref marked
+  // force_translucent on the way (FaceBakery.computeMaterialTransparency)
+  const refs = { ...model.textures }
+  const forced = new Set()
   for (const tex in model.textures) {
-    let root = unwrapTexture(model.textures[tex])
+    let ref = refs[tex]
+    let force = forcesTranslucent(ref)
+    let root = unwrapTexture(ref)
     while (root.charAt(0) === '#') {
-      root = unwrapTexture(model.textures[root.substr(1)])
+      ref = refs[root.substr(1)]
+      force = force || forcesTranslucent(ref)
+      root = unwrapTexture(ref)
     }
     model.textures[tex] = root
+    if (force) forced.add(tex)
   }
   for (const tex in model.textures) {
     let name = model.textures[tex]
@@ -57,7 +69,9 @@ function prepareModel (model, texturesJson) {
       const face = elem.faces[sideName]
 
       if (face.texture.charAt(0) === '#') {
-        face.texture = JSON.parse(JSON.stringify(model.textures[face.texture.substr(1)]))
+        const name = face.texture.substr(1)
+        face.texture = JSON.parse(JSON.stringify(model.textures[name]))
+        if (forced.has(name)) face.texture.forceTranslucent = true
       } else if (
         !(cleanupBlockName(face.texture) in texturesJson) &&
         face.texture in model.textures
