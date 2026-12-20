@@ -1,6 +1,6 @@
 /* eslint-env jest */
 const { Vec3 } = require('vec3')
-const { getSectionGeometry } = require('../viewer/lib/models')
+const { getSectionGeometry, wholeSixteenths, lightingCorners, elemFaces } = require('../viewer/lib/models')
 
 // A minimal resolved cube model (textures already atlas-resolved to {u,v,su,sv}), no cullface so it needs no neighbours.
 function cubeModel () {
@@ -148,5 +148,40 @@ describe('what the mesher takes from the game for plants and fluids', () => {
     // over an edge: air to the north with the same fluid below it
     const edge = worldOf({ '0,0,0': water(7), '0,0,-1': air, '0,-1,-1': water(8) })
     expect(fluidFlow(edge, origin, { kind: 'water', level: 7 })[1]).toBeLessThan(0)
+  })
+})
+
+describe('smooth light between corners', () => {
+  test('is cut to whole sixteenths of a level, as the game keeps it (LightCoordsUtil.smoothWeightedBlend)', () => {
+    // (a corner's light, a whole level or a quarter of one, stays as it is)
+    expect(wholeSixteenths(7 / 15)).toBeCloseTo(7 / 15, 9)
+    expect(wholeSixteenths((7 + 8 + 8 + 8) / 60)).toBeCloseTo((7 + 8 + 8 + 8) / 60, 9)
+    // (three tenths of the way from level 7 to 8: 7.3 levels, 116.8 sixteenths, cut to 116)
+    expect(wholeSixteenths((7 * 0.7 + 8 * 0.3) / 15) * 240).toBeCloseTo(116, 9)
+    expect(wholeSixteenths(1)).toBe(1)
+  })
+})
+
+describe('where smooth lighting takes the corners of a face to be', () => {
+  const element = { from: [0, 0, 8], to: [16, 16, 8] }
+  test('where they are, for a face not turned', () => {
+    const corners = lightingCorners(element, elemFaces.north.corners, null, null, null, null)
+    expect(corners.map(([x, y]) => [x, y]).sort()).toEqual([[0, 0], [0, 1], [1, 0], [1, 1]])
+  })
+
+  test('at the corners of its bounding box, for a face turned (BlockModelLighter.prepareQuadShape)', () => {
+    const c = Math.cos(Math.PI / 4)
+    const turn = [[c, 0, c], [0, 1, 0], [-c, 0, c]]
+    const origin = [8, 8, 8]
+    const shift = origin.map((value, axis) => value - turn[axis].reduce((sum, m, k) => sum + m * origin[k], 0))
+    const corners = lightingCorners(element, elemFaces.north.corners, turn, shift, null, null)
+    // (the face reaches 8 ± 8·cos 45° along x: where its corners at 0 and 16 are taken to be)
+    const low = (8 - 8 * c) / 16
+    const high = (8 + 8 * c) / 16
+    for (const [index, corner] of corners.entries()) {
+      const unturned = elemFaces.north.corners[index]
+      expect(corner[0]).toBeCloseTo(unturned[0] ? high : low, 6)
+      expect(corner[1]).toBeCloseTo(unturned[1] ? 1 : 0, 6)
+    }
   })
 })

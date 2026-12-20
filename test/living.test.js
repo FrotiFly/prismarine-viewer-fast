@@ -113,6 +113,19 @@ describe('the walk and the turn of the body', () => {
   })
 })
 
+describe('a glider turned to where it flies', () => {
+  const { flyingYRot } = require('../viewer/lib/entities')
+  test('by the angle between its flight and its look, flat, the way the cross of the two goes; none standing still', () => {
+    // looking south (the game's yaw 0: +z), flying south-east (+x, +z): an eighth of a turn
+    expect(flyingYRot([1, -0.5, 1], 0, 0.3)).toBeCloseTo(Math.PI / 4)
+    expect(flyingYRot([-1, 0, 1], 0, 0)).toBeCloseTo(-Math.PI / 4)
+    // (flying backwards: the angle to the line, not round past it)
+    expect(Math.abs(flyingYRot([0, 0, -1], 0, 0))).toBeCloseTo(0)
+    expect(flyingYRot([0, -1, 0], 0, 0)).toBe(0)
+    expect(flyingYRot(undefined, 0, 0)).toBe(0)
+  })
+})
+
 describe('swimming and gliding', () => {
   test('the swim comes on by 0.09 a tick and goes again as fast (drawn between the last two ticks)', () => {
     const living = new Living()
@@ -142,5 +155,56 @@ describe('swimming and gliding', () => {
     living.fallFlying = false
     living.advance(1, { x: 0, y: 8.5, z: 0 })
     expect(living.moment()).toMatchObject({ fallFlying: false, fallFlyingTicks: 0, speedValue: 1 })
+  })
+})
+
+describe('a cape dragged behind (ClientAvatarState.moveCloak, AvatarRenderer.extractCapeState)', () => {
+  test('hangs still for one standing still, jumped to where it is from far off', () => {
+    const living = new Living()
+    living.advance(0, { x: 1000, y: 64, z: 1000, yaw: 0 })
+    for (let i = 0; i < 5; i++) living.advance(1, { x: 1000, y: 64, z: 1000, yaw: 0 })
+    const { flap, lean, lean2 } = living.moment().capeSwing
+    expect([flap, lean, lean2].map(Math.abs)).toEqual([0, 0, 0])
+  })
+
+  test('leans out behind one walking: a quarter of the way each tick leaves it three steps behind', () => {
+    const living = new Living()
+    let z = 1000
+    living.advance(0, { x: 1000, y: 64, z, yaw: 0 })
+    for (let i = 0; i < 60; i++) {
+      z += 0.2
+      living.advance(1, { x: 1000, y: 64, z, yaw: 0 })
+    }
+    const { flap, lean, lean2 } = living.moment().capeSwing
+    expect(lean).toBeCloseTo(60, 3)
+    expect(flap).toBeCloseTo(0, 6)
+    expect(lean2).toBeCloseTo(0, 6)
+  })
+
+  test('flaps up for one falling (it is left above), and down, no further than six degrees, for one rising', () => {
+    const moving = (step) => {
+      const living = new Living()
+      let y = 100
+      living.advance(0, { x: 1000, y, z: 1000, yaw: 0 })
+      for (let i = 0; i < 40; i++) {
+        y += step
+        living.advance(1, { x: 1000, y, z: 1000, yaw: 0 })
+      }
+      return living.moment().capeSwing.flap
+    }
+    // (half a block a tick leaves it a block and a half above: 15 degrees)
+    expect(moving(-0.5)).toBeCloseTo(15, 3)
+    expect(moving(0.5)).toBe(-6)
+  })
+})
+
+describe('a moment, copied onto the model it poses (poseGameModel)', () => {
+  test('has none of the model\'s own fields, which it would overwrite', () => {
+    // (gameEntityMesh's model, and what is set on it afterwards: a moment with `cape` once took the cape away)
+    const own = ['key', 'parts', 'moving', 'posed', 'avatar', 'cape', 'facesCamera', 'facing']
+    const living = new Living()
+    living.advance(0, { x: 0, y: 0, z: 0, yaw: 0 })
+    living.advance(1, { x: 0, y: 0, z: 1, yaw: 0 })
+    expect(Object.keys(living.moment()).filter((key) => own.includes(key))).toEqual([])
   })
 })

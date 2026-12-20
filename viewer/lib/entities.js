@@ -1,13 +1,14 @@
 const THREE = require('three')
+const { boltGeometry, boltMaterial, Bolt } = require('./lightning')
 const TWEEN = require('@tweenjs/tween.js')
 
 const Entity = require('./entity/Entity')
 const { getItemMesh, animateItem } = require('./entity/Item')
 const { dispose3 } = require('./dispose')
-const { gameEntity, hasGameModel, gameModelFar, gameModelBox, variantNames, gameEntityMesh, poseGameModel, showSkinParts, hangCape, rotateGameModelPart, faceGameModel, REST_AGE, withTexture, texturePath, saddle, wearOnBody } = require('./gameModels')
+const { gameEntity, hasGameModel, gameModelFar, gameModelBox, variantNames, gameEntityMesh, poseGameModel, showSkinParts, hangCape, flapCape, rotateGameModelPart, faceGameModel, REST_AGE, withTexture, texturePath, saddle, wearOnBody } = require('./gameModels')
 const { flameMesh, faceFlames } = require('./entity/flame')
 const { leashMesh, placeLeash, turnedOffset } = require('./entity/leash')
-const { wearArmour, holdItems, thrustSpear, swingOf, undress, itemName, glints, patternedOf, heldItemKey } = require('./wearing')
+const { wearArmour, holdItems, thrustSpear, kineticOf, swingOf, undress, itemName, glints, lookOf, heldItemKey } = require('./wearing')
 const { humanoidPose, armPoses } = require('./humanoid')
 const { Living, fallen } = require('./living')
 const { NameTag, tagHeight, tagKey } = require('./nameTag')
@@ -222,7 +223,7 @@ function applyLook (mesh, entity) {
       for (const part of parts) rotateGameModelPart(mesh, part, [pose.pitch ?? pose.x ?? 0, pose.yaw ?? pose.y ?? 0, pose.roll ?? pose.z ?? 0])
     }
   }
-  const framing = JSON.stringify([entity.frameItem ?? null, meta.rotation ?? 0, entity.frameGlint, entity.framePatterned])
+  const framing = JSON.stringify([entity.frameItem ?? null, meta.rotation ?? 0, entity.frameGlint, entity.frameLook])
   if ((entity.name === 'item_frame' || entity.name === 'glow_item_frame') && mesh.framed !== framing) {
     mesh.framed = framing
     if (mesh.framedItem) {
@@ -234,8 +235,8 @@ function applyLook (mesh, entity) {
       // ItemFrameRenderer.submit, for a frame facing south as the model is: out to the wall's face
       // (0.46875), turned half round, back by 0.4375, turned an eighth for each step of the item's
       // rotation, at half size
-      const shown = { name: entity.frameItem, glint: entity.frameGlint, ...entity.framePatterned }
-      const item = getItemMesh(heldItemKey(shown), entity.version, () => new THREE.Object3D(), 'fixed', { glint: glints(shown), patterned: patternedOf(shown) })
+      const shown = { name: entity.frameItem, glint: entity.frameGlint, ...entity.frameLook }
+      const item = getItemMesh(heldItemKey(shown), entity.version, () => new THREE.Object3D(), 'fixed', { glint: glints(shown), patterned: lookOf(shown) })
       const holder = new THREE.Group()
       holder.position.set(0, 0, 0.46875)
       holder.rotation.set(0, Math.PI, 0)
@@ -266,10 +267,11 @@ function defaultSkinPath (entity, version) {
 function getEntityMesh (entity, scene, version) {
   // A dropped item is its own item's model, and the stack only arrives after the spawn.
   if (entity.itemName) {
-    const shown = { name: entity.itemName, glint: entity.itemGlint, ...entity.itemPatterned }
-    return getItemMesh(heldItemKey(shown), version, () => missingModel(entity), 'ground', { count: entity.itemCount, seed: entity.itemId, glint: glints(shown), patterned: patternedOf(shown) })
+    const shown = { name: entity.itemName, glint: entity.itemGlint, ...entity.itemLook }
+    return getItemMesh(heldItemKey(shown), version, () => missingModel(entity), 'ground', { count: entity.itemCount, seed: entity.itemId, glint: glints(shown), patterned: lookOf(shown) })
   }
   if (entity.name === 'item') return null
+  if (entity.name === 'lightning_bolt') return boltMesh()
   // The game's own model where the game's models have been loaded
   const key = modelKey(entity)
   if (key) {
@@ -324,6 +326,34 @@ function missingModel (entity) {
   return cube
 }
 
+// A bolt of lightning, as it is drawn from its seed (lightning.js), and its own clock
+// (ticks taken at once, at most, after the page was away)
+const MOST_FLASH_TICKS = 20
+const BOLT_MATERIAL = { material: null }
+function boltMesh () {
+  if (!BOLT_MATERIAL.material) BOLT_MATERIAL.material = boltMaterial()
+  const group = new THREE.Group()
+  group.bolt = new Bolt()
+  group.boltTicks = 0
+  const shape = new THREE.Mesh(boltGeometry(group.bolt.seed), BOLT_MATERIAL.material)
+  shape.frustumCulled = false
+  group.add(shape)
+  group.boltShape = shape
+  group.dispose = () => shape.geometry.dispose()
+  return group
+}
+
+// A bolt's ticks: a new shape for each new flash, nothing once it is over
+function tickBolt (mesh) {
+  const seed = mesh.bolt.seed
+  const there = mesh.bolt.tick()
+  mesh.visible = there
+  if (there && mesh.bolt.seed !== seed) {
+    mesh.boltShape.geometry.dispose()
+    mesh.boltShape.geometry = boltGeometry(mesh.bolt.seed)
+  }
+}
+
 // Pose a mesh as it is at a moment (living.js `moment`, with headYaw and headPitch)
 function poseLiving (mesh, moment) {
   if (mesh.gameModel) {
@@ -337,10 +367,17 @@ function poseLiving (mesh, moment) {
       Object.assign(state, armPoses({ main: itemName(holds.main), off: itemName(holds.off), mainArm, usingHand: moment.using, charged, swinging: moment.swinging }))
       // (HumanoidRenderState.isUsingItem and useItemHand; a name of its own for "using")
       Object.assign(state, { using: !!moment.using, useHand: moment.using ?? 'main', mainArm })
+      // (the timing of a spear in either hand, for its charge)
+      const rightHand = mainArm === 'right' ? holds.main : holds.off
+      const leftHand = mainArm === 'right' ? holds.off : holds.main
+      Object.assign(state, { rightKinetic: kineticOf(rightHand), leftKinetic: kineticOf(leftHand) })
     }
     poseGameModel(mesh, state)
     if (moment.using || mesh.use?.using) holdWhat(mesh, { using: moment.using, useTicks: moment.useTicks })
-    thrustSpear(mesh, attackArm, moment.attackTime, swing.type === 'STAB' ? swing.reach : undefined)
+    // (HumanoidRenderState.ticksUsingItem(arm): the arm whose hand uses its item, a spear's charge drawn on it)
+    const usingArm = moment.using ? ((moment.using === 'main') === (mainArm === 'right') ? 'right' : 'left') : null
+    const usingKinetic = usingArm && state[usingArm === 'right' ? 'rightPose' : 'leftPose'] === 'SPEAR' ? state[usingArm === 'right' ? 'rightKinetic' : 'leftKinetic'] : null
+    thrustSpear(mesh, attackArm, moment.attackTime, swing.type === 'STAB' ? swing.reach : undefined, usingKinetic ? { arm: usingArm, kinetic: usingKinetic, time: moment.useTicks, attackTime: moment.attackTime } : undefined)
     // LivingEntityRenderer.setupRotations: the dying fall over on their side (within the half turn the
     // model is under, which Z comes after)
     mesh.children[0].rotation.order = 'ZYX'
@@ -360,6 +397,30 @@ function poseLiving (mesh, moment) {
     leftArm.rotation.set(Math.PI / 2.25 + Math.sin(age * 0.067) * 0.05, 0.1, Math.cos(age * 0.09) * 0.05 + 0.05)
     rightArm.rotation.set(Math.PI / 2.25 - Math.sin(age * 0.067) * 0.05, -0.1, -(Math.cos(age * 0.09) * 0.05 + 0.05))
   }
+}
+
+// The turn of a glider from where it looks to where it moves, flat (AvatarRenderer.extractFlightData), from its
+// motion in a tick ([x, y, z]) and its look (the game's yaw and pitch, radians): none for either too short
+function flyingYRot (motion, yaw, pitch) {
+  if (!motion) return 0
+  // (Entity.calculateViewVector)
+  const look = [Math.sin(-yaw) * Math.cos(pitch), Math.cos(-yaw) * Math.cos(pitch)]
+  const [mx, , mz] = motion
+  const movement = Math.hypot(mx, mz)
+  const sight = Math.hypot(look[0], look[1])
+  if (movement * movement <= 1e-5 || sight * sight <= 1e-5) return 0
+  const dot = (mx * look[0] + mz * look[1]) / (movement * sight)
+  const sign = mx * look[1] - mz * look[0]
+  return Math.sign(sign) * Math.acos(Math.min(1, Math.abs(dot)))
+}
+
+// How long a swing takes (LivingEntity.getCurrentSwingDuration): the item's swing, shorter by one and the
+// amplifier with haste, else longer by twice one and the amplifier with mining fatigue
+function swingTicks (ticks, { swingHaste, swingFatigue } = {}) {
+  // (a tick at least, however great the haste)
+  if (swingHaste !== undefined) return Math.max(1, ticks - (1 + swingHaste))
+  if (swingFatigue !== undefined) return ticks + (1 + swingFatigue) * 2
+  return ticks
 }
 
 // Pose: FALL_FLYING, SLEEPING, SWIMMING; and the shared flag of gliding (Entity.FLAG_FALL_FLYING)
@@ -398,6 +459,9 @@ function placeBody (mesh, record, moment, body, inWater) {
   if (avatar && isFallFlying(meta)) {
     const scale = Math.min(1, Math.max(0, (moment.fallFlyingTicks ?? 0) ** 2 / 100))
     turn.makeRotationX(degrees(scale * (-90 - xRot)))
+    // (and turned to where it flies from where it looks: AvatarRenderer.extractFlightData)
+    const flying = flyingYRot(moment.motion, Math.PI - (record.headYaw ?? record.yaw ?? 0), xRot * Math.PI / 180)
+    if (flying !== 0) turn.multiply(new THREE.Matrix4().makeRotationY(flying))
   } else if (avatar && (moment.swimAmount ?? 0) > 0) {
     const target = inWater?.(mesh.position) ? -90 - xRot : -90
     turn.makeRotationX(degrees(moment.swimAmount * target))
@@ -606,6 +670,11 @@ class Entities {
   }
 
   // `camera`: the camera the picture is taken with, for what always faces it
+  // Whether the sky is flashing with lightning
+  get skyFlashing () {
+    return this.skyFlashTime > 0
+  }
+
   animate (camera) {
     const now = performance.now()
     const ticks = (now - this.lastAnimate) / 50
@@ -624,6 +693,18 @@ class Entities {
     for (const [id, mesh] of Object.entries(this.entities)) {
       if (mesh.living) this.animateLiving(mesh, this.known[id], ticks)
       if (mesh.item) animateItem(mesh, ticks, this.stillItems)
+    }
+    // The sky flashes for two ticks after any bolt flashes (ClientLevel.tick counts skyFlashTime down, then a
+    // bolt that flashes sets it to 2 again)
+    this.flashClock = Math.min(MOST_FLASH_TICKS, (this.flashClock ?? 0) + ticks)
+    while (this.flashClock >= 1) {
+      this.flashClock--
+      if (this.skyFlashTime > 0) this.skyFlashTime--
+      for (const mesh of Object.values(this.entities)) {
+        if (!mesh.bolt) continue
+        tickBolt(mesh)
+        if (mesh.bolt.flashing) this.skyFlashTime = 2
+      }
     }
     if (camera) this.placeTags(camera)
   }
@@ -718,6 +799,7 @@ class Entities {
     moment.headPitch = -(record.pitch ?? 0)
     moment.crouching = isCrouching(record.meta) && (player || record.name === 'mannequin')
     poseLiving(mesh, moment)
+    if (player) flapCape(mesh, moment.capeSwing)
     // (held, at its age alone: Hold.java)
     if (record.name === 'phantom' && mesh.gameModel) flapPhantom(mesh, phantomFlapTime(this.stillItems ? 0 : record.id, moment.age))
     if (mesh.gameModel && !mesh.gameModel.facesCamera) {
@@ -840,7 +922,7 @@ class Entities {
       if (entity.frameItem !== undefined) {
         record.frameItem = entity.frameItem
         record.frameGlint = entity.frameGlint
-        record.framePatterned = entity.framePatterned
+        record.frameLook = entity.frameLook
       }
       if (entity.equipment) record.equipment = entity.equipment
       if (entity.nameTag !== undefined) record.nameTag = entity.nameTag
@@ -854,7 +936,7 @@ class Entities {
         this.discard(entity.id)
       }
       const { name, width, height, meta, username, skin, skinModel, cape, defaultSkin } = record
-      entity = { ...entity, name, width, height, meta, username, skin, skinModel, cape, defaultSkin, frameItem: record.frameItem, frameGlint: record.frameGlint, framePatterned: record.framePatterned, equipment: record.equipment, version: this.version }
+      entity = { ...entity, name, width, height, meta, username, skin, skinModel, cape, defaultSkin, frameItem: record.frameItem, frameGlint: record.frameGlint, frameLook: record.frameLook, equipment: record.equipment, version: this.version }
       if (HANGING.has(record.name) && record.pos) {
         const key = gameModelKey(record.name, record.meta)
         if (key) entity.pos = hangingPosition(record.name, record.pos, record.yaw, record.pitch, gameModelBox(key))
@@ -867,16 +949,18 @@ class Entities {
 
     // A dropped item's stack arrives after its spawn and can change; its mesh is that stack's model.
     const known = this.entities[entity.id]
-    if (known && entity.itemName !== undefined && (known.itemName !== entity.itemName || known.itemGlint !== entity.itemGlint || JSON.stringify(known.itemPatterned) !== JSON.stringify(entity.itemPatterned))) this.discard(entity.id)
+    if (known && entity.itemName !== undefined && (known.itemName !== entity.itemName || known.itemGlint !== entity.itemGlint || JSON.stringify(known.itemLook) !== JSON.stringify(entity.itemLook))) this.discard(entity.id)
     if (!this.entities[entity.id]) {
       if (!entity.pos) return
       const mesh = getEntityMesh(entity, this.scene, this.version)
       if (!mesh) return
       mesh.itemName = entity.itemName
       mesh.itemGlint = entity.itemGlint
-      mesh.itemPatterned = entity.itemPatterned
+      mesh.itemLook = entity.itemLook
       // (by the model it was given where it has one: a painting's distance goes by its size)
       if (entity.name !== 'player') mesh.drawFar = drawDistance(mesh.modelKey ?? entity.name, entity.width, entity.height)
+      // (a bolt, within 64 blocks: LightningBolt.shouldRenderAtSqrDistance)
+      if (mesh.bolt) mesh.drawFar = 64
       mesh.head = mesh.getObjectByName ? mesh.getObjectByName('head') : undefined
       // AvatarRenderer.scale: the game draws players at 15/16 of their model (the file's is so already)
       if (entity.name === 'player' && !mesh.gameModel) mesh.scale.setScalar(0.9375)
@@ -926,7 +1010,7 @@ class Entities {
       if (entity.hurt) e.living.hurt()
       if (entity.dead) e.living.die()
       // (`swing`: the hand, 'main' or 'off'; a spear takes longer than a bare hand)
-      if (entity.swing) e.living.swing(entity.swing, swingOf(record?.equipment?.[entity.swing === 'off' ? 1 : 0]).ticks)
+      if (entity.swing) e.living.swing(entity.swing, swingTicks(swingOf(record?.equipment?.[entity.swing === 'off' ? 1 : 0]).ticks, entity))
       e.living.use(usedHand(record?.meta))
       e.living.swimming = isVisuallySwimming(record?.meta)
       e.living.fallFlying = isFallFlying(record?.meta)
@@ -959,4 +1043,4 @@ class Entities {
   }
 }
 
-module.exports = { Entities, gameModelKey, hangingPosition, drawDistance, phantomFlapTime, flapPhantom, showInvisible }
+module.exports = { Entities, gameModelKey, hangingPosition, drawDistance, phantomFlapTime, flapPhantom, showInvisible, swingTicks, flyingYRot }

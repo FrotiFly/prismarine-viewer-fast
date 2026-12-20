@@ -4,6 +4,9 @@ const { Vec3 } = require('vec3')
 const EventEmitter = require('events')
 const { isBlockEntity, holdsData } = require('./blockEntities')
 const { componentRuns, textColor } = require('./nameTag')
+const { defaultSkin } = require('./headSkin')
+const { plain } = require('./plainNbt')
+const { bannerPatterns, DYE_ORDER } = require('./bannerPatterns')
 
 // Skin and cape texture URLs of a player entity (textures.minecraft.net on
 // online-mode servers); a player without skin data has one of the game's default skins
@@ -11,23 +14,6 @@ function playerSkin (bot, e) {
   const skinData = e.username !== undefined && bot.players[e.username]?.skinData
   if (!skinData) return defaultSkin(e.uuid)
   return { skin: skinData.url, skinModel: skinData.model, cape: skinData.capeUrl }
-}
-
-// The game's default skins in the order of net.minecraft.client.resources.DefaultPlayerSkin (Minecraft
-// 26.1.2): nine with slim arms, then the same nine with wide arms
-const DEFAULT_SKINS = ['alex', 'ari', 'efe', 'kai', 'makena', 'noor', 'steve', 'sunny', 'zuri']
-
-// DefaultPlayerSkin.get: a player without skin data wears the skin at floorMod(uuid.hashCode(), 18),
-// the hash being the xor of the UUID's four 32-bit quarters. Returns { skinModel, defaultSkin }
-// (skinModel 'slim' or undefined for wide arms; nothing for something that is not a UUID).
-function defaultSkin (uuid) {
-  if (typeof uuid !== 'string') return {}
-  const hex = uuid.replace(/-/g, '')
-  if (hex.length !== 32) return {}
-  let hash = 0
-  for (let i = 0; i < 4; i++) hash ^= parseInt(hex.slice(i * 8, i * 8 + 8), 16)
-  const index = (((hash | 0) % 18) + 18) % 18
-  return { skinModel: index < 9 ? 'slim' : undefined, defaultSkin: DEFAULT_SKINS[index % 9] }
 }
 
 // Whether the item in a slot of metadata (a dropped item's, a frame's) glints: true or false where it says,
@@ -56,8 +42,8 @@ function droppedItem (registry, entity) {
   if (!slot) return {}
   const id = slot.itemId ?? slot.blockId
   const glint = slotGlint(slot)
-  const patterned = slotPatterns(slot)
-  return { itemName: registry.items[id]?.name, itemCount: slot.itemCount ?? 1, itemId: id, ...(glint === undefined ? {} : { itemGlint: glint }), ...(patterned === undefined ? {} : { itemPatterned: patterned }) }
+  const patterned = slotLook(slot)
+  return { itemName: registry.items[id]?.name, itemCount: slot.itemCount ?? 1, itemId: id, ...(glint === undefined ? {} : { itemGlint: glint }), ...(patterned === undefined ? {} : { itemLook: patterned }) }
 }
 
 // The entity metadata that decides how an entity is drawn, by the names minecraft-data gives the keys
@@ -74,7 +60,7 @@ function entityLook (registry, entity) {
   const meta = {}
   let frameItem
   let frameGlint
-  let framePatterned
+  let frameLook
   for (let index = 0; index < keys.length; index++) {
     const value = entity.metadata[index]
     if (value === undefined) continue
@@ -84,21 +70,46 @@ function entityLook (registry, entity) {
       frameItem = id === undefined || id < 0 ? null : (registry.items[id]?.name ?? null)
       if (frameItem) {
         frameGlint = slotGlint(value)
-        framePatterned = slotPatterns(value)
+        frameLook = slotLook(value)
       }
     }
   }
   if (frameItem === undefined) return { meta }
-  return { meta, frameItem, ...(frameGlint === undefined ? {} : { frameGlint }), ...(framePatterned === undefined ? {} : { framePatterned }) }
+  return { meta, frameItem, ...(frameGlint === undefined ? {} : { frameGlint }), ...(frameLook === undefined ? {} : { frameLook }) }
+}
+
+// What changes how long a swing of the arm takes (LivingEntity.getCurrentSwingDuration): haste or conduit
+// power (MobEffectUtil.getDigSpeedAmplification: the greater amplifier of the two) and mining fatigue, as
+// { swingHaste?, swingFatigue? }: amplifiers
+function swingPace (bot, entity) {
+  const effects = entity?.effects ?? {}
+  const amplifier = (name) => {
+    const id = bot.registry?.effectsByName?.[name]?.id
+    return id === undefined ? undefined : effects[id]?.amplifier
+  }
+  const haste = [amplifier('haste'), amplifier('conduit_power')].filter((value) => value !== undefined)
+  const fatigue = amplifier('mining_fatigue')
+  return { ...(haste.length > 0 ? { swingHaste: Math.max(...haste) } : {}), ...(fatigue !== undefined ? { swingFatigue: fatigue } : {}) }
 }
 
 // DyeColor, by number
-const DYES = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black']
+const DYES = DYE_ORDER
 
-// A shield's or a banner's patterns (BannerPatternLayers: each by its number in the server's registry or given
-// whole) and a shield's base colour, from an item's components: { patterns?, base? }
-function patternsOf (component) {
+// What an item looks like besides its kind, from its components: a shield's or a banner's patterns
+// (BannerPatternLayers: each by its number in the server's registry or given whole), a shield's base colour, a
+// player head's profile (ResolvableProfile, as a block entity's NBT has it: { name?, id?, properties?, texture? }):
+// { patterns?, base?, profile? }
+function looksOf (component) {
   const found = {}
+  const profile = component('profile')
+  if (profile && typeof profile === 'object') {
+    found.profile = {
+      ...(profile.name !== undefined ? { name: profile.name } : {}),
+      ...(profile.uuid !== undefined ? { id: profile.uuid } : {}),
+      ...(profile.properties?.length > 0 ? { properties: profile.properties.map(({ name, value }) => ({ name, value })) } : {}),
+      ...(profile.skinPatch?.body !== undefined ? { texture: profile.skinPatch.body } : {})
+    }
+  }
   const layers = component('banner_patterns')?.layers
   const base = component('base_color')
   if (typeof base === 'string') found.base = base
@@ -109,10 +120,21 @@ function patternsOf (component) {
   return found
 }
 
+// The same as items kept it before 1.20.5 (since 1.13): a shield's or banner's BlockEntityTag, its patterns by
+// code and its base colour by number (bannerPatterns.js)
+function oldLooks (nbt) {
+  const tag = plain(nbt)?.BlockEntityTag
+  if (!tag || typeof tag !== 'object') return {}
+  const found = {}
+  if (typeof tag.Base === 'number' && DYES[tag.Base]) found.base = DYES[tag.Base]
+  if (Array.isArray(tag.Patterns) && tag.Patterns.length > 0) found.patterns = bannerPatterns(tag).map(({ pattern, color }) => ({ pattern, color }))
+  return found
+}
+
 // The same of the item in a slot of metadata (a dropped item's, a frame's), or undefined for none
-function slotPatterns (slot) {
+function slotLook (slot) {
   const components = Array.isArray(slot?.components) ? slot.components : []
-  const found = patternsOf((type) => components.find(one => one.type === type)?.data)
+  const found = looksOf((type) => components.find(one => one.type === type)?.data)
   return Object.keys(found).length > 0 ? found : undefined
 }
 
@@ -131,7 +153,7 @@ function shownItem (item, registry) {
   const material = trim?.material?.materialId ?? trim?.material
   const pattern = trim?.pattern?.patternId ?? trim?.pattern
   if (typeof material === 'number' && typeof pattern === 'number') shown.trim = { material, pattern }
-  Object.assign(shown, patternsOf(component))
+  Object.assign(shown, looksOf(component), item.components ? {} : oldLooks(item.nbt))
   const glint = glintOf(component('enchantment_glint_override'), item.components?.length > 0 ? component('enchantments')?.enchantments : (item.nbt?.value?.Enchantments ?? item.nbt?.value?.ench)?.value?.value)
   if (glint !== undefined) shown.glint = glint
   const projectiles = component('charged_projectiles')?.projectiles
@@ -419,7 +441,7 @@ class WorldView extends EventEmitter {
         // ClientboundAnimatePacket: 0 a swing of the main hand, 3 of the other (mineflayer has a name for
         // the first alone)
         animation: ({ entityId, animation }) => {
-          if ((animation === 0 || animation === 3) && bot.entities[entityId] && !hidden(bot.entities[entityId])) send({ id: entityId, swing: animation === 0 ? 'main' : 'off' })
+          if ((animation === 0 || animation === 3) && bot.entities[entityId] && !hidden(bot.entities[entityId])) send({ id: entityId, swing: animation === 0 ? 'main' : 'off', ...swingPace(bot, bot.entities[entityId]) })
         },
         // Something a block does (a chest opened, a bell rung): which and how is the client's to know
         // (viewer/lib/blockAnimations.js)
@@ -487,7 +509,7 @@ class WorldView extends EventEmitter {
     const write = client?.write
     if (write) {
       client.write = function (name, params) {
-        if (name === 'arm_animation') send({ id: id(), swing: params?.hand === 1 ? 'off' : 'main' })
+        if (name === 'arm_animation') send({ id: id(), swing: params?.hand === 1 ? 'off' : 'main', ...swingPace(bot, bot.entity) })
         return write.apply(client, arguments)
       }
     }
@@ -673,4 +695,4 @@ class WorldView extends EventEmitter {
   }
 }
 
-module.exports = { shownItem, droppedItem, entityLook, bedFacing, entityNameTag, defaultSkin, WorldView, lightSections }
+module.exports = { shownItem, droppedItem, entityLook, bedFacing, swingPace, entityNameTag, defaultSkin, WorldView, lightSections }

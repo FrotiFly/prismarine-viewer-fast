@@ -5,7 +5,8 @@
 
 const EventEmitter = require('events')
 const { Vec3 } = require('vec3')
-const { WorldView, shownItem, droppedItem, entityLook, bedFacing } = require('../viewer/lib/worldView')
+const { WorldView, shownItem, droppedItem, entityLook, bedFacing, swingPace } = require('../viewer/lib/worldView')
+const { swingTicks } = require('../viewer/lib/entities')
 
 // A world whose getColumnAt stays pending until the test resolves it, so a load can be left in
 // flight while the column is unloaded or the world is replaced.
@@ -157,6 +158,19 @@ describe('what WorldView tells of entities and blocks', () => {
     expect(shownItem({ name: 'leather_boots', nbt: { value: { display: { value: { color: { value: 0xff0000 } } } } } }, registry)).toEqual({ name: 'leather_boots', dye: 0xff0000 })
   })
 
+  test('a swing is quicker with haste (or conduit power, the greater of the two) and slower with mining fatigue', () => {
+    const bot = { registry: { effectsByName: { haste: { id: 3 }, mining_fatigue: { id: 4 }, conduit_power: { id: 29 } } } }
+    expect(swingPace(bot, { effects: { 3: { amplifier: 1 }, 29: { amplifier: 2 } } })).toEqual({ swingHaste: 2 })
+    expect(swingPace(bot, { effects: { 4: { amplifier: 0 } } })).toEqual({ swingFatigue: 0 })
+    expect(swingPace(bot, { effects: {} })).toEqual({})
+    // (LivingEntity.getCurrentSwingDuration: haste first)
+    expect(swingTicks(6, { swingHaste: 1 })).toBe(4)
+    expect(swingTicks(6, { swingFatigue: 2 })).toBe(12)
+    expect(swingTicks(6, { swingHaste: 0, swingFatigue: 2 })).toBe(5)
+    expect(swingTicks(6, { swingHaste: 200 })).toBe(1)
+    expect(swingTicks(6)).toBe(6)
+  })
+
   test('one asleep lies the way the bed at their sleeping place faces; anywhere else, in no bed', () => {
     const blocks = { '1,64,2': { name: 'red_bed', getProperties: () => ({ facing: 'east', part: 'head' }) }, '5,64,5': { name: 'stone' } }
     const bot = { registry: { entitiesByName: { villager: { metadataKeys: ['pose', 'sleeping_pos'] } } }, blockAt: (at) => blocks[`${at.x},${at.y},${at.z}`] ?? null }
@@ -176,8 +190,8 @@ describe('what WorldView tells of entities and blocks', () => {
     expect(entityLook(items, { name: 'item_frame', metadata: [0, slot([]), 0] })).not.toHaveProperty('frameGlint')
     // (and their patterns and base colour)
     const patterned = [{ type: 'base_color', data: 'red' }, { type: 'banner_patterns', data: { layers: [{ pattern: { patternId: 2 }, colorId: 4 }] } }]
-    expect(droppedItem(items, { name: 'item', metadata: [0, slot(patterned)] }).itemPatterned).toEqual({ base: 'red', patterns: [{ id: 2, color: 'yellow' }] })
-    expect(entityLook(items, { name: 'item_frame', metadata: [0, slot(patterned), 0] }).framePatterned).toEqual({ base: 'red', patterns: [{ id: 2, color: 'yellow' }] })
+    expect(droppedItem(items, { name: 'item', metadata: [0, slot(patterned)] }).itemLook).toEqual({ base: 'red', patterns: [{ id: 2, color: 'yellow' }] })
+    expect(entityLook(items, { name: 'item_frame', metadata: [0, slot(patterned), 0] }).frameLook).toEqual({ base: 'red', patterns: [{ id: 2, color: 'yellow' }] })
   })
 
   test('a shield or banner says its patterns (by their number in the registry, or given whole) and base colour', () => {
@@ -186,6 +200,16 @@ describe('what WorldView tells of entities and blocks', () => {
       { type: 'banner_patterns', data: { layers: [{ pattern: { patternId: 7 }, colorId: 0 }, { pattern: { data: { assetId: 'minecraft:creeper', translationKey: 'x' } }, colorId: 15 }] } }
     ]
     expect(shownItem({ name: 'shield', components }, registry)).toEqual({ name: 'shield', base: 'blue', patterns: [{ id: 7, color: 'white' }, { asset: 'minecraft:creeper', color: 'black' }] })
+  })
+
+  test('a shield as items kept it before 1.20.5: its base colour by number, its patterns by code', () => {
+    const nbt = { type: 'compound', name: '', value: { BlockEntityTag: { type: 'compound', value: { Base: { type: 'int', value: 11 }, Patterns: { type: 'list', value: { type: 'compound', value: [{ Pattern: { type: 'string', value: 'cr' }, Color: { type: 'int', value: 4 } }] } } } } } }
+    expect(shownItem({ name: 'shield', nbt }, registry)).toEqual({ name: 'shield', base: 'blue', patterns: [{ pattern: 'cross', color: 'yellow' }] })
+  })
+
+  test('a player head says its profile, as a block entity has it', () => {
+    const components = [{ type: 'profile', data: { type: 'partial', uuid: '00000001-0000-0002-0000-000300000004', properties: [], skinPatch: { body: 'entity/player/wide/ari' } } }]
+    expect(shownItem({ name: 'player_head', components }, registry)).toEqual({ name: 'player_head', profile: { id: '00000001-0000-0002-0000-000300000004', texture: 'entity/player/wide/ari' } })
   })
 
   test('whether an item glints: enchanted, or told to glint or not; else nothing said', () => {

@@ -6,6 +6,7 @@ const { Primitives } = require('./primitives')
 const { getVersion } = require('./version')
 const { Vec3 } = require('vec3')
 const { computeEnvironment, computeFog, lightmapColor, DAYLIGHT, effectsLight } = require('./environment')
+const { flashedEnvironment } = require('./lightning')
 const { installShading, fogUniforms, setEntityLights } = require('./shading')
 const { EntityOutline } = require('./outline')
 const { animateGlint } = require('./gameModels')
@@ -86,9 +87,11 @@ class Viewer {
   // `biome`: the biome the camera is in, for a viewer without a world of its own to ask (the browser page).
   setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, hold, biome, effects = {}, spectator = false, mipmaps } = {}) {
     this.environmentInputs = timeline ? { timeline, dimension, ticks, rain, thunder } : null
+    this.plainWeather = { rain, thunder }
     this.cameraBiome = biome ?? this.biomeAtCamera()
     // (and what the camera player's effects do to the light: night vision, darkness)
-    const env = { ...(timeline ? computeEnvironment({ ...this.environmentInputs, biome: this.biomeColors?.[this.cameraBiome] }) : { ...DAYLIGHT, rain, thunder }), ...effectsLight(effects, gameTime) }
+    this.effectsEnvironment = effectsLight(effects, gameTime)
+    const env = this.environmentNow()
     this.environment = env
     // Options.updateEntityViewScale: render distance over 8 chunks, between 1 and 2.5 (Entity Distance at 100%)
     if (fogDistance) this.entities.viewScale = Math.min(2.5, Math.max(1, fogDistance / 16 / 8))
@@ -137,6 +140,14 @@ class Viewer {
     return this.lightSource.biomeAt(this.camera.position)
   }
 
+  // The environment as it is now: the time's, the weather's and the biome's the camera is in, the sky as a bolt
+  // of lightning flashes it, and what the camera player's effects do to the light
+  environmentNow () {
+    let env = this.environmentInputs ? computeEnvironment({ ...this.environmentInputs, biome: this.biomeColors?.[this.cameraBiome] }) : { ...DAYLIGHT, ...this.plainWeather }
+    if (this.skyFlash) env = flashedEnvironment(env)
+    return { ...env, ...this.effectsEnvironment }
+  }
+
   // The environment again when the camera has moved into another biome (the sky's colour is the biome's)
   followBiome () {
     if (!this.biomeColors || !this.environmentInputs) return
@@ -145,7 +156,16 @@ class Viewer {
     const biome = this.biomeAtCamera()
     if (biome === this.cameraBiome) return
     this.cameraBiome = biome
-    this.environment = computeEnvironment({ ...this.environmentInputs, biome: this.biomeColors[biome] })
+    this.environment = this.environmentNow()
+    this.world.setEnvironment(this.environment)
+  }
+
+  // The environment again when lightning starts or stops flashing the sky
+  followFlash () {
+    const flashing = !!this.entities.skyFlashing
+    if (flashing === !!this.skyFlash || !this.environment) return
+    this.skyFlash = flashing
+    this.environment = this.environmentNow()
     this.world.setEnvironment(this.environment)
   }
 
@@ -446,6 +466,7 @@ class Viewer {
     animateGlint(this.entities.stillItems ? 0 : performance.now() * 0.5 * 8)
     this.world.blockEntities.nearCamera(this.camera.position)
     this.followBiome()
+    this.followFlash()
     this.updateFog()
     this.entities.setLight((pos, emission) => this.entityLightAt(pos, emission))
     // (whether a swimmer is in water, Entity.isInWater: by the water at its feet, a little up)

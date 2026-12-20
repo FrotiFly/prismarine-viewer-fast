@@ -21,7 +21,9 @@ const THREE = require('three')
 const { loadTexture, loadPixels } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
 const { humanoidPose, armSway } = require('./humanoid')
 const { prepareSkin } = require('./skin')
+const { headSkin } = require('./headSkin')
 const { plain } = require('./plainNbt')
+const { bannerPatterns } = require('./bannerPatterns')
 
 // A walk cycle in units of walk position: the limbs swing with cos(position * 0.6662)
 // (HumanoidModel.setupAnim, QuadrupedModel.setupAnim)
@@ -268,6 +270,12 @@ function layerMaterial (version, renderType, cull, texture, tint, owned, overlay
   return material
 }
 
+// A player head's layers in a skin (a path or an address; none: as they are)
+function wearingSkin (layers, skin) {
+  if (!skin) return layers
+  return layers.map((layer) => /\/entity\/player\/[a-z]+\/[a-z_]+\.png$/.test(typeof layer.tex === 'string' ? layer.tex : '') ? { ...layer, tex: skinPicture(skin) } : layer)
+}
+
 // A player's skin as a picture to wear: the server's, made whole as the game does (skin.js)
 function skinPicture (path) {
   return { key: 'skin:' + path, from: done => loadTexture(path, loaded => done(prepareSkin(loaded))) }
@@ -477,14 +485,14 @@ function glintLayers (layers) {
   })
 }
 
-// `glint`: whether it glints (glintLayers); `patterned`: { patterns, base } of a banner or a shield
-// (patternLayers)
+// `glint`: whether it glints (glintLayers); `patterned`: how it looks besides its kind (wearing.js lookOf):
+// { patterns, base } of a banner or a shield (patternLayers), { profile } of a player's head (headSkin)
 function gameItemMesh (name, display, version, glint = false, patterned) {
   const shown = gameItemDisplay(name, display)
   if (!shown || !shown.layers) return null
   const owned = []
   const ownedGeometries = []
-  const { layers: own, from } = patterned ? patternLayers(shown.layers, patterned.patterns, patterned.base) : { layers: shown.layers, from: shown.layers.map((_, index) => index) }
+  const { layers: own, from } = patterned?.patterns ? patternLayers(shown.layers, patterned.patterns, patterned.base) : { layers: patterned?.profile ? wearingSkin(shown.layers, headSkin(patterned.profile, version)) : shown.layers, from: shown.layers.map((_, index) => index) }
   const ownPoses = shown.poses && from.map((index) => shown.poses[index])
   const shine = glint ? glintLayers(own) : []
   // (each glint after the layers, under the pose of the layer it lies on)
@@ -758,6 +766,22 @@ function hangCape (mesh, over) {
   cape.posed.matrixWorldNeedsUpdate = true
 }
 
+// PlayerCapeModel.setupAnim: the cape turned by how it flaps and leans (degrees; AvatarRenderer.extractCapeState),
+// from the rest it was dumped at (all three none)
+const capeTurn = (flap, lean, lean2) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4()
+  .makeRotationY(-Math.PI)
+  .multiply(new THREE.Matrix4().makeRotationX((6 + lean / 2 + flap) * Math.PI / 180))
+  .multiply(new THREE.Matrix4().makeRotationZ(lean2 / 2 * Math.PI / 180))
+  .multiply(new THREE.Matrix4().makeRotationY((180 - lean2 / 2) * Math.PI / 180)))
+const CAPE_UNREST = capeTurn(0, 0, 0).invert()
+
+function flapCape (mesh, { flap = 0, lean = 0, lean2 = 0 } = {}) {
+  for (const group of mesh.gameModel?.parts.cape ?? []) {
+    if (!group.userData.rest) group.userData.rest = group.quaternion.clone()
+    group.quaternion.copy(group.userData.rest).multiply(CAPE_UNREST).multiply(capeTurn(flap, lean, lean2))
+  }
+}
+
 // The second layer of a skin, by the bit of the player's settings that shows each part of it
 // (net.minecraft.world.entity.player.PlayerModelPart)
 const SKIN_PARTS = { cape: 1, jacket: 2, left_sleeve: 4, right_sleeve: 8, left_pants: 16, right_pants: 32, hat: 64 }
@@ -801,8 +825,8 @@ function hasGameBlockModel (name, properties) {
 // `blockData`: the banner's block entity NBT as it has been since 1.20.5 ({ patterns: [{ pattern: its id, or
 // itself ({ asset_id }), color: a dye's name }] }).
 function bannerPatternLayers (layers, blockData) {
-  const patterns = plain(blockData)?.patterns
-  if (!Array.isArray(patterns) || patterns.length === 0) return layers
+  const patterns = bannerPatterns(plain(blockData))
+  if (patterns.length === 0) return layers
   return patternLayers(layers, patterns.map(({ pattern, color }) => typeof pattern === 'string' ? { pattern, color } : { asset: pattern?.asset_id, color })).layers
 }
 
@@ -849,7 +873,9 @@ function gameBlockMesh (name, properties, version, blockData) {
   const model = { key: name, parts: {}, moving: [], posed: [] }
   const owned = []
   const ownedGeometries = []
-  const layers = /banner$/.test(name) && blockData ? bannerPatternLayers(data.blockModels[index], blockData) : data.blockModels[index]
+  let layers = /banner$/.test(name) && blockData ? bannerPatternLayers(data.blockModels[index], blockData) : data.blockModels[index]
+  // (a player's head in the skin of its profile)
+  if (/^player_(wall_)?head$/.test(name)) layers = wearingSkin(layers, headSkin(plain(blockData)?.profile, version))
   const mesh = buildLayers(layers, version, model, owned, ownedGeometries)
   mesh.gameModel = model
   mesh.dispose = () => {
@@ -881,7 +907,9 @@ module.exports = {
   poseGameModel,
   showSkinParts,
   hangCape,
+  flapCape,
   rotateGameModelPart,
+  wearingSkin,
   hasGameBlockModel,
   gameBlockMesh,
   blockStateKey,

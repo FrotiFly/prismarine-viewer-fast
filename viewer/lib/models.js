@@ -571,6 +571,23 @@ function prepareFaces (world, block, variant) {
   return faces
 }
 
+// Where the game's smooth lighting takes each corner of a face to be (in blocks): BlockModelLighter.prepareQuadShape
+// knows the quad only by its bounding box, and weighs each corner as at the corner of that box where the same
+// corner of the face unturned by its element's rotation is. The same as where it is, for any face not turned.
+function lightingCorners (element, corners, localMatrix, localShift, globalMatrix, globalShift) {
+  const place = (pos, turned) => {
+    let vertex = [element[pos[0] ? 'to' : 'from'][0], element[pos[1] ? 'to' : 'from'][1], element[pos[2] ? 'to' : 'from'][2]]
+    if (turned) vertex = vecadd3(matmul3(localMatrix, vertex), localShift)
+    return vecadd3(matmul3(globalMatrix, vertex), globalShift).map(v => v / 16)
+  }
+  const turned = corners.map((pos) => place(pos, true))
+  if (!localMatrix) return turned
+  const plain = corners.map((pos) => place(pos, false))
+  const box = [0, 1, 2].map((axis) => [Math.min(...turned.map(v => v[axis])), Math.max(...turned.map(v => v[axis]))])
+  const plainLow = [0, 1, 2].map((axis) => Math.min(...plain.map(v => v[axis])))
+  return plain.map((vertex) => vertex.map((value, axis) => box[axis][value > plainLow[axis] + 1e-6 ? 1 : 0]))
+}
+
 function prepareElement (faces, world, block, element, globalMatrix, globalShift, uvlock) {
   let localMatrix = null
   let localShift = null
@@ -594,7 +611,8 @@ function prepareElement (faces, world, block, element, globalMatrix, globalShift
     const positions = []
     const uvs = []
     const weights = []
-    for (const pos of elemFaces[face].corners) {
+    const shaped = lightingCorners(element, elemFaces[face].corners, localMatrix, localShift, globalMatrix, globalShift)
+    for (const [index, pos] of elemFaces[face].corners.entries()) {
       let vertex = [element[pos[0] ? 'to' : 'from'][0], element[pos[1] ? 'to' : 'from'][1], element[pos[2] ? 'to' : 'from'][2]]
       vertex = vecadd3(matmul3(localMatrix, vertex), localShift)
       vertex = vecadd3(matmul3(globalMatrix, vertex), globalShift)
@@ -612,7 +630,9 @@ function prepareElement (faces, world, block, element, globalMatrix, globalShift
       // where the vertex is on the face, 0..1 towards the first and the third side: at a corner of a
       // face that covers the block's side, between corners on a smaller one (the game weighs the four
       // corner values by the vertex's place, BlockModelLighter's "non-cubic weight")
-      const towards = (side) => Math.min(1, Math.max(0, (vertex[0] - 0.5) * side[0] + (vertex[1] - 0.5) * side[1] + (vertex[2] - 0.5) * side[2] + 0.5))
+      // (where the game takes it to be: BlockModelLighter.prepareQuadShape, a corner of the quad's bounding box)
+      const at = shaped[index]
+      const towards = (side) => Math.min(1, Math.max(0, (at[0] - 0.5) * side[0] + (at[1] - 0.5) * side[1] + (at[2] - 0.5) * side[2] + 0.5))
       const wa = towards(sides[0])
       const wb = towards(sides[2])
       weights.push(wa * wb, wa * (1 - wb), (1 - wa) * wb, (1 - wa) * (1 - wb))
@@ -712,8 +732,10 @@ function renderFace (view, at, bx, by, bz, block, face, doAO, tint, offset, out)
       const w2 = weights[i * 4 + 2]
       const w3 = weights[i * 4 + 3]
       light = corners[0] * w0 + corners[3] * w1 + corners[6] * w2 + corners[9] * w3
-      blockLight = corners[1] * w0 + corners[4] * w1 + corners[7] * w2 + corners[10] * w3
-      skyLight = corners[2] * w0 + corners[5] * w1 + corners[8] * w2 + corners[11] * w3
+      // (LightCoordsUtil.smoothWeightedBlend: the light in sixteenths of a level, cut to a whole one; exact at
+      // a corner, between them on a face that covers part of the side)
+      blockLight = wholeSixteenths(corners[1] * w0 + corners[4] * w1 + corners[7] * w2 + corners[10] * w3)
+      skyLight = wholeSixteenths(corners[2] * w0 + corners[5] * w1 + corners[8] * w2 + corners[11] * w3)
     }
     out.vertex(
       positions[i * 3] + offset[0] + bx - 8, positions[i * 3 + 1] + offset[1] + by - 8, positions[i * 3 + 2] + offset[2] + bz - 8,
@@ -727,6 +749,12 @@ function renderFace (view, at, bx, by, bz, block, face, doAO, tint, offset, out)
 }
 
 const NO_OFFSET = [0, 0, 0]
+
+// A light (0..1 of level 15) cut down to whole sixteenths of a level, as the game keeps light coordinates
+// (level * 16)
+function wholeSixteenths (light) {
+  return Math.floor(light * 240 + 1e-4) / 240
+}
 
 // The textures water is drawn with (its model's: particle is the still one; flow and overlay where the
 // prepared states have them), from the block states
@@ -1032,4 +1060,4 @@ function getModelVariants (block, blockStates) {
   return { slots: [], multipart: false }
 }
 
-module.exports = { getSectionGeometry, cardinalShade, CARDINAL, rescaleRotation, insetUv, fluidFlow, ownFluidHeight, elemFaces }
+module.exports = { getSectionGeometry, cardinalShade, CARDINAL, rescaleRotation, insetUv, fluidFlow, ownFluidHeight, elemFaces, wholeSixteenths, lightingCorners }

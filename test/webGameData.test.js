@@ -160,7 +160,9 @@ describe('the camera biome setEnvironment is told', () => {
       world: { setEnvironment () {}, setSmoothLighting () {}, minY: -64 },
       precipitation: { setLevel () {} },
       updateFog () {},
-      biomeAtCamera: Viewer.prototype.biomeAtCamera
+      biomeAtCamera: Viewer.prototype.biomeAtCamera,
+      environmentNow: Viewer.prototype.environmentNow,
+      followFlash: Viewer.prototype.followFlash
     }
   }
   const timeline = { period_ticks: 24000, tracks: {} }
@@ -184,5 +186,30 @@ describe('the camera biome setEnvironment is told', () => {
     biome = 'desert'
     Viewer.prototype.followBiome.call(viewer)
     expect(viewer.cameraBiome).toBe('desert')
+  })
+
+  test('the camera player\'s effects stay on the light from one biome to the next', () => {
+    let biome = 'plains'
+    const viewer = stubViewer(() => biome)
+    Viewer.prototype.setEnvironment.call(viewer, { timeline, dimension, ticks: 6000, effects: { nightVision: { duration: 1000 } } })
+    const nightVision = viewer.environment.nightVision
+    expect(nightVision).toBeGreaterThan(0)
+    biome = 'desert'
+    Viewer.prototype.followBiome.call(viewer)
+    expect(viewer.environment.nightVision).toBe(nightVision)
+  })
+
+  test('lightning flashes the sky a little way to pale blue, and lights it fully, while it lasts', () => {
+    const viewer = stubViewer(null)
+    Viewer.prototype.setEnvironment.call(viewer, { timeline, dimension, ticks: 6000, biome: 'plains' })
+    const before = viewer.environment
+    viewer.entities.skyFlashing = true
+    Viewer.prototype.followFlash.call(viewer)
+    // (from the plains' blue, 0, 0, 255: 22% of the way to 204, 204, 255 as 8-bit values)
+    expect(viewer.environment.skyColor.map((v) => Math.round(v * 255))).toEqual([44, 44, 255])
+    expect(viewer.environment.skyLightFactor).toBe(1)
+    viewer.entities.skyFlashing = false
+    Viewer.prototype.followFlash.call(viewer)
+    expect(viewer.environment.skyColor).toEqual(before.skyColor)
   })
 })

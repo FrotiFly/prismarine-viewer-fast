@@ -292,8 +292,9 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
 
 - **Terrain light.** No light direction: a face has a fixed shade by the way it points (`CardinalLighting`),
   the block and sky light of the space it faces, smoothed per vertex with the game's ambient occlusion
-  (`BlockModelLighter`), or one light per face with Smooth Lighting off; the lightmap is the game's 16x16
-  texture (`lightmap.fsh`), sampled as the game samples it.
+  (`BlockModelLighter`: a face that covers part of a side weighed between the corners by where its bounding
+  box reaches, the light kept in sixteenths of a level), or one light per face with Smooth Lighting off; the
+  lightmap is the game's 16x16 texture (`lightmap.fsh`), sampled as the game samples it.
 - **Textures.** The atlas is sampled as `terrain.fsh` samples it (flat texels with soft edges up close,
   blended when small); cut-out textures are cut at half alpha and blended ones blended, in passes of their
   own (`ChunkSectionLayer`; blended too where the model marks a texture `force_translucent`: glass, its panes,
@@ -343,11 +344,13 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   a dropped item is gone at 16 blocks), which the file gives per type.
 - **Players**, from the same file: the model of either arm width in the player's own skin and cape, showing
   the second layers they show, posed as `HumanoidModel.setupAnim` poses them (`viewer/lib/humanoid.js`, held
-  against 500 poses the real client worked out: `test/fixtures/playerPoses.json`): the look, the walk,
+  against 600 poses the real client worked out: `test/fixtures/playerPoses.json`): the look, the walk,
   sneaking, riding, swimming, gliding, idle arms that sway, and what the arms do with a bow, a crossbow, a
-  shield, a trident, a spyglass, a horn, a brush or a spear. The body comes round after the head as it does in
-  the game, and lies down to swim (along the look in water) and to glide as `AvatarRenderer` lays it, the
-  wings spread.
+  shield, a trident, a spyglass, a horn, a brush or a spear, a spear's charge with each spear's own timing
+  (raised, swayed, lowered and raised back, the spear drawn back and turned in the hand: `SpearAnimations`).
+  The body comes round after the head as it does in the game, and lies down to swim (along the look in water)
+  and to glide as `AvatarRenderer` lays it, the wings spread, a glider turned to where it flies. A cape is
+  dragged behind as the game drags it, flapping and leaning out as one moves, falls and turns.
 - **Armour and held items** (`viewer/lib/wearing.js`): each wearer's own armour model as its renderer has it,
   in its material's pictures, dyed leather, trims, elytra; heads and blocks on the head; items in either hand
   in the game's pose for it, at the stage of being used they are at (a bow drawn, a crossbow loaded). A mob
@@ -358,8 +361,8 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   atlas where it is drawn from one, which the models file gives), held still in a still picture. Enchanted items glint, and so do those the server says glint and those that do by
   nature (an enchanted book).
 - **Strikes, hurt and death** (`viewer/lib/living.js`, the client's own clocks): the arm swings for six ticks
-  (a spear's thrust for its own time), what is hurt is red for ten (`OverlayTexture`; its armour is not), and
-  the dead fall over.
+  (a spear's thrust for its own time; quicker with haste, slower with mining fatigue), what is hurt is red for
+  ten (`OverlayTexture`; its armour is not), and the dead fall over.
 - **Blocks that move** (`viewer/lib/blockAnimations.js`), from the server's block events: the lids of chests
   (both halves of a double one) and shulker boxes, bells, decorated pots, and the enchanting table's book,
   which opens to whoever is near.
@@ -376,7 +379,12 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
 - **Banners** with their patterns (up to 16, each its own picture in its dye's colour, as `BannerRenderer`
   draws them; the patterns as a banner's data has had them since 1.20.5), the flag swaying by the world's age
   and where the banner stands; and the patterns on shields and banners held, framed and dropped, a shield on
-  its patterned base in its base colour (`ShieldSpecialRenderer`).
+  its patterned base in its base colour (`ShieldSpecialRenderer`). Patterns as worlds kept them from 1.13 to
+  1.20.4 (by code, `BannerPatternFormatFix`) are read too.
+- **What cooks on a campfire**, each of the four items flat where `CampfireRenderer` lays it.
+- **Players' heads** in the skins of their profiles, standing, on walls, worn, held, framed and dropped: the
+  texture a profile names, else the skin its textures point to, else the default skin for its id or its name's
+  offline UUID (the game's until it has looked the profile up, which the viewer does not).
 - **Animals' gear**: saddles, horse and wolf armour (dyed leather too), llamas' carpets, happy ghasts'
   harnesses, as their own layers (`SimpleEquipmentLayer`), the wearer shrunk where its model shrinks it; tamed
   wolves' collars in their colour and their tails as the game holds them; pets told to sit, sitting.
@@ -391,18 +399,18 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   around the camera, at the column's own offset and speed, from the terrain top, in the light of its
   place, fogged and cut out as the game does; snow or rain by the biome's temperature at the camera's
   height, colder above the snow line (the world's sea level and 17, wavering by the game's noise:
-  `viewer/lib/biomeTemperature.js`) and in patches warmer over frozen oceans.
+  `viewer/lib/biomeTemperature.js`) and in patches warmer over frozen oceans. Lightning strikes as
+  `LightningBoltRenderer` draws a bolt, flashing once or more as `LightningBolt` does, and the sky flashes
+  with it (pale and fully lit for its flashes and two ticks after); the shape of each flash is the client's
+  own random pick in the game too, so no two clients draw a bolt alike.
 
 Players without skin data wear the game's default skin for their UUID (`DefaultPlayerSkin`), at the game's
 15/16 scale, their heads nodding with their pitch.
 
-Known to differ from the game: a glider turned to where it flies rather than where it looks, a cape's flutter,
-a spear's charge; the haste or fatigue of a swing; characters the game takes from GNU Unifont (written in a
-font of the machine's); what a block entity's own data adds besides a sign's text and a banner's patterns
-(banner patterns as worlds before 1.20.5 kept them, the skin on a player's head, the items on a campfire),
-thunder flashes and lightning, particles (rain splashes among them), and the weighted blend of smooth light on
-faces that cover part of a block's side. prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong
-byte order; the viewer detects and corrects that.
+Known to differ from the game: characters the game takes from GNU Unifont (written in a font of the
+machine's); the skin a player's head has once the game has looked its profile up online, and particles (rain
+splashes among them). prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order; the viewer
+detects and corrects that.
 
 ## Rendering beside a bot without slowing it
 

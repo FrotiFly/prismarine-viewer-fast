@@ -294,3 +294,14 @@ describe('where a hanging entity is, from the block the server names', () => {
     expect([wide.x, wide.y]).toEqual([0, 1])
   })
 })
+
+describe('banner patterns as worlds kept them before 1.20.5', () => {
+  const { bannerPatterns } = require('../viewer/lib/bannerPatterns')
+  test('each code as its id, each colour number as its dye (BannerPatternFormatFix)', () => {
+    expect(bannerPatterns({ Patterns: [{ Pattern: 'rd', Color: 14 }, { Pattern: 'moj', Color: 0 }, { Pattern: 'gru' }] })).toEqual([
+      { pattern: 'diagonal_up_right', color: 'red' }, { pattern: 'mojang', color: 'white' }, { pattern: 'gradient_up', color: 'white' }
+    ])
+    expect(bannerPatterns({ patterns: [{ pattern: 'minecraft:cross', color: 'blue' }] })).toEqual([{ pattern: 'minecraft:cross', color: 'blue' }])
+    expect(bannerPatterns({})).toEqual([])
+  })
+})

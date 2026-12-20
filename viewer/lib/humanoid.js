@@ -33,6 +33,45 @@ const outQuart = (x) => 1 - Math.pow(1 - x, 4)
 const inQuad = (x) => x * x
 const inOutSine = (x) => -(Math.cos(PI * x) - 1) / 2
 const inOutExpo = (x) => x === 0 ? 0 : x === 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2
+const outCubic = (x) => 1 - Math.pow(1 - x, 3)
+const outCirc = (x) => Math.sqrt(1 - (x - 1) * (x - 1))
+const inCirc = (x) => 1 - Math.sqrt(1 - x * x)
+const outBack = (x) => 1 + 2.70158 * Math.pow(x - 1, 3) + 1.70158 * Math.pow(x - 1, 2)
+const inOutElastic = (x) => {
+  if (x === 0 || x === 1) return x
+  const sin = Math.sin((20 * x - 11.125) * PI * 4 / 9)
+  return x < 0.5 ? -(Math.pow(2, 20 * x - 10) * sin) / 2 : Math.pow(2, -20 * x + 10) * sin / 2 + 1
+}
+
+/**
+ * Where a spear's charge is after `time` ticks of use (SpearAnimations.UseParams.fromKineticWeapon), from its
+ * timing (`kinetic`: [delay ticks, the most ticks its dismount, knockback and damage last, forward movement], as
+ * the models file has it): it is raised, sways, is lowered and is raised back.
+ */
+function spearCharge (kinetic, time) {
+  const [delay, dismount, knockback, damage] = kinetic
+  const finishSwaying = dismount + delay
+  const startSwaying = finishSwaying - 20
+  const finishLowering = knockback + delay
+  const startLowering = finishLowering - 40
+  const finishRaisingBack = damage + delay
+  const raise = progress(time, 0, delay)
+  const sway = progress(time, startSwaying, finishSwaying)
+  const raiseBack = progress(time, finishRaisingBack - 5, finishRaisingBack)
+  const swayIntensity = 2 * outCirc(sway) - 2 * inCirc(raiseBack)
+  return {
+    raise,
+    raiseStart: progress(raise, 0, 0.5),
+    raiseMiddle: progress(raise, 0.5, 0.8),
+    raiseEnd: progress(raise, 0.8, 1),
+    sway,
+    lower: outCubic(inOutElastic(progress(time - 20, startLowering, finishLowering))),
+    raiseBack,
+    swayIntensity,
+    swaySlow: Math.sin(time * 19 * PI / 180) * swayIntensity,
+    swayFast: Math.sin(time * 30 * PI / 180) * swayIntensity
+  }
+}
 
 /**
  * The pose of each part: { head, body, right_arm, left_arm, right_leg, left_leg }, each
@@ -47,12 +86,13 @@ const inOutExpo = (x) => x === 0 ? 0 : x === 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * 
  *   crouching, riding
  *   swimAmount             0..1, how far into swimming (LivingEntity.getSwimAmount)
  *   fallFlying, speedValue gliding on wings, and how fast (HumanoidRenderState.speedValue: the walk is slowed by it)
+ *   rightKinetic, leftKinetic  the timing of a spear in the right or left hand, as the models file has it
  */
 function humanoidPose (state = {}) {
   const {
     headYaw = 0, headPitch = 0, walkPos = 0, walkSpeed = 0, age = 0, attackTime = 0, attackArm = 'right', swing = 'WHACK',
     rightPose = 'EMPTY', leftPose = 'EMPTY', using = false, useHand = 'main', mainArm = 'right', useTicks = 0, chargeTicks = 25,
-    crouching = false, riding = false, swimAmount = 0, fallFlying = false, speedValue = 1
+    crouching = false, riding = false, swimAmount = 0, fallFlying = false, speedValue = 1, rightKinetic = null, leftKinetic = null
   } = state
   const pose = {}
   for (const [name, [x, y, z]] of Object.entries(REST)) pose[name] = { x, y, z, xRot: 0, yRot: 0, zRot: 0 }
@@ -130,10 +170,22 @@ function humanoidPose (state = {}) {
         arm.xRot = arm.xRot * 0.5 - PI / 5
         arm.yRot = 0
         break
-      case 'SPEAR':
-        // (SpearAnimations.thirdPersonHandUse: a spear held ready; its charge is not drawn)
+      case 'SPEAR': {
+        // (SpearAnimations.thirdPersonHandUse: a spear held ready, lower gliding or swimming, and as it is
+        // charged raised, swayed, lowered and raised back with the spear's own timing, when this arm's hand is
+        // the one using it, the right taken for the main hand whichever is the main arm, as the game has it)
         arm.yRot = clamp(-0.1 * side + head.yRot, -PI / 3, PI / 3)
-        arm.xRot = clamp(-PI / 2 + head.xRot + 0.8, -PI * 2 / 3, PI / 6)
+        arm.xRot = -PI / 2 + head.xRot + 0.8
+        if (fallFlying || swimAmount > 0) arm.xRot -= 0.9599311
+        arm.xRot = clamp(arm.xRot, -PI * 2 / 3, PI / 6)
+        const kinetic = side > 0 ? rightKinetic : leftKinetic
+        if (useTicks > 0 && (!using || useHand === (side > 0 ? 'main' : 'off')) && kinetic) {
+          const charge = spearCharge(kinetic, useTicks)
+          arm.yRot += -side * charge.swayFast * PI / 180 * charge.swayIntensity
+          arm.zRot += -side * charge.swaySlow * PI / 180 * charge.swayIntensity * 0.5
+          arm.xRot += PI / 180 * (-40 * charge.raiseStart + 30 * charge.raiseMiddle - 20 * charge.raiseEnd + 20 * charge.lower + 10 * charge.raiseBack + 0.6 * charge.swaySlow * charge.swayIntensity)
+        }
+      }
     }
   }
   const rightHanded = mainArm === 'right'
@@ -244,6 +296,21 @@ function spearThrust (attackTime, forward = 0) {
   return { tilt: -70 * out * PI / 180, reach: forward * out }
 }
 
+// How a spear being charged stands out from where the hand holds it (SpearAnimations.thirdPersonUseItem, but for
+// the jolt of a hit, which the viewer does not see): { back (blocks along z), tilt (radians about x, around
+// [0, -0.03125, 0.125]), turn (radians about y, around [0, 0, 0.125]) }. `side` 1 for the right arm, -1 the left.
+function spearHeld (kinetic, time, attackTime, side) {
+  const attack = inQuad(progress(attackTime, 0.05, 0.2))
+  const retract = inOutExpo(progress(attackTime, 0.4, 1))
+  const charge = spearCharge(kinetic, time)
+  const raised = 1 - outBack(1 - charge.raise)
+  return {
+    back: -kinetic[4] * (raised - charge.raiseBack),
+    tilt: -(70 * (charge.raise - charge.raiseBack) - 40 * (attack - retract)) * PI / 180,
+    turn: side * 90 * (charge.raise - charge.sway + 3 * retract + attack) * PI / 180
+  }
+}
+
 /**
  * What an arm does with what its hand holds (AvatarRenderer.getArmPose): an ArmPose by name.
  * `item`: the item's name or null; `using`: whether this hand is using it; `charged`: a loaded crossbow;
@@ -268,4 +335,4 @@ function armPoses ({ main = null, off = null, mainArm = 'right', usingHand, char
   return mainArm === 'right' ? { rightPose: mainPose, leftPose: offPose } : { rightPose: offPose, leftPose: mainPose }
 }
 
-module.exports = { humanoidPose, armPoses, armSway, spearThrust, REST }
+module.exports = { humanoidPose, armPoses, armSway, spearThrust, spearCharge, spearHeld, REST }

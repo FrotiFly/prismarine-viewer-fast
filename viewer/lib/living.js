@@ -35,6 +35,12 @@ class Living {
     this.fallFlying = false // (isFallFlying: the shared flag; set from outside)
     this.fallFlyTicks = 0
     this.motion = [0, 0, 0] // how far it went in its last tick (getDeltaMovement)
+    // Where it was at its last two ticks, and where its cape is dragged to (ClientAvatarState's cloak, which
+    // starts at the world's origin as the game's does)
+    this.at = null
+    this.atOld = null
+    this.cloak = [0, 0, 0]
+    this.cloakOld = [0, 0, 0]
     this.body = undefined // the body's yaw, as the game counts (radians), once turnBody has been told one
     this.bodyOld = undefined
     this.last = null
@@ -75,11 +81,48 @@ class Living {
     const dz = this.last ? z - this.last.z : 0
     this.last = { x, y, z }
     if (whole > 0) this.motion = [dx / whole, dy / whole, dz / whole]
-    for (let i = 0; i < whole; i++) this.tick(dx / whole, dz / whole, yaw)
+    const from = this.at ?? [x, y, z]
+    for (let i = 0; i < whole; i++) {
+      const along = (i + 1) / whole
+      this.tick(dx / whole, dz / whole, yaw, [from[0] + (x - from[0]) * along, from[1] + (y - from[1]) * along, from[2] + (z - from[2]) * along])
+    }
   }
 
-  tick (dx, dz, yaw) {
+  // ClientAvatarState.moveCloak: the cape is dragged a quarter of the way to where it is each tick, and
+  // jumps there from more than ten blocks off
+  moveCloak (at) {
+    this.atOld = this.at ?? at
+    this.at = at
+    const cloak = this.cloak.slice()
+    const cloakOld = this.cloak.slice()
+    for (let axis = 0; axis < 3; axis++) {
+      const off = at[axis] - cloak[axis]
+      if (off > 10 || off < -10) cloak[axis] = cloakOld[axis] = at[axis]
+      else cloak[axis] += off * 0.25
+    }
+    this.cloak = cloak
+    this.cloakOld = cloakOld
+  }
+
+  // AvatarRenderer.extractCapeState: how the cape flaps up (by how far it is below), leans out behind (by how far
+  // it is behind, less the more it glides) and to the side, in degrees. The walk's part of the flap is the
+  // local player's alone, which the viewer does not draw.
+  capeState (partial, bodyYaw, fallFlyingTicks) {
+    if (!this.at) return { flap: 0, lean: 0, lean2: 0 }
+    const delta = [0, 1, 2].map((axis) => lerp(partial, this.cloakOld[axis], this.cloak[axis]) - lerp(partial, this.atOld[axis], this.at[axis]))
+    const forwardX = Math.sin(bodyYaw ?? 0)
+    const forwardZ = -Math.cos(bodyYaw ?? 0)
+    const flyingScale = Math.min(1, Math.max(0, fallFlyingTicks * fallFlyingTicks / 100))
+    return {
+      flap: Math.min(32, Math.max(-6, delta[1] * 10)),
+      lean: Math.min(150, Math.max(0, (delta[0] * forwardX + delta[2] * forwardZ) * 100 * (1 - flyingScale))),
+      lean2: Math.min(20, Math.max(-20, (delta[0] * forwardZ - delta[2] * forwardX) * 100))
+    }
+  }
+
+  tick (dx, dz, yaw, at) {
     this.age++
+    if (at) this.moveCloak(at)
     if (this.hurtTime > 0) this.hurtTime--
     if (this.dead && this.deathTime < DEATH_TICKS) this.deathTime++
     if (this.using) this.useTicks++
@@ -160,9 +203,12 @@ class Living {
       riding: this.riding,
       swimAmount: lerp(partial, this.swimAmountOld, this.swimAmount),
       fallFlying: this.fallFlying,
+      motion: this.motion,
       fallFlyingTicks: this.fallFlying ? this.fallFlyTicks + partial : 0,
       ...this.gliding(),
-      bodyYaw: this.body === undefined ? undefined : this.bodyOld + wrap(this.body - this.bodyOld) * partial
+      bodyYaw: this.body === undefined ? undefined : this.bodyOld + wrap(this.body - this.bodyOld) * partial,
+      // (not `cape`: the pose's state is copied onto the model, whose cape is its own)
+      capeSwing: this.capeState(partial, this.body === undefined ? undefined : this.bodyOld + wrap(this.body - this.bodyOld) * partial, this.fallFlying ? this.fallFlyTicks + partial : 0)
     }
   }
 }

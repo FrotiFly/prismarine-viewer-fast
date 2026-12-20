@@ -5,16 +5,55 @@ const { modelGeometry, FACING_YAW } = require('./javaModel')
 const { gameBlockMesh, gameBlockNames } = require('./gameModels')
 const { blockAnimation, otherHalf } = require('./blockAnimations')
 const { signTextGroup, showOutlines, disposeSignText, isSign } = require('./signText')
+const { plain } = require('./plainNbt')
+const { getItemMesh } = require('./entity/Item')
 
-// The blocks whose look depends on what their block entity holds: signs (their text), banners (their patterns)
-const holdsData = (name) => /(sign|banner)$/.test(name)
+// The blocks whose look depends on what their block entity holds: signs (their text), banners (their patterns),
+// campfires (what cooks on them), players' heads (whose skin)
+const holdsData = (name) => /(sign|banner|campfire|^player_head|^player_wall_head)$/.test(name)
+
+// Direction.from2DDataValue's order, and each one's Direction.toYRot (degrees)
+const HORIZONTAL = ['south', 'west', 'north', 'east']
+
+/**
+ * What cooks on a campfire, as CampfireRenderer.submit draws it: each of the four slots' item (its NBT `Items`:
+ * [{ Slot, id }]) in its FIXED display, lying flat 0.44921875 up, turned a quarter more for each slot from the
+ * way the campfire faces, out from the middle, at 0.375 of its size. Null for none. The group's origin is the
+ * block's corner; `dispose` frees the items.
+ */
+function campfireItems (data, facing, version) {
+  const items = plain(data)?.Items
+  if (!Array.isArray(items)) return null
+  const group = new THREE.Group()
+  const made = []
+  const first = Math.max(0, HORIZONTAL.indexOf(facing ?? 'north'))
+  for (const { Slot: slot, id } of items) {
+    const name = /^(minecraft:)?([a-z0-9_]+)$/.exec(id ?? '')?.[2]
+    if (!name || !(slot >= 0 && slot < 4)) continue
+    const holder = new THREE.Group()
+    holder.position.set(0.5, 0.44921875, 0.5)
+    holder.rotation.set(Math.PI / 2, -((slot + first) % 4) * Math.PI / 2, 0, 'YXZ')
+    const inner = new THREE.Group()
+    inner.position.set(-0.3125, -0.3125, 0)
+    inner.scale.setScalar(0.375)
+    const item = getItemMesh(name, version, () => new THREE.Object3D(), 'fixed')
+    made.push(item)
+    inner.add(item)
+    holder.add(inner)
+    group.add(holder)
+  }
+  if (made.length === 0) return null
+  group.dispose = () => { for (const item of made) item.dispose?.() }
+  return group
+}
 
 const BLOCK_ENTITY_NAMES = new Set([
   'chest', 'trapped_chest', 'ender_chest',
   'shulker_box', 'white_shulker_box', 'orange_shulker_box', 'magenta_shulker_box',
   'light_blue_shulker_box', 'yellow_shulker_box', 'lime_shulker_box', 'pink_shulker_box',
   'gray_shulker_box', 'light_gray_shulker_box', 'cyan_shulker_box', 'purple_shulker_box',
-  'blue_shulker_box', 'brown_shulker_box', 'green_shulker_box', 'red_shulker_box', 'black_shulker_box'
+  'blue_shulker_box', 'brown_shulker_box', 'green_shulker_box', 'red_shulker_box', 'black_shulker_box',
+  'campfire', 'soul_campfire'
 ])
 
 const COLOURS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black']
@@ -265,6 +304,16 @@ class BlockEntities {
     // heads, bells, pots, hanging signs, books, and the shapes below as the game has them)
     const states = {}
     for (const [key, value] of Object.entries(properties ?? {})) states[key] = String(value)
+    // (a campfire itself is a block the mesher draws: here only what cooks on it, an empty group for nothing)
+    if (/campfire$/.test(blockName)) {
+      const items = campfireItems(this.blockData.get(posKey), states.facing, this.version) ?? new THREE.Group()
+      items.lightAt = { x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 }
+      items.position.set(pos.x, pos.y, pos.z)
+      items.blockName = blockName
+      items.properties = properties
+      this._add(pos, posKey, items)
+      return
+    }
     const game = gameBlockMesh(blockName, states, this.version, this.blockData.get(posKey))
     if (game) {
       game.lightAt = { x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 }
@@ -496,4 +545,4 @@ class BlockEntities {
   }
 }
 
-module.exports = { BlockEntities, isBlockEntity, holdsData, BLOCK_ENTITY_NAMES }
+module.exports = { BlockEntities, isBlockEntity, holdsData, BLOCK_ENTITY_NAMES, campfireItems }

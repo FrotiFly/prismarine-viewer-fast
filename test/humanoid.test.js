@@ -8,7 +8,7 @@ const FIELDS = ['x', 'y', 'z', 'xRot', 'yRot', 'zRot']
 const RADIANS = Math.PI / 180
 
 describe('a player is posed as the game poses one', () => {
-  test.each([['one thing at a time', 0, 100], ['everything at once', 100, 400], ['swimming and gliding', 400, 500]])('%s', (name, from, to) => {
+  test.each([['one thing at a time', 0, 100], ['everything at once', 100, 400], ['swimming and gliding', 400, 500], ['charging a spear', 500, 600]])('%s', (name, from, to) => {
     const wrong = []
     for (const [index, { state, parts }] of CASES.slice(from, to).entries()) {
       const pose = humanoidPose({ ...state, headYaw: state.yaw * RADIANS, headPitch: state.pitch * RADIANS })
@@ -23,13 +23,18 @@ describe('a player is posed as the game poses one', () => {
   })
 
   test('the cases cover swings with either arm, sneaking, riding, swimming, gliding and every arm pose', () => {
-    expect(CASES.length).toBe(500)
+    expect(CASES.length).toBe(600)
+    // (spears charged through every part of their charge, in either hand, and held ready)
+    const charging = CASES.slice(500).filter(({ state }) => state.useTicks > 0)
+    expect(charging.length).toBeGreaterThan(50)
+    expect(charging.some(({ state }) => state.useTicks > state.rightKinetic[0] + state.rightKinetic[3])).toBe(true)
+    expect(CASES.slice(500).some(({ state }) => state.leftKinetic && state.using && state.useHand === 'off')).toBe(true)
     expect(CASES.filter(({ state }) => state.swimAmount === 1 && !state.using).length).toBeGreaterThan(10)
     expect(CASES.filter(({ state }) => state.fallFlying).length).toBeGreaterThan(10)
     expect(CASES.filter(({ state }) => state.attackTime > 0 && state.attackArm === 'left').length).toBeGreaterThan(5)
     expect(CASES.some(({ state }) => state.crouching)).toBe(true)
     expect(CASES.some(({ state }) => state.riding)).toBe(true)
-    expect(new Set(CASES.map(({ state }) => state.rightPose)).size).toBe(10)
+    expect(new Set(CASES.map(({ state }) => state.rightPose)).size).toBe(11) // (every pose, the spear's among them)
   })
 })
 
@@ -63,5 +68,23 @@ describe('what the arms do with what the hands hold', () => {
     expect(spearThrust(0)).toEqual({ tilt: 0, reach: 0 })
     expect(spearThrust(0.3, 0.5).reach).toBeCloseTo(0.5)
     expect(spearThrust(1, 0.5).reach).toBeCloseTo(0)
+  })
+})
+
+describe('a spear being charged, in the hand (SpearAnimations.thirdPersonUseItem)', () => {
+  const { spearHeld } = require('../viewer/lib/humanoid')
+  const iron = [12, 50, 135, 225, 0.38]
+  test('raised, it is drawn back by its forward movement, tilted up 70 degrees and turned a quarter outwards', () => {
+    const held = spearHeld(iron, 12, 0, 1)
+    expect(held.back).toBeCloseTo(-0.38, 6)
+    expect(held.tilt).toBeCloseTo(-70 * Math.PI / 180, 6)
+    expect(held.turn).toBeCloseTo(Math.PI / 2, 6)
+    expect(spearHeld(iron, 12, 0, -1).turn).toBeCloseTo(-Math.PI / 2, 6)
+  })
+
+  test('raised back once its damage is over, it stands as it was', () => {
+    const held = spearHeld(iron, 12 + 225, 0, 1)
+    expect(held.back).toBeCloseTo(0, 6)
+    expect(held.tilt).toBeCloseTo(0, 6)
   })
 })

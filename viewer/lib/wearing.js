@@ -8,22 +8,25 @@
 // (0xrrggbb), `charged` what a crossbow is loaded with ('arrow' or 'rocket'), `trim` { material, pattern } by
 // the numbers the server gives them, `glint` whether it glints (ItemStack.hasFoil: enchanted, or so by nature).
 const THREE = require('three')
-const { gameData, gameEntity, gameItem, buildLayers, trimPicture } = require('./gameModels')
+const { gameData, gameEntity, gameItem, buildLayers, trimPicture, wearingSkin } = require('./gameModels')
+const { headSkin } = require('./headSkin')
 const { getItemMesh } = require('./entity/Item')
 const { dispose3 } = require('./dispose')
-const { spearThrust } = require('./humanoid')
+const { spearThrust, spearHeld } = require('./humanoid')
 
 // mineflayer's equipment slots that are worn, and the game's names for them
 const WORN = { 5: 'head', 4: 'chest', 3: 'legs', 2: 'feet' }
 
 const itemName = (item) => typeof item === 'string' ? item : item?.name ?? null
 
-// What a banner's or a shield's patterns are, as patternLayers takes them: a shield with patterns or a base
-// colour is patterned, its base white unless said; a banner's base is its own colour (its model's)
-function patternedOf (item) {
+// What an item looks like besides its kind, as gameItemMesh takes it: a banner's or a shield's patterns, as
+// patternLayers takes them (a shield with patterns or a base colour is patterned, its base white unless said; a
+// banner's base is its own colour, its model's), a player head's profile (headSkin)
+function lookOf (item) {
   if (typeof item !== 'object' || !item) return undefined
   if (itemName(item) === 'shield' && (item.base !== undefined || item.patterns?.length > 0)) return { patterns: item.patterns ?? [], base: item.base ?? 'white' }
   if (/banner$/.test(itemName(item)) && item.patterns?.length > 0) return { patterns: item.patterns }
+  if (itemName(item) === 'player_head' && item.profile) return { profile: item.profile }
   return undefined
 }
 
@@ -210,7 +213,7 @@ function holdItems (mesh, { main = null, off = null, head = null } = {}, { mainA
   let changed = false
   for (const where of ['right', 'left', 'hold', 'hat']) {
     const want = wanted[where]
-    const is = want && want.at ? JSON.stringify([want.key, want.display, want.item.dye]) : null
+    const is = want && want.at ? JSON.stringify([want.key, want.display, want.item.dye, glints(want.item), lookOf(want.item)]) : null
     if ((mesh.hung[where]?.is ?? null) === is) continue
     mesh.hung[where]?.takeDown()
     mesh.hung[where] = is ? hang(mesh, want, is, version) : undefined
@@ -226,7 +229,7 @@ function hang (mesh, { at, item, key, display, skull, shift }, is, version) {
   if (shift) inner.position.set(...shift)
   pose.add(inner)
   const owned = []
-  const held = skull ? buildLayers([skull], version, { parts: {}, moving: [] }, owned, []) : getItemMesh(key, version, () => new THREE.Object3D(), display, { dye: item.dye, glint: glints(item), patterned: patternedOf(item) })
+  const held = skull ? buildLayers(wearingSkin([skull], headSkin(item.profile, version)), version, { parts: {}, moving: [] }, owned, []) : getItemMesh(key, version, () => new THREE.Object3D(), display, { dye: item.dye, glint: glints(item), patterned: lookOf(item) })
   inner.add(held)
   return {
     is,
@@ -247,14 +250,16 @@ function hang (mesh, { at, item, key, display, skull, shift }, is, version) {
 }
 
 // SpearAnimations.thirdPersonAttackItem: a spear runs out of the hand while it is thrust (`reach`: the item's
-// own, in blocks)
-function thrustSpear (mesh, arm, attackTime, reach) {
+// own, in blocks); and thirdPersonUseItem: one being charged is drawn back, tilted and turned as its charge goes
+// (`charging`: { arm, kinetic, time, attackTime } for the arm whose hand uses a spear)
+function thrustSpear (mesh, arm, attackTime, reach, charging) {
   for (const side of ['right', 'left']) {
     const inner = mesh.hung?.[side]?.inner
     if (!inner) continue
     const thrust = side === arm && reach !== undefined ? spearThrust(attackTime, reach) : null
-    if (!thrust && !inner.userData.thrust) continue
-    inner.userData.thrust = !!thrust
+    const held = charging?.arm === side && charging.time !== 0 ? spearHeld(charging.kinetic, charging.time, charging.attackTime, side === 'right' ? 1 : -1) : null
+    if (!thrust && !held && !inner.userData.thrust) continue
+    inner.userData.thrust = !!(thrust || held)
     inner.matrixAutoUpdate = false
     inner.matrix.identity()
     if (thrust) {
@@ -262,8 +267,23 @@ function thrustSpear (mesh, arm, attackTime, reach) {
         .multiply(new THREE.Matrix4().makeRotationX(thrust.tilt))
         .multiply(new THREE.Matrix4().makeTranslation(0, 0.125 + thrust.reach, -0.125))
     }
+    if (held) {
+      inner.matrix
+        .multiply(new THREE.Matrix4().makeTranslation(0, 0, held.back))
+        .multiply(new THREE.Matrix4().makeTranslation(0, -0.03125, 0.125))
+        .multiply(new THREE.Matrix4().makeRotationX(held.tilt))
+        .multiply(new THREE.Matrix4().makeTranslation(0, 0.03125, -0.125))
+        .multiply(new THREE.Matrix4().makeTranslation(0, 0, 0.125))
+        .multiply(new THREE.Matrix4().makeRotationY(held.turn))
+        .multiply(new THREE.Matrix4().makeTranslation(0, 0, -0.125))
+    }
     inner.matrixWorldNeedsUpdate = true
   }
+}
+
+// How a spear times its charge (the models file's: [delay, dismount, knockback, damage, forward]), or null
+function kineticOf (item) {
+  return gameData()?.kinetic?.[itemName(item)] ?? null
 }
 
 // How an item is swung: { type ('WHACK', 'STAB' or 'NONE'), ticks, reach } (the item's SWING_ANIMATION component)
@@ -280,4 +300,4 @@ function undress (mesh) {
   mesh.hung = undefined
 }
 
-module.exports = { wearArmour, wornLayers, holdItems, heldItemKey, thrustSpear, swingOf, undress, itemName, glints, patternedOf }
+module.exports = { wearArmour, wornLayers, holdItems, heldItemKey, thrustSpear, kineticOf, swingOf, undress, itemName, glints, lookOf }
