@@ -71,6 +71,8 @@ function gameModelKey (name, meta = {}, equipment) {
     const flags = meta.client_flags
     looks.push(`${flags & 4 ? '#arms' : ''}${flags & 8 ? '#nobase' : ''}${flags & 1 ? '#small' : ''}`)
   }
+  // (a tamed wolf, TamableAnimal's flags bit 4: its own picture, and a collar)
+  if (name === 'wolf' && typeof meta.flags === 'number' && meta.flags & 4) looks.unshift('#tame')
   const arms = raisedArms(name, meta, itemName(equipment?.[0]), equipment?.[0])
   const keys = [...arms.map(look => name + look + baby), ...arms.map(look => name + look), ...looks.map(look => name + look + baby), ...looks.map(look => name + look), name + baby, name]
   return keys.find(hasGameModel)
@@ -183,6 +185,7 @@ const isCrouching = (meta = {}) => meta.pose === undefined ? isSneaking(meta) : 
 function applyLook (mesh, entity) {
   const meta = entity.meta ?? {}
   dress(mesh, entity)
+  if (entity.name === 'wolf') dressWolf(mesh, meta)
   // (a saddle, in its slot: EquipmentSlot.SADDLE)
   saddle(mesh, entity.name, !!entity.equipment?.[7], entity.version)
   // (and what it wears on its body: EquipmentSlot.BODY)
@@ -435,6 +438,27 @@ function seatedBodyYaw (vehicleBody, head) {
   let body = headRot - headDiff
   if (Math.abs(headDiff) > 50) body += headDiff * 0.2
   return Math.PI - body * Math.PI / 180
+}
+
+// A wolf's collar in its colour (WolfCollarLayer: the collar_color dye), and its tail held as Wolf.getTailAngle
+// has it: high when angry, by its health when tamed (a tamed wolf's most is 40), else a fifth of a half turn
+function dressWolf (mesh, meta) {
+  const model = mesh.gameModel
+  if (!model) return
+  const collar = gameEntity(mesh.modelKey)?.layers.findIndex((layer) => /wolf_collar/.test(layer.tex ?? '')) ?? -1
+  if (collar >= 0 && typeof meta.collar_color === 'number') {
+    const colour = hexRgb(DYE_COLOURS[meta.collar_color] ?? DYE_COLOURS[14])
+    mesh.traverse(({ material }) => { if (material?.userData.layer === collar) material.userData.tint = colour })
+  }
+  const tame = typeof meta.flags === 'number' && (meta.flags & 4) !== 0
+  const angry = typeof meta.anger_end_time === 'number' && meta.anger_end_time > 0
+  const health = typeof meta.health === 'number' ? meta.health : 40
+  const tail = angry ? 1.5393804 : tame ? (0.55 - (40 - health) / 40 * 0.4) * Math.PI : Math.PI / 5
+  for (const group of model.parts.tail ?? []) {
+    group.rotation.x = tail
+    const moving = model.moving.find((part) => part.group === group)
+    if (moving) moving.rest[0] = tail
+  }
 }
 
 // How far a passenger in a boat may turn its head from the boat's way (AbstractBoat.clampRotation)
