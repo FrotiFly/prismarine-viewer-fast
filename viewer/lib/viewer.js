@@ -105,7 +105,10 @@ class Viewer {
     // (with the animated textures held at a moment, dropped items are held at the start of their spin)
     this.entities.stillItems = animationTicks !== undefined
     this.entities.hold = hold ?? null
-    if (this.world.blockEntities) Object.assign(this.world.blockEntities, { still: animationTicks !== undefined, hold: hold ?? null })
+    if (this.world.blockEntities) {
+      Object.assign(this.world.blockEntities, { still: animationTicks !== undefined, hold: hold ?? null })
+      this.world.blockEntities.setGameTime(gameTime)
+    }
     this.weatherTicks = weatherTicks
     this.updateFog()
     return env
@@ -266,9 +269,13 @@ class Viewer {
     this.localWorldHandlers = {
       loadChunk: ({ x, z, chunk }) => {
         world.addColumn(x, z, chunk)
-        for (const found of world.blockEntitiesIn(x, z, isBlockEntity)) this.world.blockEntities.setBlock(found.pos, found.name, found.properties)
+        for (const found of world.blockEntitiesIn(x, z, isBlockEntity)) this.world.blockEntities.setBlock(found.pos, found.name, found.properties, found.data)
       },
       unloadChunk: ({ x, z }) => world.removeColumn(x, z),
+      blockEntityData: ({ pos, data }) => {
+        world.setBlockEntityData(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z), data)
+        this.world.blockEntities.setData(pos, data)
+      },
       blockUpdate: (update) => this.applyBlockUpdates([update]),
       blockUpdates: (updates) => this.applyBlockUpdates(updates),
       // the server's own light for a column (ClientboundLightUpdatePacket), applied to the copy and
@@ -390,9 +397,14 @@ class Viewer {
       })
     }
 
-    emitter.on('blockEntity', ({ pos, name, properties }) => {
-      this.world.blockEntities.setBlock(pos, name, properties)
+    emitter.on('blockEntity', ({ pos, name, properties, data }) => {
+      this.world.blockEntities.setBlock(pos, name, properties, data)
     })
+    if (!this.localWorldHandlers) {
+      emitter.on('blockEntityData', ({ pos, data }) => {
+        this.world.blockEntities.setData(pos, data)
+      })
+    }
 
     emitter.on('blockAction', ({ pos, action, param }) => {
       this.world.blockEntities.act(pos, action, param)
@@ -421,6 +433,7 @@ class Viewer {
     this.world.faceTheCamera(this.camera.position)
     this.entities.animate(this.camera)
     this.world.blockEntities.animate((x, y, z) => this.nearestPlayer(x, y, z))
+    this.world.blockEntities.nearCamera(this.camera.position)
     this.followBiome()
     this.updateFog()
     this.entities.setLight((pos, emission) => this.entityLightAt(pos, emission))
@@ -431,7 +444,7 @@ class Viewer {
         color: (block, sky) => lightmapColor(block / 15, sky / 15, this.environment)
       }
     }
-    this.world.blockEntities.setLight((pos) => this.entityLightAt(pos))
+    this.world.blockEntities.setLight((pos, emission) => this.entityLightAt(pos, emission))
     if (this.precipitation.level > 0) {
       const weather = typeof this.lightSource.precipitationAt === 'function' ? this.lightSource : this.world.asked
       this.precipitation.update(

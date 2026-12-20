@@ -4,6 +4,10 @@ const { dispose3 } = require('./dispose')
 const { modelGeometry, FACING_YAW } = require('./javaModel')
 const { gameBlockMesh, gameBlockNames } = require('./gameModels')
 const { blockAnimation, otherHalf } = require('./blockAnimations')
+const { signTextGroup, showOutlines, disposeSignText, isSign } = require('./signText')
+
+// The blocks whose look depends on what their block entity holds: signs (their text), banners (their patterns)
+const holdsData = (name) => /(sign|banner)$/.test(name)
 
 const BLOCK_ENTITY_NAMES = new Set([
   'chest', 'trapped_chest', 'ender_chest',
@@ -65,7 +69,7 @@ const FACING_ROTATION = { south: 0, north: Math.PI, east: -Math.PI / 2, west: Ma
 
 // A sign, as net.minecraft.client.renderer.blockentity.StandingSignRenderer draws it: a board, on a
 // stick when it stands (createSignLayer, on a 64x32 texture), scaled by two thirds and turned to its
-// rotation, or hung low on the wall it is on. Its text is not drawn.
+// rotation, or hung low on the wall it is on. (Without the game's models: its text needs their placing, signText.js.)
 const SIGN_BOARD = { texOffs: [0, 0], box: [-12, -14, -1, 24, 12, 2] }
 const SIGN_STICK = { texOffs: [0, 14], box: [-1, -2, -1, 2, 14, 2] }
 
@@ -233,6 +237,12 @@ class BlockEntities {
     // A still picture's moment (Entities.hold): { lid: 0..1, bell: [ticks, side], pot: 0..1, book: [time, flip, open, turn] }
     this.still = false
     this.hold = null
+    // The world's age in ticks, as last told (`gameTime`), and when (`toldAt`): banners sway by it
+    this.gameTime = 0
+    this.toldAt = performance.now()
+    // What signs say and banners show (their block entities' data), by posKey, kept for when their block comes
+    // or changes
+    this.blockData = new Map()
   }
 
   setVersion (version) {
@@ -240,9 +250,11 @@ class BlockEntities {
     this.clear()
   }
 
-  setBlock (pos, blockName, properties) {
+  // `data`: the block entity's NBT, where it is known (what a sign says)
+  setBlock (pos, blockName, properties, data) {
     const posKey = `${pos.x},${pos.y},${pos.z}`
     this._remove(posKey)
+    if (data !== undefined && holdsData(blockName)) this.blockData.set(posKey, data)
     const animation = blockAnimation(blockName)
     // (a block that is only told of again, its chunk sent anew, goes on with what it was doing)
     const before = this.clocks.get(posKey)
@@ -253,11 +265,15 @@ class BlockEntities {
     // heads, bells, pots, hanging signs, books, and the shapes below as the game has them)
     const states = {}
     for (const [key, value] of Object.entries(properties ?? {})) states[key] = String(value)
-    const game = gameBlockMesh(blockName, states, this.version)
+    const game = gameBlockMesh(blockName, states, this.version, this.blockData.get(posKey))
     if (game) {
       game.lightAt = { x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 }
       game.position.set(pos.x, pos.y, pos.z)
+      game.blockName = blockName
+      game.properties = properties
+      game.states = states
       this._add(pos, posKey, game)
+      this._write(posKey)
       return
     }
     const config = getEntityConfig(blockName, this.version, properties ?? {})
@@ -283,6 +299,43 @@ class BlockEntities {
     })
   }
 
+  // What a block entity holds has come or changed (a sign's text, a banner's patterns): `data` its NBT
+  setData (pos, data) {
+    const at = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
+    const posKey = `${at.x},${at.y},${at.z}`
+    const group = this.meshes[posKey]
+    if (group && !holdsData(group.blockName ?? '')) return
+    this.blockData.set(posKey, data)
+    if (!group) return
+    // (a banner is built anew with its patterns, a sign has its text written again)
+    if (isSign(group.blockName)) this._write(posKey)
+    else this.setBlock(at, group.blockName, group.properties)
+  }
+
+  // Write a sign's text on it, anew
+  _write (posKey) {
+    const group = this.meshes[posKey]
+    if (!group || !isSign(group.blockName ?? '')) return
+    if (group.signText) {
+      group.remove(group.signText)
+      disposeSignText(group.signText)
+      delete group.signText
+    }
+    const data = this.blockData.get(posKey)
+    if (data === undefined) return
+    const text = signTextGroup(group.blockName, group.states, data, this.version)
+    if (!text) return
+    group.signText = text
+    group.add(text)
+  }
+
+  // Show what depends on how far the camera is (the outlines of glowing sign text)
+  nearCamera (position) {
+    for (const group of Object.values(this.meshes)) {
+      if (group.signText) showOutlines(group.signText, group.lightAt, position)
+    }
+  }
+
   _add (pos, posKey, group) {
     this.meshes[posKey] = group
     this.scene.add(group)
@@ -294,6 +347,7 @@ class BlockEntities {
   removeBlock (pos) {
     this._remove(`${pos.x},${pos.y},${pos.z}`)
     this.clocks.delete(`${pos.x},${pos.y},${pos.z}`)
+    this.blockData.delete(`${pos.x},${pos.y},${pos.z}`)
   }
 
   // Something happened to a block (the server's block event: an action and its number): a chest is opened,
@@ -312,10 +366,17 @@ class BlockEntities {
     return half ? this.clocks.get(`${pos.x + half[0]},${pos.y},${pos.z + half[1]}`) : undefined
   }
 
+  // The world's age in ticks (the server's time packets), which banners sway by
+  setGameTime (gameTime) {
+    this.gameTime = Number(gameTime) || 0
+    this.toldAt = performance.now()
+  }
+
   // Let time go by for what moves. `nearest(x, y, z)`: the nearest player within three blocks of a place,
   // from it ([x, z]), or null.
   animate (nearest = () => null) {
     const now = performance.now()
+    this._sway(now)
     const ticks = Math.min(200, (now - this.lastAnimate) / 50)
     this.lastAnimate = now
     // Every clock first, then every pose: the halves of a double chest look at each other's
@@ -350,9 +411,27 @@ class BlockEntities {
     }
   }
 
+  // Sway every banner's flag (BannerRenderer.extractRenderState's phase, from where it is and the world's age;
+  // BannerFlagModel.setupAnim). A still picture holds the age it was given.
+  _sway (now) {
+    const age = this.still ? this.gameTime : this.gameTime + (now - this.toldAt) / 50
+    const whole = Math.floor(age)
+    const partial = age - whole
+    for (const group of Object.values(this.meshes)) {
+      const flags = /banner$/.test(group.blockName ?? '') ? group.gameModel?.parts.flag : undefined
+      if (!flags) continue
+      const at = group.position
+      const phase = ((((at.x * 7 + at.y * 9 + at.z * 13 + whole) % 100) + 100) % 100 + partial) / 100
+      const xRot = (-0.0125 + 0.01 * Math.cos(Math.PI * 2 * phase)) * Math.PI
+      for (const flag of flags) flag.rotation.x = xRot
+    }
+  }
+
   // Tint every block entity by the light of the block it is in. The game draws them as it draws
   // entities (BlockEntityRenderDispatcher: the lightmap for LevelRenderer.getLightCoords at the block's
   // own position, under the two fixed lights that shading.js gives every Lambert material).
+  // `colorAt(pos, emission)`: the light's colour at a place, `emission` the least block and sky light (text
+  // that glows is drawn at full light, 15)
   setLight (colorAt) {
     for (const group of Object.values(this.meshes)) {
       const color = colorAt(group.lightAt)
@@ -360,11 +439,13 @@ class BlockEntities {
       if (group.lightMaterial) group.lightMaterial.color.setRGB(color[0], color[1], color[2])
       else {
         // (a game model: each layer has its own material, some with a tint of their own, some that glow)
+        let full
         group.traverse((part) => {
           const material = part.material
           if (!material || material.userData.bright) return
           const tint = material.userData.tint ?? [1, 1, 1]
-          material.color.setRGB(color[0] * tint[0], color[1] * tint[1], color[2] * tint[2])
+          const light = material.userData.emission ? (full = full ?? colorAt(group.lightAt, material.userData.emission) ?? color) : color
+          material.color.setRGB(light[0] * tint[0], light[1] * tint[1], light[2] * tint[2])
         })
       }
     }
@@ -377,6 +458,7 @@ class BlockEntities {
       for (const key of keys) {
         this._remove(key)
         this.clocks.delete(key)
+        this.blockData.delete(key)
       }
       delete this.colKeys[chunkKey]
     }
@@ -386,12 +468,14 @@ class BlockEntities {
     for (const key of Object.keys(this.meshes)) this._remove(key)
     this.colKeys = {}
     this.clocks.clear()
+    this.blockData.clear()
   }
 
   _remove (posKey) {
     const group = this.meshes[posKey]
     if (!group) return
     this.scene.remove(group)
+    if (group.signText) disposeSignText(group.signText)
     dispose3(group)
     delete this.meshes[posKey]
   }
@@ -412,4 +496,4 @@ class BlockEntities {
   }
 }
 
-module.exports = { BlockEntities, isBlockEntity, BLOCK_ENTITY_NAMES }
+module.exports = { BlockEntities, isBlockEntity, holdsData, BLOCK_ENTITY_NAMES }

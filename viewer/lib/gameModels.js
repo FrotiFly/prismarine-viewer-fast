@@ -21,6 +21,7 @@ const THREE = require('three')
 const { loadTexture, loadPixels } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
 const { humanoidPose, armSway } = require('./humanoid')
 const { prepareSkin } = require('./skin')
+const { plain } = require('./plainNbt')
 
 // A walk cycle in units of walk position: the limbs swing with cos(position * 0.6662)
 // (HumanoidModel.setupAnim, QuadrupedModel.setupAnim)
@@ -85,12 +86,15 @@ function gameModelFar (key) {
 
 // The names of a type's variants in the file (`type#name`), in the registry's order (alphabetical, which
 // is the order the server numbers a data pack registry's members in)
+// The file's entries for a type that are looks of all its variants, not variants of their own
+const NOT_VARIANTS = new Set(['baby', 'body', 'saddled', 'tame'])
+
 function variantNames (type) {
   if (!data) return []
   if (!data.variantNames) data.variantNames = {}
   if (!data.variantNames[type]) {
     data.variantNames[type] = Object.keys(data.entities).filter(key => key.startsWith(type + '#') && key.indexOf('#', type.length + 1) === -1)
-      .map(key => key.slice(type.length + 1)).filter(name => name !== 'baby').sort()
+      .map(key => key.slice(type.length + 1)).filter(name => !NOT_VARIANTS.has(name)).sort()
   }
   return data.variantNames[type]
 }
@@ -464,9 +468,9 @@ function bodyLayerType (layer) {
 }
 
 // Put what an animal wears on its body on its mesh (horse or wolf armour, a carpet, a harness), or take it
-// off: `shown` as WorldView shows an item (its name, or { name, dye }) or null. The shape is the file's for `<type>#body`, the
-// pictures the item's equipment asset's for that kind of wearer, dyed where a picture takes dye (the item's
-// own, else the picture's default: SimpleEquipmentLayer, EquipmentLayerRenderer).
+// off: `shown` as WorldView shows an item (its name, or { name, dye }) or null. The shape is the file's for
+// `<type>#body`, the pictures the item's equipment asset's for that kind of wearer, dyed where a picture takes
+// dye (the item's own, else the picture's default: SimpleEquipmentLayer, EquipmentLayerRenderer).
 function wearOnBody (mesh, type, shown, version) {
   const model = mesh.gameModel
   // (a plain item comes as its name alone)
@@ -474,15 +478,19 @@ function wearOnBody (mesh, type, shown, version) {
   const key = item?.name ? JSON.stringify([item.name, item.dye]) : null
   if (!model || model.bodyKey === key) return
   if (model.body) {
+    const worn = new Set()
+    model.body.traverse((object) => worn.add(object))
     model.body.parent?.remove(model.body)
     for (const material of model.bodyOwned) material.dispose()
     for (const geometry of model.bodyGeometries) geometry.dispose()
     model.moving = model.moving.filter((part) => !part.body)
+    for (const name of Object.keys(model.parts)) model.parts[name] = model.parts[name].filter((group) => !worn.has(group))
     delete model.body
   }
   model.bodyKey = key
   const asset = key && data?.equippable?.[item.name]?.[0] === 'body' ? data.equippable[item.name][1] : undefined
   const shape = data?.entities[`${type}#body`]?.layers.find(bodyLayerType)
+  wornScales(model, type, !!(asset && shape))
   if (!asset || !shape) return
   const pictures = data.equipment?.[asset]?.[bodyLayerType(shape)] ?? []
   const layers = pictures.map((picture) => ({ ...shape, tex: picture.tex, tint: picture.dye === undefined ? undefined : ((item.dye ?? picture.dye) | 0xff000000) }))
@@ -496,6 +504,30 @@ function wearOnBody (mesh, type, shown, version) {
   model.body.traverse((object) => { if (object.isMesh) object.renderOrder = 1 })
   model.body.rotation.y = Math.PI
   mesh.add(model.body)
+}
+
+// Scale the wearer's own parts as its model does with something on its body (HappyGhastModel shrinks the body
+// to 0.9375 under a harness), or back as they are without: as the file's <type>#body entry has them
+function wornScales (model, type, wearing) {
+  if (!data?.entities[`${type}#body`]) return
+  const scales = (entry) => {
+    const found = new Map()
+    const walk = (part) => {
+      if (!found.has(part.n)) found.set(part.n, part.s ?? [1, 1, 1])
+      for (const child of part.k ?? []) walk(child)
+    }
+    const base = entry?.layers.find((layer) => layer.root && !bodyLayerType(layer))
+    if (base) walk(base.root)
+    return found
+  }
+  const plain = scales(data?.entities[type])
+  const worn = scales(data?.entities[`${type}#body`])
+  for (const [name, scale] of worn) {
+    const without = plain.get(name)
+    if (!without || scale.every((value, axis) => value === without[axis])) continue
+    const [x, y, z] = wearing ? scale : without
+    for (const group of model.parts[name] ?? []) group.scale.set(x, y, z)
+  }
 }
 
 // The game's renderers of flat things that always face the viewer (thrown items, experience orbs), and how high
@@ -637,14 +669,36 @@ function hasGameBlockModel (name, properties) {
 
 // What the game's block entity renderer draws for a block state, with the block's corner at the origin;
 // null when the file has nothing for it
-function gameBlockMesh (name, properties, version) {
+// The patterns on a banner (BannerRenderer.submitPatterns): each of the first 16 is the base pattern's layer
+// again, in its own picture (Sheets.getBannerSprite), tinted by its dye (DyeColor.getTextureDiffuseColor).
+// `blockData`: the banner's block entity NBT as it has been since 1.20.5 ({ patterns: [{ pattern: its id, or
+// itself ({ asset_id }), color: a dye's name }] }).
+function bannerPatternLayers (layers, blockData) {
+  const patterns = plain(blockData)?.patterns
+  if (!Array.isArray(patterns) || patterns.length === 0) return layers
+  const base = layers.find((layer) => /\/banner\/base\.png$/.test(layer.tex ?? ''))
+  if (!base) return layers
+  const extra = []
+  for (const { pattern, color } of patterns.slice(0, 16)) {
+    const id = typeof pattern === 'string' ? (pattern.includes(':') ? pattern : `minecraft:${pattern}`) : undefined
+    const asset = id ? data.bannerPatterns?.[id] : /^(minecraft:)?([a-z0-9_/.-]+)$/.exec(pattern?.asset_id ?? '')?.[2]
+    const dye = data.dyeColours?.[color ?? 'white']
+    if (!asset || dye === undefined) continue
+    extra.push({ ...base, tex: `minecraft:textures/entity/banner/${asset}.png`, tint: dye | 0xff000000 })
+  }
+  return [...layers, ...extra]
+}
+
+// `blockData`: its block entity's NBT, where what it holds changes how it looks (a banner's patterns)
+function gameBlockMesh (name, properties, version, blockData) {
   if (!data) return null
   const index = data.blocks[blockStateKey(name, properties)]
   if (index === undefined) return null
   const model = { key: name, parts: {}, moving: [], posed: [] }
   const owned = []
   const ownedGeometries = []
-  const mesh = buildLayers(data.blockModels[index], version, model, owned, ownedGeometries)
+  const layers = /banner$/.test(name) && blockData ? bannerPatternLayers(data.blockModels[index], blockData) : data.blockModels[index]
+  const mesh = buildLayers(layers, version, model, owned, ownedGeometries)
   mesh.gameModel = model
   mesh.dispose = () => {
     for (const material of owned) material.dispose()

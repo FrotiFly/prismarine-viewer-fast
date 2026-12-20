@@ -34,7 +34,7 @@ Web based viewer for servers and bots
 
 The same views of the same world: the first column is the real Minecraft client, the last is upstream's
 master (`8a3ce60`) with the same 26.1 textures. What moves is held at one moment in the first two (upstream
-has no such setting, nor the animations). `test/screenshots` takes such pictures of some 760 views and
+has no such setting, nor the animations). `test/screenshots` takes such pictures of some 920 views and
 measures the difference.
 
 Supports versions 1.8.8, 1.9.4, 1.10.2, 1.11.2, 1.12.2, 1.13.2, 1.14.4, 1.15.2, 1.16.1, 1.16.4, 1.17.1, 1.18.1, 1.19, 1.20.1, 1.21.1, 1.21.4. Other versions of the same major (e.g. 1.21.8) render with the textures and models of the closest supported one.
@@ -350,6 +350,21 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
 - **Blocks that move** (`viewer/lib/blockAnimations.js`), from the server's block events: the lids of chests
   (both halves of a double one) and shulker boxes, bells, decorated pots, and the enchanting table's book,
   which opens to whoever is near.
+- **Sign text** (`viewer/lib/signText.js`): what each side of a standing, wall or hanging sign says, in the
+  game's font, placed where the game writes it (the models file gives each sign state's place), each line cut
+  where `Font.split` cuts it; in its dye, darkened unless it glows; glowing text at full light, outlined as
+  the game outlines it (always round black text, round other colours within 16 blocks).
+- **What becomes of entities**: the invisible are not drawn (but what they wear and hold is, and a spectator
+  sees them faintly), what burns is in the game's two flames and lit as fire lights it, the glowing are
+  outlined in their team's colour as the game's outline effect draws it (`viewer/lib/outline.js`), a lead hangs
+  from its creature to its holder or a fence knot (`LeashFeatureRenderer`), and riders sit where their
+  vehicle seats them, in the pose for it.
+- **Banners** with their patterns (up to 16, each its own picture in its dye's colour, as `BannerRenderer`
+  draws them; the patterns as a banner's data has had them since 1.20.5), the flag swaying by the world's age
+  and where the banner stands.
+- **Animals' gear**: saddles, horse and wolf armour (dyed leather too), llamas' carpets, happy ghasts'
+  harnesses, as their own layers (`SimpleEquipmentLayer`), the wearer shrunk where its model shrinks it; tamed
+  wolves' collars in their colour and their tails as the game holds them; pets told to sit, sitting.
 - **Name tags** (`viewer/lib/nameTag.js`, `gameFont.js`): the game's font and styles on its dark panel, faint
   through walls and full in front of them, in the team's colour, prefix and suffix and by its visibility,
   the score under the name within ten blocks; fainter and not through walls for someone sneaking; none
@@ -365,10 +380,10 @@ Players without skin data wear the game's default skin for their UUID (`DefaultP
 15/16 scale, their heads nodding with their pitch.
 
 Known to differ from the game: the glint of enchanted things; swimming, gliding and sleeping players (they
-stand), a cape's flutter, a spear's charge; armour, saddles and carpets on animals; invisible entities (drawn
-all the same), fire on what burns; the haste or fatigue of a swing; characters the game takes from GNU Unifont
-(written in a font of the machine's); what an entity's or a block entity's own data adds (the text on signs,
-banner and shield patterns, the skin on a player's head, the items on a campfire, a tropical fish's pattern),
+stand), a cape's flutter, a spear's charge; the haste or fatigue of a swing; characters the game takes from
+GNU Unifont (written in a font of the machine's); what a block entity's own data adds besides a sign's text
+and a banner's patterns (the patterns on shields, banner patterns as worlds before 1.20.5 kept them, the skin
+on a player's head, the items on a campfire),
 thunder flashes and lightning, particles (rain splashes among
 them), mipmaps (the game's default has them; the comparison is made without), the weighted blend of
 smooth light on faces that cover part of a block's side, Fancy clouds (the viewer's are Fast, one flat

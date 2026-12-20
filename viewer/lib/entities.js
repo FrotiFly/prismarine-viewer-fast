@@ -71,8 +71,8 @@ function gameModelKey (name, meta = {}, equipment) {
     const flags = meta.client_flags
     looks.push(`${flags & 4 ? '#arms' : ''}${flags & 8 ? '#nobase' : ''}${flags & 1 ? '#small' : ''}`)
   }
-  // (a tamed wolf, TamableAnimal's flags bit 4: its own picture, and a collar)
-  if (name === 'wolf' && typeof meta.flags === 'number' && (meta.flags & 4) !== 0) looks.unshift('#tame')
+  // (a tamed wolf, TamableAnimal's flags bit 4: its variant's tamed picture, and a collar)
+  if (name === 'wolf' && typeof meta.flags === 'number' && (meta.flags & 4) !== 0) looks.unshift(looks.length > 0 ? `${looks[0]}#tame` : '#tame')
   const arms = raisedArms(name, meta, itemName(equipment?.[0]), equipment?.[0])
   const keys = [...arms.map(look => name + look + baby), ...arms.map(look => name + look), ...looks.map(look => name + look + baby), ...looks.map(look => name + look), name + baby, name]
   return keys.find(hasGameModel)

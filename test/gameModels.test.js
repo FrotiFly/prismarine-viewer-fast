@@ -15,10 +15,25 @@ function fixture () {
   const walk = Array.from({ length: 8 }, (_, phase) => [phase === 2 ? 1 : 0, 0, 0])
   const body = { rt: 'entity_cutout', cull: false, m: IDENTITY, tex: 'minecraft:textures/entity/cow/cow.png', root: part('root', { k: [part('head', { c: [0], ly: [0, 1, 0], lp: [1, 0, 0] }), part('body', { c: [0] }), part('right_arm', { c: [0], w: walk }), part('hat', { c: [0], h: 1 })] }) }
   const armour = (tex, shown) => ({ rt: 'armor_cutout_no_cull', cull: false, m: IDENTITY, tex, root: part('root', { k: ['head', 'body', 'right_arm', 'right_leg'].map(n => part(n, { c: [0], h: shown.includes(n) ? undefined : 1 })) }) })
+  // (a cow that shrinks its body under a harness, as a happy ghast does)
+  const shrunk = { ...body, root: part('root', { k: [part('head', { c: [0] }), part('body', { c: [0], s: [0.9375, 0.9375, 0.9375] })] }) }
+  const harness = { rt: 'armor_cutout_no_cull', cull: false, m: IDENTITY, tex: 'minecraft:textures/entity/equipment/cow_body/white_harness.png', root: part('root', { k: [part('harness', { c: [0] })] }) }
+  // (a banner: its cloth, and the base pattern in the banner's colour)
+  const flag = { rt: 'entity_solid', cull: true, m: IDENTITY, tex: 'minecraft:textures/entity/banner/banner_base.png', root: part('flag', { c: [0] }) }
+  const basePattern = { rt: 'banner_pattern', cull: true, m: IDENTITY, tex: 'minecraft:textures/entity/banner/base.png', tint: -5231066, root: part('flag', { c: [0] }) }
   return {
+    bannerPatterns: { 'minecraft:stripe_top': 'stripe_top', 'minecraft:creeper': 'creeper' },
+    dyeColours: { blue: 0x3c44aa, white: 0xf9fffe },
+    equippable: { blue_harness: ['body', 'blue_harness'] },
+    equipment: { blue_harness: { cow_body: [{ tex: 'minecraft:textures/entity/equipment/cow_body/blue_harness.png' }] } },
     cubes: [SQUARE],
     entities: {
       cow: { width: 0.9, height: 1.4, box: [0.9, 1.4, 0.9], renderer: 'CowRenderer', layers: [body] },
+      'wolf#ashen': { width: 0.6, height: 0.85, box: [0.6, 0.85, 0.6], renderer: 'WolfRenderer', layers: [body] },
+      'wolf#ashen#tame': { width: 0.6, height: 0.85, box: [0.6, 0.85, 0.6], renderer: 'WolfRenderer', layers: [body] },
+      'wolf#pale': { width: 0.6, height: 0.85, box: [0.6, 0.85, 0.6], renderer: 'WolfRenderer', layers: [body] },
+      'wolf#tame': { width: 0.6, height: 0.85, box: [0.6, 0.85, 0.6], renderer: 'WolfRenderer', layers: [body] },
+      'cow#body': { width: 0.9, height: 1.4, box: [0.9, 1.4, 0.9], renderer: 'CowRenderer', layers: [shrunk, harness] },
       'cow#baby': { width: 0.45, height: 0.7, box: [0.45, 0.7, 0.45], renderer: 'CowRenderer', layers: [body] },
       'cow#cold': { width: 0.9, height: 1.4, box: [0.9, 1.4, 0.9], renderer: 'CowRenderer', layers: [body] },
       'cow#warm': { width: 0.9, height: 1.4, box: [0.9, 1.4, 0.9], renderer: 'CowRenderer', layers: [body] },
@@ -29,8 +44,8 @@ function fixture () {
       'armor#iron': { width: 0.5, height: 2, box: [0.5, 2, 0.5], renderer: 'ArmorStandRenderer', layers: [body, armour('minecraft:textures/entity/equipment/humanoid/iron.png', ['head']), armour('minecraft:textures/entity/equipment/humanoid/iron.png', ['body', 'right_arm']), armour('minecraft:textures/entity/equipment/humanoid_leggings/iron.png', ['body', 'right_leg']), armour('minecraft:textures/entity/equipment/humanoid/iron.png', ['right_leg'])] },
       item: { width: 0.25, height: 0.25, box: [0.25, 0.25, 0.25], renderer: 'ItemEntityRenderer', layers: [] }
     },
-    blockModels: [[body]],
-    blocks: { 'minecraft:bell[attachment=floor,facing=north,powered=false]': 0 },
+    blockModels: [[body], [flag, basePattern]],
+    blocks: { 'minecraft:bell[attachment=floor,facing=north,powered=false]': 0, 'minecraft:red_banner[rotation=0]': 1 },
     items: {
       stone: { layers: [{ rt: 'item_cutout', cull: true, m: IDENTITY, quads: { 'minecraft:textures/block/stone.png': new Array(48).fill(0) } }], fixed: [[2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1]], hand: [IDENTITY] },
       diamond: { flat: true, ground: [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 1], fixed: [IDENTITY], hand: [IDENTITY] }
@@ -65,10 +80,45 @@ describe('the game\'s own models, read from the file the client wrote', () => {
   })
 
   test('a type\'s variants are listed in the registry\'s order, its young apart', () => {
-    expect(gameModels.variantNames('cow')).toEqual(['cold', 'warm'])
+    expect(gameModels.variantNames('cow')).toEqual(['cold', 'warm']) // (not cow#body, a look of them all)
+    expect(gameModels.variantNames('wolf')).toEqual(['ashen', 'pale'])
     expect(gameModels.variantNames('painting')).toEqual(['kebab', 'pool'])
     expect(gameModels.hasGameModel('item')).toBe(false) // nothing drawn for it
     expect(gameModels.gameModelBox('painting#pool')).toEqual([2, 1, 0.0625])
+  })
+
+  test('something worn on the body is put on in its own pictures, the wearer scaled as its model has it, and taken off again', () => {
+    const mesh = gameModels.gameEntityMesh('cow', '26.1')
+    const { parts } = mesh.gameModel
+    gameModels.wearOnBody(mesh, 'cow', 'blue_harness', '26.1')
+    expect(mesh.gameModel.body).toBeDefined()
+    expect(parts.harness).toHaveLength(1)
+    expect(parts.body[0].scale.toArray()).toEqual([0.9375, 0.9375, 0.9375])
+    expect(parts.head[0].scale.toArray()).toEqual([1, 1, 1])
+    gameModels.wearOnBody(mesh, 'cow', null, '26.1')
+    expect(mesh.gameModel.body).toBeUndefined()
+    expect(parts.harness).toHaveLength(0)
+    expect(parts.body[0].scale.toArray()).toEqual([1, 1, 1])
+    gameModels.wearOnBody(mesh, 'cow', { name: 'blue_harness' }, '26.1')
+    expect(parts.harness).toHaveLength(1)
+    expect(parts.body[0].scale.x).toBe(0.9375)
+    // (nothing to do for what has no body entry, or whose first layer is not a part tree)
+    const orb = gameModels.gameEntityMesh('experience_orb', '26.1')
+    expect(() => gameModels.wearOnBody(orb, 'experience_orb', null, '26.1')).not.toThrow()
+    expect(() => gameModels.wearOnBody(orb, 'experience_orb', 'blue_harness', '26.1')).not.toThrow()
+  })
+
+  test('a banner shows its patterns over its base, each in its dye, at most 16', () => {
+    const layers = (mesh) => mesh.children.map((posed) => posed.children[0].children[0].material.userData)
+    expect(layers(gameModels.gameBlockMesh('red_banner', { rotation: '0' }, '26.1'))).toHaveLength(2)
+    const patterned = gameModels.gameBlockMesh('red_banner', { rotation: '0' }, '26.1', {
+      patterns: [{ pattern: 'minecraft:stripe_top', color: 'blue' }, { pattern: { asset_id: 'minecraft:creeper', translation_key: 'x' } }, { pattern: 'minecraft:unknown', color: 'blue' }]
+    })
+    const tints = layers(patterned).map((userData) => userData.tint.map((value) => Math.round(value * 255)))
+    // (the cloth, the base in red, a blue stripe, a creeper in white where no dye is named, nothing for an unknown pattern)
+    expect(tints).toEqual([[255, 255, 255], [0xb0, 0x2e, 0x26], [0x3c, 0x44, 0xaa], [0xf9, 0xff, 0xfe]])
+    const many = { patterns: Array.from({ length: 20 }, () => ({ pattern: 'minecraft:creeper', color: 'blue' })) }
+    expect(layers(gameModels.gameBlockMesh('red_banner', { rotation: '0' }, '26.1', many))).toHaveLength(2 + 16)
   })
 
   test('an entity is built part by part, half a turn from the file\'s pose, hidden parts hidden', () => {
@@ -173,6 +223,11 @@ describe('which model an entity\'s metadata calls for', () => {
     expect(gameModelKey('cow', { variant: 1 })).toBe('cow#warm')
     expect(gameModelKey('cow', { variant: { variantId: 0 } })).toBe('cow#cold')
     expect(gameModelKey('cow', { variant: 1, baby: true })).toBe('cow#warm') // no young of that kind in the file
+    // a tamed wolf in its own variant's tamed picture, else its variant's; the plain tamed one without a variant
+    expect(gameModelKey('wolf', { variant: 0, flags: 4 })).toBe('wolf#ashen#tame')
+    expect(gameModelKey('wolf', { variant: 1, flags: 4 })).toBe('wolf#pale')
+    expect(gameModelKey('wolf', { variant: 1 })).toBe('wolf#pale')
+    expect(gameModelKey('wolf', { flags: 4 })).toBe('wolf#tame')
     expect(gameModelKey('sheep', { wool: 14 })).toBe('sheep#c14')
     expect(gameModelKey('sheep', { wool: 3 })).toBe(undefined)
     expect(gameModelKey('painting', { painting_variant: { variantId: 1 } })).toBe('painting#pool')

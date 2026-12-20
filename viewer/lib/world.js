@@ -101,6 +101,12 @@ class World {
     delete this.columns[columnKey(x, z)]
   }
 
+  // A block entity's data has changed (the server's ClientboundBlockEntityDataPacket): `data` its NBT
+  setBlockEntityData (x, y, z, data) {
+    const column = this.columnAt(x, z)
+    if (column) column.setBlockEntity(new Vec3(x & 15, y, z & 15), data)
+  }
+
   getColumn (x, z) {
     return this.columns[columnKey(x, z)]
   }
@@ -242,7 +248,8 @@ class World {
   }
 
   // The blocks of a loaded column that are drawn as block entities (chests, shulker boxes):
-  // [{ pos, name, properties }]. Sections whose palette holds none are skipped without being read.
+  // [{ pos, name, properties, data? }] (data: the block entity's NBT where the column has it, as a sign's text).
+  // Sections whose palette holds none are skipped without being read.
   blockEntitiesIn (x, z, isBlockEntity) {
     const column = this.columnAt(x, z)
     if (!column) return []
@@ -267,7 +274,9 @@ class World {
             pos.set(lx, minY + index * 16 + y, lz)
             if (!wanted.has(column.getBlockStateId(pos))) continue
             const block = column.getBlock(pos)
-            found.push({ pos: { x: x + lx, y: pos.y, z: z + lz }, name: block.name, properties: block.getProperties ? block.getProperties() : {} })
+            const one = { pos: { x: x + lx, y: pos.y, z: z + lz }, name: block.name, properties: block.getProperties ? block.getProperties() : {} }
+            if (block.entity) one.data = block.entity
+            found.push(one)
           }
         }
       }

@@ -2,7 +2,7 @@ const { spiral, ViewArea, chunkPos, checkedViewDistance } = require('./simpleUti
 const { hashedSeedOf } = require('./biomeZoom')
 const { Vec3 } = require('vec3')
 const EventEmitter = require('events')
-const { isBlockEntity } = require('./blockEntities')
+const { isBlockEntity, holdsData } = require('./blockEntities')
 const { componentRuns, textColor } = require('./nameTag')
 
 // Skin and cape texture URLs of a player entity (textures.minecraft.net on
@@ -309,8 +309,13 @@ class WorldView extends EventEmitter {
         }
         if (isBlockEntity(newBlock.name)) {
           const properties = newBlock.getProperties ? newBlock.getProperties() : {}
-          worldView.emitter.emit('blockEntity', { pos: newBlock.position, name: newBlock.name, properties })
+          worldView.emitter.emit('blockEntity', { pos: newBlock.position, name: newBlock.name, properties, ...(newBlock.entity && holdsData(newBlock.name) ? { data: newBlock.entity } : {}) })
         }
+      },
+      // what a block entity holds has come or changed (ClientboundBlockEntityDataPacket: a sign's text)
+      blockEntityData: function (block) {
+        if (!block?.position || !block.entity || !holdsData(block.name)) return
+        worldView.emitter.emit('blockEntityData', { pos: block.position, data: block.entity })
       }
     }
 
@@ -526,7 +531,13 @@ class WorldView extends EventEmitter {
   _emitBlockEntities (pos, column) {
     if (this.lightWorld) {
       // the palette-aware scan: reads only the sections that hold such a block
-      for (const found of this.lightWorld.blockEntitiesIn(pos.x, pos.z, isBlockEntity)) this.emitter.emit('blockEntity', found)
+      for (const found of this.lightWorld.blockEntitiesIn(pos.x, pos.z, isBlockEntity)) {
+        // (what the block entities hold, from the bot's own column: the copy has only what it was made with)
+        const data = holdsData(found.name) ? column.getBlockEntity?.(new Vec3(found.pos.x - pos.x, found.pos.y, found.pos.z - pos.z)) : undefined
+        if (data) found.data = data
+        else delete found.data
+        this.emitter.emit('blockEntity', found)
+      }
       return
     }
     // The column knows its own vertical extent (-64..319 in current overworlds; 0..255 before 1.18)
@@ -540,7 +551,7 @@ class WorldView extends EventEmitter {
             if (block && isBlockEntity(block.name)) {
               const worldPos = { x: pos.x + localX, y, z: pos.z + localZ }
               const properties = block.getProperties ? block.getProperties() : {}
-              this.emitter.emit('blockEntity', { pos: worldPos, name: block.name, properties })
+              this.emitter.emit('blockEntity', { pos: worldPos, name: block.name, properties, ...(block.entity && holdsData(block.name) ? { data: block.entity } : {}) })
             }
           } catch (e) {
             // Some versions have restricted y ranges; skip invalid positions silently

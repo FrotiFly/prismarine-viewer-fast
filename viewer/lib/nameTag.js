@@ -5,6 +5,7 @@
 // drawn once, faint and not through walls.
 const THREE = require('three')
 const { loadFont, layoutText, LINE_HEIGHT } = require('./gameFont')
+const { plain } = require('./plainNbt')
 
 const SCALE = 0.025 // EntityRenderer.NAMETAG_SCALE
 const PANEL_OPACITY = Math.floor(0.25 * 255) / 255 // Options.getBackgroundOpacity(0.25)
@@ -166,14 +167,6 @@ function textColor (color) {
   return /^#[0-9a-f]{6}$/i.test(color) ? parseInt(color.slice(1), 16) : COLORS[color.toLowerCase()]
 }
 
-// NBT as prismarine-nbt has it ({ type, value }), as plain values
-function plain (tag) {
-  if (!tag || typeof tag !== 'object' || !('type' in tag && 'value' in tag)) return tag
-  if (tag.type === 'compound') return Object.fromEntries(Object.entries(tag.value).map(([key, value]) => [key, plain(value)]))
-  if (tag.type === 'list') return tag.value.value.map(value => plain({ type: tag.value.type, value }))
-  return tag.value
-}
-
 /**
  * A text component (its JSON, parsed or not, or its NBT; a plain string with section signs too) as runs for
  * layoutText. `translate(key)` gives a translatable one's text where that is known.
@@ -217,4 +210,4 @@ function formatted (text, style) {
   return runs
 }
 
-module.exports = { NameTag, componentRuns, tagKey, tagHeight, textColor }
+module.exports = { NameTag, componentRuns, plain, tagKey, tagHeight, textColor }

@@ -99,6 +99,13 @@ function strangeGlyph (font, char) {
  * strikethrough }]. Returns { width, glyphs: [{ glyph, x, color, bold, italic }], effects: [{ x0, y0, x1, y1, color }] }
  * in the font's pixels, x from the line's left and y down from its top (Font.PreparedTextBuilder).
  */
+// How far a character moves the pen (GlyphInfo.getAdvance), a bold one a pixel further
+function charAdvance (font, char, bold) {
+  const space = font.spaces[char]
+  const glyph = space === undefined ? font.glyphs[char] ?? strangeGlyph(font, char) : undefined
+  return (space ?? glyph?.advance ?? 0) + (bold ? 1 : 0)
+}
+
 function layoutText (runs, font) {
   const glyphs = []
   const effects = []
@@ -107,9 +114,8 @@ function layoutText (runs, font) {
   for (const run of runs) {
     const color = run.color ?? 0xffffff
     for (const char of run.text) {
-      const space = font.spaces[char]
-      const glyph = space === undefined ? font.glyphs[char] ?? strangeGlyph(font, char) : undefined
-      const advance = (space ?? glyph?.advance ?? 0) + (run.bold ? 1 : 0)
+      const advance = charAdvance(font, char, run.bold)
+      const glyph = font.spaces[char] === undefined ? font.glyphs[char] : undefined
       if (glyph) glyphs.push({ glyph, x, color, bold: !!run.bold, italic: !!run.italic })
       const from = first ? x - 1 : x
       if (run.strikethrough) effects.push({ x0: from, y0: 3.5, x1: x + advance, y1: 4.5, color })
@@ -121,4 +127,4 @@ function layoutText (runs, font) {
   return { width: Math.ceil(x), glyphs, effects }
 }
 
-module.exports = { loadFont, layoutText, sheetGlyphs, LINE_HEIGHT }
+module.exports = { loadFont, layoutText, charAdvance, sheetGlyphs, LINE_HEIGHT }
