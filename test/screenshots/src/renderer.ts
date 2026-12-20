@@ -45,7 +45,7 @@ export interface RenderedFrame {
 }
 
 /** The world events a viewer needs; everything else a WorldView emits stays on the caller's side. */
-export const FORWARDED_EVENTS: ReadonlySet<string> = new Set(["loadChunk", "unloadChunk", "blockUpdate", "entity", "lightPacket", "primitive", "blockAction", "biomeSeed"]);
+export const FORWARDED_EVENTS: ReadonlySet<string> = new Set(["loadChunk", "unloadChunk", "blockUpdate", "entity", "lightPacket", "primitive", "blockAction", "biomeSeed", "seaLevel", "blockEntityData"]);
 
 /** What identifies the thing an event is about, when a later event of the same kind replaces an earlier one. */
 export function replacementKey(event: WorldEvent): string | null {

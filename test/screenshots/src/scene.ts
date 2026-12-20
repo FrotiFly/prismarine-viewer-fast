@@ -154,9 +154,10 @@ export class SceneBuilder {
   }
 
   /** Set the biome of the scene's whole reach. */
-  biome(biome: string): void {
+  /** Fill the scene's ground and the air above it (up to `top`) with a biome. */
+  biome(biome: string, top = 27): void {
     const reach = SCENE_REACH;
-    for (const [low, high] of splitBox(this.at([-reach, -4, -reach]), this.at([reach, 27, reach]))) {
+    for (const [low, high] of splitBox(this.at([-reach, -4, -reach]), this.at([reach, top, reach]))) {
       this.commands.push(`fillbiome ${low.join(" ")} ${high.join(" ")} minecraft:${biome}`);
     }
   }

@@ -327,4 +327,21 @@ const bodies: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners, enchanted, enchantedItems, sleepers, bodies];
+/**
+ * Rain that turns to snow up high: a taiga (0.25), whose temperature falls above the snow line (the sea
+ * level, -63 in a superflat world, and 17 more) until it snows, the line wavering column by column.
+ */
+const snowline: Scene = {
+  name: "snowline",
+  tags: ["weather", "rain", ...LATE],
+  build(builder) {
+    builder.biome("taiga", 200);
+    builder.fill([-6, -1, -6], [6, -1, 6], "stone");
+    builder.view("low", [0.5, 1.6, -3], [0.5, 1.6, 6], { weather: "rain" });
+    // (around the line: snow over some columns, rain over others)
+    builder.view("at-the-line", [0.5, 95, -3], [0.5, 95, 6], { weather: "rain" });
+    builder.view("high", [0.5, 130, -3], [0.5, 130, 6], { weather: "rain" });
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners, enchanted, enchantedItems, sleepers, bodies, snowline];
