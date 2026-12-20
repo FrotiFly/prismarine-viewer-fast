@@ -1,6 +1,30 @@
 {
  "about": "Views in which the viewer is known to differ from the game, and by how much (README.md, The comparison). They may be no worse. Written by `cli.ts accept`.",
  "renderer": {
+  "dressed-animals/front": {
+   "meanDeltaE": 0.3631,
+   "badFraction": 0.0043,
+   "worstPatch": 0.2411,
+   "ssim": 0.9852
+  },
+  "dressed-animals/front-large": {
+   "meanDeltaE": 0.4103,
+   "badFraction": 0.0051,
+   "worstPatch": 0.2681,
+   "ssim": 0.9843
+  },
+  "dressed-animals/ghast": {
+   "meanDeltaE": 0.4232,
+   "badFraction": 0.0055,
+   "worstPatch": 0.2056,
+   "ssim": 0.9792
+  },
+  "dressed-animals/near-wolf": {
+   "meanDeltaE": 0.2044,
+   "badFraction": 0.0012,
+   "worstPatch": 0.1978,
+   "ssim": 0.9965
+  },
   "natural/p16-in-water": {
    "meanDeltaE": 0.3704,
    "badFraction": 0.001,
@@ -27,6 +51,30 @@
   }
  },
  "page": {
+  "dressed-animals/front": {
+   "meanDeltaE": 0.3631,
+   "badFraction": 0.0043,
+   "worstPatch": 0.2411,
+   "ssim": 0.9852
+  },
+  "dressed-animals/front-large": {
+   "meanDeltaE": 0.4103,
+   "badFraction": 0.0051,
+   "worstPatch": 0.2681,
+   "ssim": 0.9843
+  },
+  "dressed-animals/ghast": {
+   "meanDeltaE": 0.4232,
+   "badFraction": 0.0055,
+   "worstPatch": 0.2056,
+   "ssim": 0.9792
+  },
+  "dressed-animals/near-wolf": {
+   "meanDeltaE": 0.2044,
+   "badFraction": 0.0012,
+   "worstPatch": 0.1978,
+   "ssim": 0.9965
+  },
   "natural/p16-in-water": {
    "meanDeltaE": 0.3704,
    "badFraction": 0.001,

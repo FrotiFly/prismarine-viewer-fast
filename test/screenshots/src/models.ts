@@ -96,6 +96,11 @@ export function modelSpecs(): ModelSpec[] {
   for (const type of ["pig", "strider", "horse", "donkey", "mule", "skeleton_horse", "zombie_horse", "camel", "camel_husk"]) {
     add(`${type}#saddled`, type, '{equipment:{saddle:{id:"minecraft:saddle",count:1}}}');
   }
+  // What an animal wears on its body (horse armour, wolf armour, a llama's carpet, a happy ghast's harness): the
+  // viewer takes the shape from these and the pictures from the item's equipment asset.
+  for (const [type, item] of [["horse", "iron_horse_armor"], ["wolf", "wolf_armor"], ["llama", "white_carpet"], ["trader_llama", "white_carpet"], ["happy_ghast", "white_harness"]] as const) {
+    add(`${type}#body`, type, `{equipment:{body:{id:"minecraft:${item}",count:1}}}`);
+  }
   // Young zombies stretch their arms out only while their hands are empty (AnimationUtils.animateZombieArms).
   for (const type of ["zombie", "husk", "drowned", "zombie_villager", "zombified_piglin"]) {
     add(`${type}#armed#baby`, type, '{IsBaby:1b,equipment:{mainhand:{id:"minecraft:stick",count:1}}}');

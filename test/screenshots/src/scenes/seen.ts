@@ -132,4 +132,23 @@ const riding: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding];
+/** What animals wear on their bodies: horse armour plain and dyed, wolf armour dyed, a carpet, a harness. */
+const dressedAnimals: Scene = {
+  name: "dressed-animals",
+  tags: ["entities", "worn", "mobs", ...LATE],
+  build(builder) {
+    builder.fill([-12, -1, -6], [12, -1, 10], "smooth_stone");
+    const body = (item: string, dye?: number): string => `equipment:{body:{id:"minecraft:${item}",${dye === undefined ? "" : `components:{"minecraft:dyed_color":${dye}},`}count:1}}`;
+    builder.summon("horse", [-8, 0, 0.5], 160, `Variant:1,${body("iron_horse_armor")}`);
+    builder.summon("horse", [-4.5, 0, 0.5], 200, `Variant:0,${body("leather_horse_armor", 3361970)}`);
+    builder.summon("wolf", [-1, 0, 0.5], 150, `Owner:[I;1,2,3,4],${body("wolf_armor", 11546150)}`);
+    builder.summon("llama", [2, 0, 0.5], 190, `Variant:2,${body("red_carpet")}`);
+    builder.summon("happy_ghast", [7.5, 0, 3.5], 170, body("blue_harness"));
+    builder.view("front", [-1, 2.6, -8], [0, 1.2, 1]);
+    builder.view("near-horses", [-6, 2, -3.5], [-6, 1.2, 0.5]);
+    builder.view("near-wolf", [0, 1.4, -2.8], [-0.5, 0.5, 0.5]);
+    builder.view("ghast", [2, 4, -6], [7.5, 2.5, 3.5]);
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals];
