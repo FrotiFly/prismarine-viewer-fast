@@ -419,6 +419,23 @@ function showInvisible (mesh, invisible, spectator = false) {
   })
 }
 
+// The body yaw of one riding a creature (LivingEntityRenderer.solveBodyRot): the creature's, but within 85
+// degrees of where its head looks, and a fifth of the difference more past 50. In the viewer's radians (pi less
+// the game's), as are `vehicleBody` and `head`.
+function seatedBodyYaw (vehicleBody, head) {
+  const toGame = (yaw) => (Math.PI - yaw) * 180 / Math.PI
+  const headRot = toGame(head)
+  const bodyRot = toGame(vehicleBody)
+  const wrap = (degrees) => ((degrees + 180) % 360 + 360) % 360 - 180
+  const headDiff = Math.max(-85, Math.min(85, wrap(headRot - bodyRot)))
+  let body = headRot - headDiff
+  if (Math.abs(headDiff) > 50) body += headDiff * 0.2
+  return Math.PI - body * Math.PI / 180
+}
+
+// How far a passenger in a boat may turn its head from the boat's way (AbstractBoat.clampRotation)
+const BOAT_TURN = 105 * Math.PI / 180
+
 const ORB_STEPS = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3]
 function orbIcon (value) {
   const step = ORB_STEPS.findIndex(least => value >= least)
@@ -493,6 +510,7 @@ class Entities {
         if (mesh.drawFar !== undefined) mesh.visible = mesh.position.distanceTo(camera.position) < mesh.drawFar * this.viewScale
       }
     }
+    this.seatRiders()
     this.placeLeashes()
     if (ticks === 0) return
     for (const [id, mesh] of Object.entries(this.entities)) {
@@ -500,6 +518,29 @@ class Entities {
       if (mesh.item) animateItem(mesh, ticks, this.stillItems)
     }
     if (camera) this.placeTags(camera)
+  }
+
+  // Sit every rider on what it rides, as the client does each tick (Entity.positionRider): the vehicle's place and
+  // its seat for a passenger, less where on the rider it sits (both turned with their own entity; the file's)
+  seatRiders () {
+    for (const [id, mesh] of Object.entries(this.entities)) {
+      const record = this.known[id]
+      const vehicle = record?.vehicle !== undefined && record.vehicle !== null ? this.entities[record.vehicle] : undefined
+      if (!vehicle) continue
+      const seat = gameEntity(vehicle.modelKey ?? this.known[record.vehicle]?.name)?.seat
+      const mount = gameEntity(mesh.modelKey ?? record.name)?.mount ?? [0, 0, 0]
+      if (!seat) continue
+      // (AbstractBoat.clampRotation: but for those that turn in boats, a passenger's body faces as the boat;
+      // on a creature, as LivingEntityRenderer.solveBodyRot has it)
+      const vehicleName = this.known[record.vehicle]?.name ?? ''
+      delete mesh.boatYaw
+      delete mesh.seatedBody
+      if (/_(chest_)?(boat|raft)$/.test(vehicleName) && record.name !== 'breeze') mesh.boatYaw = vehicle.rotation.y
+      else if (vehicle.living) mesh.seatedBody = seatedBodyYaw(vehicle.rotation.y, record.headYaw ?? record.yaw ?? vehicle.rotation.y)
+      const on = turnedOffset(seat, Math.PI - vehicle.rotation.y)
+      const at = turnedOffset(mount, Math.PI - mesh.rotation.y)
+      mesh.position.set(vehicle.position.x + on[0] - at[0], vehicle.position.y + on[1] - at[1], vehicle.position.z + on[2] - at[2])
+    }
   }
 
   // Lay every lead from its creature to what holds it (LeashFeatureRenderer), lit by `leashLight`'s
@@ -558,7 +599,14 @@ class Entities {
       body = Math.PI - moment.bodyYaw
       mesh.rotation.y = body
     }
+    // (one in a boat faces the boat's way, its head turned from it by no more than 105 degrees; one on a
+    // creature as its body has it: seatRiders)
+    if (mesh.boatYaw !== undefined || mesh.seatedBody !== undefined) {
+      body = mesh.boatYaw ?? mesh.seatedBody
+      mesh.rotation.y = body
+    }
     moment.headYaw = look === undefined || body === undefined ? 0 : Math.atan2(Math.sin(body - look), Math.cos(body - look))
+    if (mesh.boatYaw !== undefined) moment.headYaw = Math.max(-BOAT_TURN, Math.min(BOAT_TURN, moment.headYaw))
     moment.headPitch = -(record.pitch ?? 0)
     moment.crouching = isCrouching(record.meta) && (player || record.name === 'mannequin')
     poseLiving(mesh, moment)
@@ -631,11 +679,14 @@ class Entities {
   // the two fixed lights' shade, which shading.js gives every Lambert material, by that).
   setLight (colorAt) {
     for (const mesh of Object.values(this.entities)) {
-      // (something on fire is lit as block light 15 is there, flames and all: EntityRenderer.getBlockLightLevel)
-      const color = colorAt({ x: mesh.position.x, y: mesh.position.y + 0.5, z: mesh.position.z }, mesh.flames ? 15 : undefined)
+      // (lit by the light at its eyes, Entity.getLightProbePosition; something on fire as block light 15 is
+      // there, flames and all: EntityRenderer.getBlockLightLevel)
+      const eye = (mesh.modelKey && gameEntity(mesh.modelKey)?.eye) ?? 0.5
+      const color = colorAt({ x: mesh.position.x, y: mesh.position.y + eye, z: mesh.position.z }, mesh.flames ? 15 : undefined)
       if (!color) continue
       // (a name is never quite dark: LightCoordsUtil.lightCoordsWithEmission(light, 2), but for someone sneaking)
-      if (mesh.nameTag) mesh.nameTag.light(mesh.nameTag.content.sneaking ? color : colorAt({ x: mesh.position.x, y: mesh.position.y + 0.5, z: mesh.position.z }, 2))
+      // (at the same place as the entity's own light: EntityRenderer's lightCoords)
+      if (mesh.nameTag) mesh.nameTag.light(mesh.nameTag.content.sneaking ? color : colorAt({ x: mesh.position.x, y: mesh.position.y + eye, z: mesh.position.z }, 2) ?? color)
       mesh.light = color
       if (mesh.hurt) redden(mesh)
       mesh.traverse((part) => {
@@ -673,8 +724,9 @@ class Entities {
     const record = this.known[entity.id]
     if (record) {
       if (entity.meta) record.meta = { ...record.meta, ...entity.meta }
-      // (who holds its lead, by id: null for none)
+      // (who holds its lead, by id: null for none; what it rides)
       if (entity.leashHolder !== undefined) record.leashHolder = entity.leashHolder
+      if (entity.vehicle !== undefined) record.vehicle = entity.vehicle
       if (entity.frameItem !== undefined) record.frameItem = entity.frameItem
       if (entity.equipment) record.equipment = entity.equipment
       if (entity.nameTag !== undefined) record.nameTag = entity.nameTag
@@ -749,7 +801,8 @@ class Entities {
     }
     if (record) this.updateTag(e, record)
 
-    if (entity.pos) {
+    // (a rider sits where its vehicle carries it: seatRiders)
+    if (entity.pos && !(record?.vehicle !== undefined && record.vehicle !== null && this.entities[record.vehicle])) {
       new TWEEN.Tween(e.position).to({ x: entity.pos.x, y: entity.pos.y, z: entity.pos.z }, 50).start()
     }
     if (e.living) {
