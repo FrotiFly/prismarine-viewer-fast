@@ -149,6 +149,9 @@ export const ITEM_STATES: ItemStateSpec[] = [
   { key: "crossbow#arrow", item: "crossbow", components: '{"minecraft:charged_projectiles":[{id:"minecraft:arrow",count:1}]}' },
   { key: "crossbow#rocket", item: "crossbow", components: '{"minecraft:charged_projectiles":[{id:"minecraft:firework_rocket",count:1}]}' },
   ...["shield", "trident", "goat_horn", "spyglass", "brush"].map((item) => ({ key: `${item}@0`, item, use: 1 })),
+  // (a shield with a base colour, on its patterned base: the viewer tints that and adds the patterns)
+  { key: "shield#patterned", item: "shield", components: '{"minecraft:base_color":"white"}' },
+  { key: "shield@0#patterned", item: "shield", components: '{"minecraft:base_color":"white"}', use: 1 },
 ];
 
 /** The registries whose every member is a look of a type. */

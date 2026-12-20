@@ -372,4 +372,38 @@ const farTextures: Scene = {
   },
 };
 
-export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners, enchanted, enchantedItems, sleepers, bodies, snowline, farTextures];
+/** Shields with patterns, and patterned banners held, framed and dropped: plain, a base colour alone, patterns, enchanted. */
+const shields: Scene = {
+  name: "shields",
+  tags: ["entities", "objects", "banners", ...LATE],
+  build(builder) {
+    builder.fill([-6, -1, -4], [6, -1, 4], "smooth_stone");
+    const patterns = (...layers: [string, string][]): string => `"minecraft:banner_patterns":[${layers.map(([pattern, color]) => `{pattern:"minecraft:${pattern}",color:"${color}"}`).join(",")}]`;
+    const stand = (x: number, yaw: number, main: string, off: string): void => {
+      builder.summonRaw("armor_stand", [x, 0, 0.5], `{ShowArms:1b,NoBasePlate:1b,Rotation:[${yaw}f,0f],equipment:{mainhand:${main},offhand:${off}}}`);
+    };
+    const shield = (components: string): string => `{id:"minecraft:shield",count:1${components === "" ? "" : `,components:{${components}}`}}`;
+    stand(-4, 200, shield(""), shield('"minecraft:base_color":"red"'));
+    stand(-1.5, 180, shield(`"minecraft:base_color":"blue",${patterns(["cross", "white"], ["border", "yellow"])}`), shield(patterns(["creeper", "black"])));
+    stand(1, 160, `{id:"minecraft:white_banner",count:1,components:{${patterns(["stripe_top", "red"], ["flower", "lime"])}}}`, shield(`"minecraft:base_color":"black",${patterns(["skull", "white"])},"minecraft:enchantments":{"minecraft:unbreaking":1}`));
+    // framed on a wall behind them, and one dropped
+    builder.fill([-6, 0, 3], [6, 3, 3], "oak_planks");
+    const frame = (x: number, item: string): void => {
+      builder.summonRaw("item_frame", [x, 2, 2], `{Facing:2b,Fixed:1b,Invulnerable:1b,Item:${item}}`);
+    };
+    frame(-4, shield(`"minecraft:base_color":"orange",${patterns(["gradient", "black"])}`));
+    frame(-2, `{id:"minecraft:black_banner",count:1,components:{${patterns(["cross", "yellow"])}}}`);
+    frame(0, shield(patterns(["mojang", "blue"])));
+    builder.summonRaw("item", [3.5, 0, -1.5], `{Item:${shield(`"minecraft:base_color":"green",${patterns(["half_horizontal", "white"])}`)},Age:-32768,PickupDelay:32767,NoGravity:1b,Motion:[0d,0d,0d]}`);
+    builder.view("front", [-1.5, 1.5, -3.5], [-1.5, 0.9, 0.5]);
+    builder.view("near-left", [-3, 1.2, -1.6], [-3, 0.9, 0.5]);
+    builder.view("framed", [-2, 2.6, -1.5], [-2, 2.3, 3]);
+    builder.view("dropped", [3.5, 1.2, -3], [3.5, 0.2, -1.5]);
+    builder.view("behind", [-1.5, 1.6, 3.5], [-1.5, 0.9, 0.5]);
+    // (the shields' faces, which look out to the sides)
+    builder.view("from-west", [4, 1.2, 0.3], [-1.5, 0.9, 0.5]);
+    builder.view("from-east", [-6.5, 1.2, 0.7], [-1, 0.9, 0.5]);
+  },
+};
+
+export const SEEN_SCENES: Scene[] = [invisible, burning, glowing, inside, leads, riding, dressedAnimals, pets, signs, banners, enchanted, enchantedItems, sleepers, bodies, snowline, farTextures, shields];
