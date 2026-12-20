@@ -65,6 +65,9 @@ function entityLook (registry, entity) {
     const value = entity.metadata[index]
     if (value === undefined) continue
     if (LOOK_KEYS.has(keys[index])) meta[keys[index]] = value
+    // (the swirls of the effects it is under, since 1.20.5: [{ kind, data }]; whether they are faint, from a beacon)
+    if (keys[index] === 'effect_particles' && Array.isArray(value)) meta.effect_particles = value.map((particle) => ({ kind: typeof particle?.type === 'string' ? particle.type.replace(/^minecraft:/, '') : registry.particles?.[particle?.type]?.name, data: particle?.data }))
+    if (keys[index] === 'effect_ambience') meta.effect_ambience = !!value
     if (keys[index] === 'item' && (entity.name === 'item_frame' || entity.name === 'glow_item_frame')) {
       const id = value && typeof value === 'object' && value.itemCount !== 0 && value.present !== false ? (value.itemId ?? value.blockId) : undefined
       frameItem = id === undefined || id < 0 ? null : (registry.items[id]?.name ?? null)
@@ -90,6 +93,61 @@ function swingPace (bot, entity) {
   const haste = [amplifier('haste'), amplifier('conduit_power')].filter((value) => value !== undefined)
   const fatigue = amplifier('mining_fatigue')
   return { ...(haste.length > 0 ? { swingHaste: Math.max(...haste) } : {}), ...(fatigue !== undefined ? { swingFatigue: fatigue } : {}) }
+}
+
+/**
+ * Keep the world's ticking state on the bot as the server sends it ({ rate, frozen }), from the start: the server
+ * sends it when one joins, which may be before a viewer is listening. Call with no packet as soon as the bot is
+ * made; WorldView.listenToBot tells the viewer what it has.
+ */
+function rememberTicking (bot, packet) {
+  if (packet) {
+    bot.viewerTicking = { rate: packet.tick_rate ?? packet.tickRate ?? 20, frozen: !!(packet.is_frozen ?? packet.isFrozen) }
+    return
+  }
+  if (bot.viewerTickingWatched || !bot._client) return
+  bot.viewerTickingWatched = true
+  bot._client.on('set_ticking_state', (state) => rememberTicking(bot, state))
+}
+
+// The explosions of a firework rocket in flight, from the item its metadata carries (the fireworks component):
+// [{ shape, colors, fadeColors, hasTrail, hasTwinkle }]
+function rocketExplosions (bot, e) {
+  const index = bot.registry?.entitiesByName?.firework_rocket?.metadataKeys?.indexOf('fireworks_item') ?? -1
+  const item = index >= 0 ? e.metadata?.[index] : undefined
+  const fireworks = (Array.isArray(item?.components) ? item.components : []).find((component) => component.type === 'fireworks')?.data
+  return Array.isArray(fireworks?.explosions) ? fireworks.explosions : []
+}
+
+// Which of mineflayer's equipment slots (0 the main hand, 1 the other, 2 the feet to 5 the head) each event of
+// an item broken is for (LivingEntity.handleEntityEvent 47 to 52)
+const BROKEN_SLOTS = { 47: 0, 48: 1, 49: 5, 50: 4, 51: 3, 52: 2 }
+
+// An entity's look as the game has it: { yaw, pitch } in degrees (mineflayer keeps pi less the yaw, and the
+// pitch the other way, in radians)
+function gameLook (e) {
+  return { yaw: (Math.PI - (e.yaw ?? 0)) * 180 / Math.PI, pitch: -(e.pitch ?? 0) * 180 / Math.PI }
+}
+
+const itemName = (slot) => slot ? (typeof slot === 'string' ? slot : slot.name) : null
+
+// A world_particles packet as ParticleEngine.serverParticles takes it, in the packet's layout since 1.20.5
+// ({ particle: { type, data } }) or before it ({ particleId, data })
+function serverParticle (bot, packet) {
+  const kind = typeof packet.particle?.type === 'string' ? packet.particle.type : bot.registry?.particles?.[packet.particle?.type ?? packet.particleId]?.name
+  return {
+    kind: typeof kind === 'string' ? kind.replace(/^minecraft:/, '') : undefined,
+    x: packet.x,
+    y: packet.y,
+    z: packet.z,
+    offset: [packet.offsetX ?? 0, packet.offsetY ?? 0, packet.offsetZ ?? 0],
+    speed: packet.velocityOffset ?? packet.particleData ?? 0,
+    count: packet.amount ?? packet.particles ?? 0,
+    longDistance: !!packet.longDistance,
+    alwaysShow: !!packet.alwaysShow,
+    // (an item's bits: the item by name)
+    data: kind === 'item' || kind === 'minecraft:item' ? { item: bot.registry?.items?.[(packet.particle?.data ?? packet.data)?.itemId]?.name } : packet.particle?.data ?? packet.data
+  }
 }
 
 // DyeColor, by number
@@ -442,6 +500,25 @@ class WorldView extends EventEmitter {
         // the first alone)
         animation: ({ entityId, animation }) => {
           if ((animation === 0 || animation === 3) && bot.entities[entityId] && !hidden(bot.entities[entityId])) send({ id: entityId, swing: animation === 0 ? 'main' : 'off', ...swingPace(bot, bot.entities[entityId]) })
+          // (4 and 5: a critical hit, and a magic one, struck on it)
+          if ((animation === 4 || animation === 5) && bot.entities[entityId]) worldView.emitter.emit('entityEvent', { id: entityId, name: bot.entities[entityId].name, event: animation === 4 ? 'crit' : 'magic_crit' })
+        },
+        // what happens to an entity that throws particles out (its handleEntityEvent): a death, a totem, love, taming,
+        // a villager's mood (viewer/lib/particles.js entityEvent)
+        entity_status: ({ entityId, entityStatus }) => {
+          const e = bot.entities[entityId]
+          if (!e) return
+          if ([6, 7, 12, 13, 14, 18, 35, 42, 60].includes(entityStatus)) worldView.emitter.emit('entityEvent', { id: entityId, name: e.name, event: entityStatus })
+          // (something it has on or holds broken, 47 to 52 by slot: its bits, out from its eyes along its look)
+          const slot = BROKEN_SLOTS[entityStatus]
+          if (slot !== undefined) {
+            const item = itemName(e.equipment?.[slot])
+            if (item) worldView.emitter.emit('entityEvent', { id: entityId, name: e.name, event: 'break', item, ...gameLook(e) })
+          }
+          // (a snowball or an egg that hits: its bits)
+          if (entityStatus === 3 && /^(snowball|egg|blue_egg|brown_egg)$/.test(e.name)) worldView.emitter.emit('entityEvent', { id: entityId, name: e.name, event: 'burst' })
+          // (a rocket going off: its explosions, as its item's fireworks component has them)
+          if (entityStatus === 17 && e.name === 'firework_rocket') worldView.emitter.emit('entityEvent', { id: entityId, name: e.name, event: 'firework', explosions: rocketExplosions(bot, e) })
         },
         // Something a block does (a chest opened, a bell rung): which and how is the client's to know
         // (viewer/lib/blockAnimations.js)
@@ -468,6 +545,19 @@ class WorldView extends EventEmitter {
           const riding = e ? isRiding(bot, e) : false
           send({ id: entityId, leashHolder: vehicleId === -1 ? null : vehicleId, riding, vehicle: riding ? e.vehicle.id : null })
         },
+        // particles the server sends (ClientboundLevelParticlesPacket): of a kind by name, with what it carries
+        // (a block state, a colour), spread as the client spreads them (viewer/lib/particles.js)
+        world_particles: (packet) => worldView.emitter.emit('particle', serverParticle(bot, packet)),
+        // a block broken (LevelEvent.PARTICLES_DESTROY_BLOCK, 2001: its state as the event's data), which the
+        // viewer breaks into bits
+        world_event: ({ effectId, location, data }) => {
+          if (effectId === 2001) worldView.emitter.emit('blockBreak', { pos: { x: location.x, y: location.y, z: location.z }, stateId: data })
+        },
+        // how fast the world ticks, or that it is frozen (/tick: ClientboundTickingStatePacket); what particles go by
+        set_ticking_state: (packet) => {
+          rememberTicking(bot, packet)
+          worldView.emitter.emit('tickingState', bot.viewerTicking)
+        },
         login: (packet) => worldView.seedFrom(bot, packet),
         respawn: (packet) => worldView.seedFrom(bot, packet)
       }
@@ -479,6 +569,7 @@ class WorldView extends EventEmitter {
     const seed = hashedSeedOf(this.options.biomeSeed ?? bot.viewerBiomeSeed)
     if (seed !== undefined) this.emitter.emit('biomeSeed', { hashedSeed: String(seed) })
     if (typeof bot.viewerSeaLevel === 'number') this.emitter.emit('seaLevel', { seaLevel: bot.viewerSeaLevel })
+    if (bot.viewerTicking) this.emitter.emit('tickingState', bot.viewerTicking)
 
     for (const id in bot.entities) {
       const e = bot.entities[id]
@@ -524,6 +615,26 @@ class WorldView extends EventEmitter {
     if (!this.lightWorld) return null
     try {
       return this.lightWorld.precipitationAt(x, z)
+    } catch (err) {
+      return null
+    }
+  }
+
+  // What fills a block (World.fluidAt): false for nothing; null when unknown
+  fluidAt (x, y, z) {
+    if (!this.lightWorld) return null
+    try {
+      return this.lightWorld.fluidAt(x, y, z) ?? false
+    } catch (err) {
+      return null
+    }
+  }
+
+  // A block's collision boxes (World.shapesAt); null when unknown
+  shapesAt (x, y, z) {
+    if (!this.lightWorld) return null
+    try {
+      return this.lightWorld.shapesAt(Math.floor(x), Math.floor(y), Math.floor(z))
     } catch (err) {
       return null
     }
@@ -695,4 +806,4 @@ class WorldView extends EventEmitter {
   }
 }
 
-module.exports = { shownItem, droppedItem, entityLook, bedFacing, swingPace, entityNameTag, defaultSkin, WorldView, lightSections }
+module.exports = { shownItem, droppedItem, entityLook, bedFacing, swingPace, serverParticle, rememberTicking, entityNameTag, defaultSkin, WorldView, lightSections }

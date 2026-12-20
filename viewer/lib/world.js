@@ -447,6 +447,14 @@ class World {
     return column.getBlockLight(loc) * 16 + sky
   }
 
+  // A block's collision boxes, [[x0, y0, z0, x1, y1, z1], ...] within it (none for nothing to bump into), or null
+  // where the world is not known
+  shapesAt (x, y, z) {
+    if (!this.columnAt(x, z)) return null
+    const block = this.getBlock(new Vec3(x, y, z))
+    return block?.shapes ?? []
+  }
+
   getBlock (pos) {
     const key = columnKey(Math.floor(pos.x / 16) * 16, Math.floor(pos.z / 16) * 16)
 

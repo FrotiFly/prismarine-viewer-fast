@@ -265,6 +265,7 @@ class WorldRenderer {
       const worker = new Worker(src, { resourceLimits: { maxYoungGenerationSizeMb: 16 } })
       worker.onmessage = ({ data }) => {
         if (data.type === 'answer') return this.asked.hear(data)
+        if (data.type === 'ambient') return this.onAmbient?.(data.spawns)
         if (data.type === 'geometry') this.setOpenSides(data.key, data.open)
         if (data.type === 'geometry' && this.verticesPerUpdate !== Infinity && data.geometry) {
           // held back and put in the scene a bounded amount per update(), newest per section, so that
@@ -406,6 +407,12 @@ class WorldRenderer {
       const shown = (x < x1 ? 1 : 0) | (y < y1 ? 2 : 0) | (z < z1 ? 4 : 0) | 8 | (x > x0 ? 16 : 0) | (y > y0 ? 32 : 0) | (z > z0 ? 64 : 0)
       showWays(mesh.geometry, shown)
     }
+  }
+
+  // Ask for the particles blocks give off around a place over `ticks` ticks (ambient.js): onAmbient(spawns)
+  // hears them
+  askAmbient (at, ticks) {
+    this.workers[0]?.postMessage({ type: 'ambient', x: at.x, y: at.y, z: at.z, ticks })
   }
 
   // A section is back from its worker; not if it has been asked for again since

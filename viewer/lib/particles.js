@@ -1,0 +1,1919 @@
+// Particles as the game draws them (net.minecraft.client.particle): each a quad turned to face the camera,
+// lit by the light where it is, that moves, falls and bumps into blocks as Particle.tick has it, with the
+// pictures of the game's own sprite sets (the models file's `particleSprites`, from assets/minecraft/particles).
+// What is shown follows the game's Particles option (ClientLevel.addParticle): 'all', 'decreased' or 'minimal'.
+const THREE = require('three')
+
+// java.util.Random's kind of numbers, as a particle's own RandomSource gives them (the game seeds each
+// particle's from the clock: these are Math.random's)
+const random = {
+  nextFloat: () => Math.random(),
+  nextInt: (bound) => Math.floor(Math.random() * bound),
+  nextBoolean: () => Math.random() < 0.5,
+  nextGaussian () {
+    let u = 0
+    while (u === 0) u = Math.random()
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random())
+  }
+}
+
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
+
+// A sprite set (ParticleResources.MutableSpriteSet): pictures picked by age or at random
+class SpriteSet {
+  constructor (sprites) {
+    this.sprites = sprites
+  }
+
+  get (index, max) {
+    return this.sprites[Math.floor(index * (this.sprites.length - 1) / max)]
+  }
+
+  pick () {
+    return this.sprites[random.nextInt(this.sprites.length)]
+  }
+
+  first () {
+    return this.sprites[0]
+  }
+}
+
+// How far a particle with physics may go in a tick and still bump into blocks (Particle's
+// MAXIMUM_COLLISION_VELOCITY_SQUARED)
+const MOST_COLLIDING_SPEED_SQUARED = 100 * 100
+const EPSILON = 1e-7
+
+/**
+ * A particle (Particle and SingleQuadParticle). `speed`: the velocity it is given, [xa, ya, za], which the
+ * game's second constructor spreads at random and normalises; none for one that starts still.
+ */
+class Particle {
+  constructor (engine, x, y, z, speed) {
+    this.engine = engine
+    this.bb = [0, 0, 0, 0, 0, 0]
+    this.bbWidth = 0.6
+    this.bbHeight = 1.8
+    this.onGround = false
+    this.hasPhysics = true
+    this.stoppedByCollision = false
+    this.removed = false
+    this.age = 0
+    this.gravity = 0
+    this.friction = 0.98
+    this.speedUpWhenYMotionIsBlocked = false
+    this.xd = 0
+    this.yd = 0
+    this.zd = 0
+    this.setSize(0.2, 0.2)
+    this.setPos(x, y, z)
+    this.xo = x
+    this.yo = y
+    this.zo = z
+    this.lifetime = Math.floor(4 / (random.nextFloat() * 0.9 + 0.1))
+    if (speed) {
+      const [xa, ya, za] = speed
+      this.xd = xa + (random.nextFloat() * 2 - 1) * 0.4
+      this.yd = ya + (random.nextFloat() * 2 - 1) * 0.4
+      this.zd = za + (random.nextFloat() * 2 - 1) * 0.4
+      const pace = (random.nextFloat() + random.nextFloat() + 1) * 0.15
+      const length = Math.sqrt(this.xd * this.xd + this.yd * this.yd + this.zd * this.zd)
+      this.xd = this.xd / length * pace * 0.4
+      this.yd = this.yd / length * pace * 0.4 + 0.1
+      this.zd = this.zd / length * pace * 0.4
+    }
+    // SingleQuadParticle
+    this.quadSize = 0.1 * (random.nextFloat() * 0.5 + 0.5) * 2
+    this.rCol = 1
+    this.gCol = 1
+    this.bCol = 1
+    this.alpha = 1
+    this.roll = 0
+    this.oRoll = 0
+    this.sprite = null
+    this.layer = 'opaque'
+  }
+
+  setPower (power) {
+    this.xd *= power
+    this.yd = (this.yd - 0.1) * power + 0.1
+    this.zd *= power
+    return this
+  }
+
+  scale (scale) {
+    this.quadSize *= scale
+    this.setSize(0.2 * scale, 0.2 * scale)
+    return this
+  }
+
+  setColor (r, g, b) {
+    this.rCol = r
+    this.gCol = g
+    this.bCol = b
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) {
+      this.remove()
+      return
+    }
+    this.yd -= 0.04 * this.gravity
+    this.move(this.xd, this.yd, this.zd)
+    if (this.speedUpWhenYMotionIsBlocked && this.y === this.yo) {
+      this.xd *= 1.1
+      this.zd *= 1.1
+    }
+    this.xd *= this.friction
+    this.yd *= this.friction
+    this.zd *= this.friction
+    if (this.onGround) {
+      this.xd *= 0.7
+      this.zd *= 0.7
+    }
+  }
+
+  remove () {
+    this.removed = true
+  }
+
+  setSize (w, h) {
+    if (w === this.bbWidth && h === this.bbHeight) return
+    this.bbWidth = w
+    this.bbHeight = h
+    const bb = this.bb
+    const minX = (bb[0] + bb[3] - w) / 2
+    const minZ = (bb[2] + bb[5] - w) / 2
+    this.bb = [minX, bb[1], minZ, minX + w, bb[1] + h, minZ + w]
+  }
+
+  setPos (x, y, z) {
+    this.x = x
+    this.y = y
+    this.z = z
+    const w = this.bbWidth / 2
+    this.bb = [x - w, y, z - w, x + w, y + this.bbHeight, z + w]
+  }
+
+  move (xa, ya, za) {
+    if (this.stoppedByCollision) return
+    const [originalXa, originalYa, originalZa] = [xa, ya, za]
+    if (this.hasPhysics && (xa !== 0 || ya !== 0 || za !== 0) && xa * xa + ya * ya + za * za < MOST_COLLIDING_SPEED_SQUARED) {
+      [xa, ya, za] = collide(this.bb, [xa, ya, za], (x, y, z) => this.engine.shapesAt(x, y, z))
+    }
+    if (xa !== 0 || ya !== 0 || za !== 0) {
+      const bb = this.bb
+      this.bb = [bb[0] + xa, bb[1] + ya, bb[2] + za, bb[3] + xa, bb[4] + ya, bb[5] + za]
+      this.setLocationFromBoundingBox()
+    }
+    if (Math.abs(originalYa) >= 1e-5 && Math.abs(ya) < 1e-5) this.stoppedByCollision = true
+    this.onGround = originalYa !== ya && originalYa < 0
+    if (originalXa !== xa) this.xd = 0
+    if (originalZa !== za) this.zd = 0
+  }
+
+  setLocationFromBoundingBox () {
+    const bb = this.bb
+    this.x = (bb[0] + bb[3]) / 2
+    this.y = bb[1]
+    this.z = (bb[2] + bb[5]) / 2
+  }
+
+  // The light it is drawn in: [block, sky] levels (0..15, in sixteenths), as Particle.getLightCoords has it: the
+  // light where it is, or full sky light where the world is not known
+  lightAt (partial) {
+    return this.engine.levelsAt(this.x, this.y, this.z) ?? [0, 15]
+  }
+
+  quadSizeAt (partial) {
+    return this.quadSize
+  }
+
+  setSpriteFromAge (sprites) {
+    if (!this.removed) this.sprite = sprites.get(this.age, this.lifetime)
+  }
+}
+
+/**
+ * Where a box can go of `movement` among the blocks' collision boxes (Entity.collideBoundingBox for no entity:
+ * Shapes.collide along each axis in turn, up and down first, then the way it moves most of the two others).
+ * `shapesAt(x, y, z)`: a block's boxes, [[x0, y0, z0, x1, y1, z1], ...] within it, or null for none.
+ */
+function collide (bb, movement, shapesAt) {
+  const [xa, ya, za] = movement
+  const boxes = []
+  const low = [Math.min(bb[0], bb[0] + xa), Math.min(bb[1], bb[1] + ya), Math.min(bb[2], bb[2] + za)]
+  const high = [Math.max(bb[3], bb[3] + xa), Math.max(bb[4], bb[4] + ya), Math.max(bb[5], bb[5] + za)]
+  for (let x = Math.floor(low[0] - EPSILON) - 1; x <= Math.floor(high[0] + EPSILON) + 1; x++) {
+    for (let y = Math.floor(low[1] - EPSILON) - 1; y <= Math.floor(high[1] + EPSILON) + 1; y++) {
+      for (let z = Math.floor(low[2] - EPSILON) - 1; z <= Math.floor(high[2] + EPSILON) + 1; z++) {
+        for (const shape of shapesAt(x, y, z) ?? []) boxes.push([x + shape[0], y + shape[1], z + shape[2], x + shape[3], y + shape[4], z + shape[5]])
+      }
+    }
+  }
+  const box = bb.slice()
+  const result = [xa, ya, za]
+  // (Direction.axisStepOrder: y, then the larger of x and z)
+  const order = Math.abs(xa) < Math.abs(za) ? [1, 2, 0] : [1, 0, 2]
+  for (const axis of order) {
+    let delta = result[axis]
+    if (delta === 0) continue
+    const others = [0, 1, 2].filter((a) => a !== axis)
+    for (const other of boxes) {
+      if (!others.every((a) => other[a + 3] > box[a] + EPSILON && other[a] < box[a + 3] - EPSILON)) continue
+      if (delta > 0 && other[axis] >= box[axis + 3] - EPSILON) delta = Math.min(delta, other[axis] - box[axis + 3])
+      else if (delta < 0 && other[axis + 3] <= box[axis] + EPSILON) delta = Math.max(delta, other[axis + 3] - box[axis])
+    }
+    result[axis] = delta
+    box[axis] += delta
+    box[axis + 3] += delta
+  }
+  return result
+}
+
+// RisingParticle: drifts up a little way from where it is put, slowing
+class RisingParticle extends Particle {
+  constructor (engine, x, y, z, xd, yd, zd, sprite) {
+    super(engine, x, y, z, [xd, yd, zd])
+    this.sprite = sprite
+    this.friction = 0.96
+    this.xd = this.xd * 0.01 + xd
+    this.yd = this.yd * 0.01 + yd
+    this.zd = this.zd * 0.01 + zd
+    this.setPos(
+      this.x + (random.nextFloat() - random.nextFloat()) * 0.05,
+      this.y + (random.nextFloat() - random.nextFloat()) * 0.05,
+      this.z + (random.nextFloat() - random.nextFloat()) * 0.05)
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    this.lifetime = Math.floor(8 / (random.nextFloat() * 0.8 + 0.2)) + 4
+  }
+}
+
+// FlameParticle: goes where it is sent through anything, shrinks, and glows the more the older it is
+class FlameParticle extends RisingParticle {
+  move (xa, ya, za) {
+    const bb = this.bb
+    this.bb = [bb[0] + xa, bb[1] + ya, bb[2] + za, bb[3] + xa, bb[4] + ya, bb[5] + za]
+    this.setLocationFromBoundingBox()
+  }
+
+  quadSizeAt (partial) {
+    const s = (this.age + partial) / this.lifetime
+    return this.quadSize * (1 - s * s * 0.5)
+  }
+
+  // (LightCoordsUtil.addSmoothBlockEmission: block light added by the part of its life gone, whole sixteenths)
+  lightAt (partial) {
+    const [block, sky] = super.lightAt(partial)
+    const added = Math.floor(clamp((this.age + partial) / this.lifetime, 0, 1) * 240)
+    return [Math.min(block * 16 + added, 240) / 16, sky]
+  }
+}
+
+// BaseAshSmokeParticle: smoke and ash, darker at random, growing in at first, its picture by its age
+class AshSmokeParticle extends Particle {
+  constructor (engine, x, y, z, dir, xa, ya, za, scale, sprites, colorRandom, maxLifetime, gravity, hasPhysics) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.friction = 0.96
+    this.gravity = gravity
+    this.speedUpWhenYMotionIsBlocked = true
+    this.sprites = sprites
+    this.xd = this.xd * dir[0] + xa
+    this.yd = this.yd * dir[1] + ya
+    this.zd = this.zd * dir[2] + za
+    const col = random.nextFloat() * colorRandom
+    this.setColor(col, col, col)
+    this.quadSize *= 0.75 * scale
+    this.lifetime = Math.max(Math.floor(maxLifetime / (random.nextFloat() * 0.8 + 0.2) * scale), 1)
+    this.setSpriteFromAge(sprites)
+    this.hasPhysics = hasPhysics
+  }
+
+  quadSizeAt (partial) {
+    return this.quadSize * clamp((this.age + partial) / this.lifetime * 32, 0, 1)
+  }
+
+  tick () {
+    super.tick()
+    this.setSpriteFromAge(this.sprites)
+  }
+}
+
+// SuspendedParticle: a speck that hangs in the air (spores) or the water, through anything, an eighth lower
+class SuspendedParticle extends Particle {
+  constructor (engine, x, y, z, sprite, speed) {
+    super(engine, x, y - 0.125, z, speed)
+    this.sprite = sprite
+    this.setSize(0.01, 0.01)
+    this.quadSize *= random.nextFloat() * 0.6 + (speed ? 0.6 : 0.2)
+    this.lifetime = Math.floor(16 / (random.nextFloat() * 0.8 + 0.2))
+    this.hasPhysics = false
+    this.friction = 1
+    this.gravity = 0
+  }
+}
+
+// SmokeParticle (and LargeSmokeParticle at 2.5 times, WhiteSmokeParticle pale)
+const smoke = (scale, colour) => (engine, sprites, x, y, z, xa, ya, za) => {
+  const particle = new AshSmokeParticle(engine, x, y, z, [0.1, 0.1, 0.1], xa, ya, za, scale, sprites, 0.3, 8, -0.1, true)
+  if (colour) particle.setColor(...colour)
+  return particle
+}
+
+// LavaParticle: a spark that leaps, falls, shrinks and smokes, at full block light
+class LavaParticle extends Particle {
+  constructor (engine, x, y, z, sprite) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.sprite = sprite
+    this.gravity = 0.75
+    this.friction = 0.999
+    this.xd *= 0.8
+    this.yd *= 0.8
+    this.zd *= 0.8
+    this.yd = random.nextFloat() * 0.4 + 0.05
+    this.quadSize *= random.nextFloat() * 2 + 0.2
+    this.lifetime = Math.floor(16 / (random.nextFloat() * 0.8 + 0.2))
+  }
+
+  lightAt (partial) {
+    return [15, super.lightAt(partial)[1]]
+  }
+
+  quadSizeAt (partial) {
+    const s = (this.age + partial) / this.lifetime
+    return this.quadSize * (1 - s * s)
+  }
+
+  tick () {
+    super.tick()
+    if (!this.removed && random.nextFloat() > this.age / this.lifetime) this.engine.addParticle('smoke', this.x, this.y, this.z, this.xd, this.yd, this.zd)
+  }
+}
+
+// CritParticle: a spark struck off, greying to red as it goes
+class CritParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprite) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.sprite = sprite
+    this.friction = 0.7
+    this.gravity = 0.5
+    this.xd = this.xd * 0.1 + xa * 0.4
+    this.yd = this.yd * 0.1 + ya * 0.4
+    this.zd = this.zd * 0.1 + za * 0.4
+    const col = random.nextFloat() * 0.3 + 0.6
+    this.setColor(col, col, col)
+    this.quadSize *= 0.75
+    this.lifetime = Math.max(Math.floor(6 / (random.nextFloat() * 0.8 + 0.6)), 1)
+    this.hasPhysics = false
+    this.tick()
+  }
+
+  quadSizeAt (partial) {
+    return this.quadSize * clamp((this.age + partial) / this.lifetime * 32, 0, 1)
+  }
+
+  tick () {
+    super.tick()
+    this.gCol *= 0.96
+    this.bCol *= 0.9
+  }
+}
+
+// HeartParticle: rises and slows, growing in
+class HeartParticle extends Particle {
+  constructor (engine, x, y, z, sprite) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.sprite = sprite
+    this.speedUpWhenYMotionIsBlocked = true
+    this.friction = 0.86
+    this.xd *= 0.01
+    this.yd = this.yd * 0.01 + 0.1
+    this.zd *= 0.01
+    this.quadSize *= 1.5
+    this.lifetime = 16
+    this.hasPhysics = false
+  }
+
+  quadSizeAt (partial) {
+    return this.quadSize * clamp((this.age + partial) / this.lifetime * 32, 0, 1)
+  }
+}
+
+// SuspendedTownParticle: a mote that drifts, slowing, through anything (happy villagers, mycelium, composting)
+class SuspendedTownParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprite) {
+    super(engine, x, y, z, [xa, ya, za])
+    this.sprite = sprite
+    const br = random.nextFloat() * 0.1 + 0.2
+    this.setColor(br, br, br)
+    this.setSize(0.02, 0.02)
+    this.quadSize *= random.nextFloat() * 0.6 + 0.5
+    this.xd *= 0.02
+    this.yd *= 0.02
+    this.zd *= 0.02
+    this.lifetime = Math.floor(20 / (random.nextFloat() * 0.8 + 0.2))
+  }
+
+  move (xa, ya, za) {
+    const bb = this.bb
+    this.bb = [bb[0] + xa, bb[1] + ya, bb[2] + za, bb[3] + xa, bb[4] + ya, bb[5] + za]
+    this.setLocationFromBoundingBox()
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.lifetime-- <= 0) {
+      this.remove()
+      return
+    }
+    this.move(this.xd, this.yd, this.zd)
+    this.xd *= 0.99
+    this.yd *= 0.99
+    this.zd *= 0.99
+  }
+}
+
+// ExplodeParticle: a puff (poof) that rises and slows, its picture by its age
+class ExplodeParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprites) {
+    super(engine, x, y, z)
+    this.sprites = sprites
+    this.gravity = -0.1
+    this.friction = 0.9
+    this.xd = xa + (random.nextFloat() * 2 - 1) * 0.05
+    this.yd = ya + (random.nextFloat() * 2 - 1) * 0.05
+    this.zd = za + (random.nextFloat() * 2 - 1) * 0.05
+    const col = random.nextFloat() * 0.3 + 0.7
+    this.setColor(col, col, col)
+    this.quadSize = 0.1 * (random.nextFloat() * random.nextFloat() * 6 + 1)
+    this.lifetime = Math.floor(16 / (random.nextFloat() * 0.8 + 0.2)) + 2
+    this.setSpriteFromAge(sprites)
+  }
+
+  tick () {
+    super.tick()
+    this.setSpriteFromAge(this.sprites)
+  }
+}
+
+// HugeExplosionParticle: a flash of fire, fully lit, that stays where it is; smaller the later in its seed's life
+class HugeExplosionParticle extends Particle {
+  constructor (engine, x, y, z, size, sprites) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.sprites = sprites
+    this.lifetime = 6 + random.nextInt(4)
+    const col = random.nextFloat() * 0.6 + 0.4
+    this.setColor(col, col, col)
+    this.quadSize = 2 * (1 - size * 0.5)
+    this.setSpriteFromAge(sprites)
+  }
+
+  lightAt () {
+    return [15, 15]
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) this.remove()
+    else this.setSpriteFromAge(this.sprites)
+  }
+}
+
+// HugeExplosionSeedParticle: not drawn, it scatters six explosions a tick for eight ticks
+class HugeExplosionSeedParticle extends Particle {
+  constructor (engine, x, y, z) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.lifetime = 8
+  }
+
+  tick () {
+    for (let i = 0; i < 6; i++) {
+      this.engine.addParticle('explosion',
+        this.x + (Math.random() - Math.random()) * 4, this.y + (Math.random() - Math.random()) * 4, this.z + (Math.random() - Math.random()) * 4,
+        this.age / this.lifetime, 0, 0)
+    }
+    if (++this.age === this.lifetime) this.remove()
+  }
+}
+
+// PlayerCloudParticle: a translucent cloud that rises and grows in (a player's or a mob's poof, a sneeze)
+class PlayerCloudParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprites) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.sprites = sprites
+    this.layer = 'translucent'
+    this.friction = 0.96
+    this.xd = this.xd * 0.1 + xa
+    this.yd = this.yd * 0.1 + ya
+    this.zd = this.zd * 0.1 + za
+    const col = 1 - random.nextFloat() * 0.3
+    this.setColor(col, col, col)
+    this.quadSize *= 1.875
+    this.lifetime = Math.floor(Math.max(Math.floor(8 / (random.nextFloat() * 0.8 + 0.3)) * 2.5, 1))
+    this.hasPhysics = false
+    this.setSpriteFromAge(sprites)
+  }
+
+  quadSizeAt (partial) {
+    return this.quadSize * clamp((this.age + partial) / this.lifetime * 32, 0, 1)
+  }
+
+  tick () {
+    super.tick()
+    if (!this.removed) this.setSpriteFromAge(this.sprites)
+  }
+}
+
+// NoteParticle: a note that rises, its colour by its pitch (0..1 of the 24 notes)
+class NoteParticle extends Particle {
+  constructor (engine, x, y, z, color, sprite) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.sprite = sprite
+    this.friction = 0.66
+    this.speedUpWhenYMotionIsBlocked = true
+    this.xd *= 0.01
+    this.yd = this.yd * 0.01 + 0.2
+    this.zd *= 0.01
+    const channel = (shift) => Math.max(0, Math.sin((color + shift) * Math.PI * 2) * 0.65 + 0.35)
+    this.setColor(channel(0), channel(1 / 3), channel(2 / 3))
+    this.quadSize *= 1.5
+    this.lifetime = 6
+  }
+
+  quadSizeAt (partial) {
+    return this.quadSize * clamp((this.age + partial) / this.lifetime * 32, 0, 1)
+  }
+}
+
+// PortalParticle: drawn in towards where it was sent from, growing and brightening
+class PortalParticle extends Particle {
+  constructor (engine, x, y, z, xd, yd, zd, sprite) {
+    super(engine, x, y, z)
+    this.sprite = sprite
+    this.xd = xd
+    this.yd = yd
+    this.zd = zd
+    this.start = [x, y, z]
+    this.quadSize = 0.1 * (random.nextFloat() * 0.2 + 0.5)
+    const br = random.nextFloat() * 0.6 + 0.4
+    this.setColor(br * 0.9, br * 0.3, br)
+    this.lifetime = Math.floor(random.nextFloat() * 10) + 40
+  }
+
+  quadSizeAt (partial) {
+    let s = 1 - (this.age + partial) / this.lifetime
+    s *= s
+    return this.quadSize * (1 - s)
+  }
+
+  lightAt (partial) {
+    const [block, sky] = super.lightAt(partial)
+    const brightness = Math.pow(this.age / this.lifetime, 4)
+    return [Math.min(block * 16 + Math.floor(clamp(brightness, 0, 1) * 240), 240) / 16, sky]
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) {
+      this.remove()
+      return
+    }
+    const a = this.age / this.lifetime
+    const pos = 1 - (-a + a * a * 2)
+    this.x = this.start[0] + this.xd * pos
+    this.y = this.start[1] + this.yd * pos + (1 - a)
+    this.z = this.start[2] + this.zd * pos
+  }
+}
+
+// SpellParticle: a swirl of an effect, translucent, that rises and fades in to its alpha
+class SpellParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprites) {
+    super(engine, x, y, z, [0.5 - Math.random(), ya, 0.5 - Math.random()])
+    this.sprites = sprites
+    this.layer = 'translucent'
+    this.friction = 0.96
+    this.gravity = -0.1
+    this.speedUpWhenYMotionIsBlocked = true
+    this.yd *= 0.2
+    if (xa === 0 && za === 0) {
+      this.xd *= 0.1
+      this.zd *= 0.1
+    }
+    this.quadSize *= 0.75
+    this.lifetime = Math.floor(8 / (random.nextFloat() * 0.8 + 0.2))
+    this.hasPhysics = false
+    this.originalAlpha = 1
+    this.setSpriteFromAge(sprites)
+  }
+
+  setAlpha (alpha) {
+    this.alpha = alpha
+    this.originalAlpha = alpha
+  }
+
+  tick () {
+    super.tick()
+    this.setSpriteFromAge(this.sprites)
+    this.alpha += (this.originalAlpha - this.alpha) * 0.05
+  }
+}
+
+// WaterDropParticle (rain): a drop that bounces off the ground and is gone into what is under it
+class WaterDropParticle extends Particle {
+  constructor (engine, x, y, z, sprite) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.sprite = sprite
+    this.xd *= 0.3
+    this.yd = random.nextFloat() * 0.2 + 0.1
+    this.zd *= 0.3
+    this.setSize(0.01, 0.01)
+    this.gravity = 0.06
+    this.lifetime = Math.floor(8 / (random.nextFloat() * 0.8 + 0.2))
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.lifetime-- <= 0) {
+      this.remove()
+      return
+    }
+    this.yd -= this.gravity
+    this.move(this.xd, this.yd, this.zd)
+    this.xd *= 0.98
+    this.yd *= 0.98
+    this.zd *= 0.98
+    if (this.onGround) {
+      if (random.nextFloat() < 0.5) this.remove()
+      this.xd *= 0.7
+      this.zd *= 0.7
+    }
+    // (into the top of the block it is in, or of what fills it)
+    const [bx, by, bz] = [Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)]
+    const inX = this.x - bx
+    const inZ = this.z - bz
+    let top = 0
+    for (const box of this.engine.shapesAt(bx, by, bz) ?? []) if (inX >= box[0] && inX <= box[3] && inZ >= box[2] && inZ <= box[5]) top = Math.max(top, box[4])
+    const fluid = this.engine.fluidAt(bx, by, bz)
+    if (fluid) top = Math.max(top, fluid.level)
+    if (top > 0 && this.y < by + top) this.remove()
+  }
+}
+
+// SplashParticle: a water drop flung sideways where it was sent so
+class SplashParticle extends WaterDropParticle {
+  constructor (engine, x, y, z, xa, ya, za, sprite) {
+    super(engine, x, y, z, sprite)
+    this.gravity = 0.04
+    if (ya === 0 && (xa !== 0 || za !== 0)) {
+      this.xd = xa
+      this.yd = 0.1
+      this.zd = za
+    }
+  }
+}
+
+// BubbleParticle: rises in water and is gone out of it
+class BubbleParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprite) {
+    super(engine, x, y, z)
+    this.sprite = sprite
+    this.setSize(0.02, 0.02)
+    this.quadSize *= random.nextFloat() * 0.6 + 0.2
+    this.xd = xa * 0.2 + (random.nextFloat() * 2 - 1) * 0.02
+    this.yd = ya * 0.2 + (random.nextFloat() * 2 - 1) * 0.02
+    this.zd = za * 0.2 + (random.nextFloat() * 2 - 1) * 0.02
+    this.lifetime = Math.floor(8 / (random.nextFloat() * 0.8 + 0.2))
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.lifetime-- <= 0) {
+      this.remove()
+      return
+    }
+    this.yd += 0.002
+    this.move(this.xd, this.yd, this.zd)
+    this.xd *= 0.85
+    this.yd *= 0.85
+    this.zd *= 0.85
+    // (a block not known yet keeps it)
+    const fluid = this.engine.fluidAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))
+    if (fluid !== null && fluid?.kind !== 'water') this.remove()
+  }
+}
+
+// CampfireSmokeParticle: a column of smoke that drifts up and fades over its last three seconds
+class CampfireSmokeParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, signal, sprite) {
+    super(engine, x, y, z)
+    this.sprite = sprite
+    this.layer = 'translucent'
+    this.scale(3)
+    this.setSize(0.25, 0.25)
+    this.lifetime = random.nextInt(50) + (signal ? 280 : 80)
+    this.gravity = 3e-6
+    this.xd = xa
+    this.yd = ya + random.nextFloat() / 500
+    this.zd = za
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ < this.lifetime && !(this.alpha <= 0)) {
+      this.xd += random.nextFloat() / 5000 * (random.nextBoolean() ? 1 : -1)
+      this.zd += random.nextFloat() / 5000 * (random.nextBoolean() ? 1 : -1)
+      this.yd -= this.gravity
+      this.move(this.xd, this.yd, this.zd)
+      if (this.age >= this.lifetime - 60 && this.alpha > 0.01) this.alpha -= 0.015
+    } else {
+      this.remove()
+    }
+  }
+}
+
+// DustParticleBase and DustParticle: a mote of a colour (redstone's), a little varied, growing in
+class DustParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, color, scale, sprites) {
+    super(engine, x, y, z, [xa, ya, za])
+    this.sprites = sprites
+    this.friction = 0.96
+    this.speedUpWhenYMotionIsBlocked = true
+    this.xd *= 0.1
+    this.yd *= 0.1
+    this.zd *= 0.1
+    this.quadSize *= 0.75 * scale
+    this.lifetime = Math.floor(Math.max(Math.floor(8 / (Math.random() * 0.8 + 0.2)) * scale, 1))
+    this.setSpriteFromAge(sprites)
+    const base = random.nextFloat() * 0.4 + 0.6
+    const vary = (value) => (random.nextFloat() * 0.2 + 0.8) * value * base
+    this.setColor(vary(color[0]), vary(color[1]), vary(color[2]))
+  }
+
+  quadSizeAt (partial) {
+    return this.quadSize * clamp((this.age + partial) / this.lifetime * 32, 0, 1)
+  }
+
+  tick () {
+    super.tick()
+    this.setSpriteFromAge(this.sprites)
+  }
+}
+
+// SimpleAnimatedParticle: a fully lit, translucent spark, its picture by its age, fading out over the second half
+// of its life (to a colour, where it has one)
+class SimpleAnimatedParticle extends Particle {
+  constructor (engine, x, y, z, sprites, gravity) {
+    super(engine, x, y, z)
+    this.sprites = sprites
+    this.layer = 'translucent'
+    this.friction = 0.91
+    this.gravity = gravity
+    this.fade = null
+  }
+
+  lightAt () {
+    return [15, 15]
+  }
+
+  tick () {
+    super.tick()
+    this.setSpriteFromAge(this.sprites)
+    if (this.age > Math.floor(this.lifetime / 2)) {
+      this.alpha = 1 - (this.age - Math.floor(this.lifetime / 2)) / this.lifetime
+      if (this.fade) {
+        this.rCol += (this.fade[0] - this.rCol) * 0.2
+        this.gCol += (this.fade[1] - this.gCol) * 0.2
+        this.bCol += (this.fade[2] - this.bCol) * 0.2
+      }
+    }
+  }
+}
+
+// EndRodParticle: drifts through anything, fading to pale
+class EndRodParticle extends SimpleAnimatedParticle {
+  constructor (engine, x, y, z, xa, ya, za, sprites) {
+    super(engine, x, y, z, sprites, 0.0125)
+    this.xd = xa
+    this.yd = ya
+    this.zd = za
+    this.quadSize *= 0.75
+    this.lifetime = 60 + random.nextInt(12)
+    this.fade = [0xf2 / 255, 0xde / 255, 0xc9 / 255]
+    this.setSpriteFromAge(sprites)
+  }
+
+  move (xa, ya, za) {
+    const bb = this.bb
+    this.bb = [bb[0] + xa, bb[1] + ya, bb[2] + za, bb[3] + xa, bb[4] + ya, bb[5] + za]
+    this.setLocationFromBoundingBox()
+  }
+}
+
+// FireworkParticles.SparkParticle: a firework's spark, in a colour of its explosion, fading to another; one with a
+// trail leaves sparks behind for half its life, one that twinkles flickers for its last two thirds
+class FireworkSpark extends SimpleAnimatedParticle {
+  constructor (engine, x, y, z, xa, ya, za, sprites) {
+    super(engine, x, y, z, sprites, 0.1)
+    this.xd = xa
+    this.yd = ya
+    this.zd = za
+    this.quadSize *= 0.75
+    this.lifetime = 48 + random.nextInt(12)
+    this.alpha = 0.99
+    this.trail = false
+    this.twinkle = false
+    this.setSpriteFromAge(sprites)
+  }
+
+  // (FireworkParticles.SparkParticle.extract: a twinkling spark is not drawn every other third of a tick's count)
+  get hidden () {
+    return this.twinkle && this.age >= Math.floor(this.lifetime / 3) && Math.floor((this.age + this.lifetime) / 3) % 2 !== 0
+  }
+
+  tick () {
+    super.tick()
+    if (this.trail && this.age < Math.floor(this.lifetime / 2) && (this.age + this.lifetime) % 2 === 0) {
+      const spark = new FireworkSpark(this.engine, this.x, this.y, this.z, 0, 0, 0, this.sprites)
+      spark.alpha = 0.99
+      spark.setColor(this.rCol, this.gCol, this.bCol)
+      spark.age = Math.floor(spark.lifetime / 2)
+      spark.fade = this.fade
+      spark.twinkle = this.twinkle
+      this.engine.add(spark)
+    }
+  }
+}
+
+// FireworkParticles.OverlayParticle: the flash of an explosion, swelling and fading over four ticks
+class FireworkFlash extends Particle {
+  constructor (engine, x, y, z, sprite) {
+    super(engine, x, y, z)
+    this.sprite = sprite
+    this.layer = 'translucent'
+    this.lifetime = 4
+  }
+
+  quadSizeAt (partial) {
+    // (and its alpha, which the game sets as it draws it)
+    this.alpha = 0.6 - (this.age + partial - 1) * 0.25 * 0.5
+    return 7.1 * Math.sin((this.age + partial - 1) * 0.25 * Math.PI)
+  }
+}
+
+// The shapes of a star and a creeper's face, from the middle out (FireworkParticles.Starter)
+const STAR = [[0, 1], [0.3455, 0.309], [0.9511, 0.309], [0.3795918367346939, -0.12653061224489795], [0.6122448979591837, -0.8040816326530612], [0, -0.35918367346938773]]
+const CREEPER = [[0, 0.2], [0.2, 0.2], [0.2, 0.6], [0.6, 0.6], [0.6, 0.2], [0.2, 0.2], [0.2, 0], [0.4, 0], [0.4, -0.6], [0.2, -0.6], [0.2, -0.4], [0, -0.4]]
+// DyeColor.BLACK's firework colour, for an explosion of none
+const FIREWORK_BLACK = 0x1e1b1b
+
+// FireworkParticles.Starter: not drawn, it sets off a rocket's explosions one every other tick, each in its shape
+// with a flash in its first colour. `explosions`: [{ shape, colors, fadeColors, hasTrail, hasTwinkle }]
+class FireworkStarter extends Particle {
+  constructor (engine, x, y, z, xd, yd, zd, explosions) {
+    super(engine, x, y, z)
+    this.xd = xd
+    this.yd = yd
+    this.zd = zd
+    this.explosions = explosions
+    this.life = 0
+    this.lifetime = explosions.length * 2 - 1 + (explosions.some((explosion) => explosion.hasTwinkle) ? 15 : 0)
+  }
+
+  spark (xa, ya, za, explosion) {
+    const spark = this.engine.create('firework', this.x, this.y, this.z, xa, ya, za)
+    if (!spark) return
+    const colors = explosion.colors?.length > 0 ? explosion.colors : [FIREWORK_BLACK]
+    const [r, g, b] = rgba(colors[random.nextInt(colors.length)])
+    spark.setColor(r, g, b)
+    spark.trail = !!explosion.hasTrail
+    spark.twinkle = !!explosion.hasTwinkle
+    if (explosion.fadeColors?.length > 0) spark.fade = rgba(explosion.fadeColors[random.nextInt(explosion.fadeColors.length)]).slice(0, 3)
+  }
+
+  ball (speed, steps, explosion) {
+    for (let yStep = -steps; yStep <= steps; yStep++) {
+      for (let xStep = -steps; xStep <= steps; xStep++) {
+        for (let zStep = -steps; zStep <= steps; zStep++) {
+          const xa = xStep + (Math.random() - Math.random()) * 0.5
+          const ya = yStep + (Math.random() - Math.random()) * 0.5
+          const za = zStep + (Math.random() - Math.random()) * 0.5
+          const length = Math.sqrt(xa * xa + ya * ya + za * za) / speed + random.nextGaussian() * 0.05
+          this.spark(xa / length, ya / length, za / length, explosion)
+          if (yStep !== -steps && yStep !== steps && xStep !== -steps && xStep !== steps) zStep += steps * 2 - 1
+        }
+      }
+    }
+  }
+
+  shape (speed, coords, explosion, flat) {
+    const [sx, sy] = coords[0]
+    this.spark(sx * speed, sy * speed, 0, explosion)
+    const baseAngle = random.nextFloat() * Math.PI
+    const angleMod = flat ? 0.034 : 0.34
+    for (let angleStep = 0; angleStep < 3; angleStep++) {
+      const angle = baseAngle + angleStep * Math.PI * angleMod
+      let [ox, oy] = [sx, sy]
+      for (let c = 1; c < coords.length; c++) {
+        const [tx, ty] = coords[c]
+        for (let subStep = 0.25; subStep <= 1; subStep += 0.25) {
+          let xa = (ox + (tx - ox) * subStep) * speed
+          const ya = (oy + (ty - oy) * subStep) * speed
+          const za = xa * Math.sin(angle)
+          xa *= Math.cos(angle)
+          for (const flip of [-1, 1]) this.spark(xa * flip, ya, za * flip, explosion)
+        }
+        ox = tx
+        oy = ty
+      }
+    }
+  }
+
+  burst (explosion) {
+    const baseX = random.nextGaussian() * 0.05
+    const baseZ = random.nextGaussian() * 0.05
+    for (let i = 0; i < 70; i++) {
+      this.spark(this.xd * 0.5 + random.nextGaussian() * 0.15 + baseX, this.yd * 0.5 + Math.random() * 0.5, this.zd * 0.5 + random.nextGaussian() * 0.15 + baseZ, explosion)
+    }
+  }
+
+  tick () {
+    if (this.life % 2 === 0 && this.life / 2 < this.explosions.length) {
+      const explosion = this.explosions[this.life / 2]
+      const shape = explosion.shape
+      if (shape === 'small_ball' || shape === 0) this.ball(0.25, 2, explosion)
+      else if (shape === 'large_ball' || shape === 1) this.ball(0.5, 4, explosion)
+      else if (shape === 'star' || shape === 2) this.shape(0.5, STAR, explosion, false)
+      else if (shape === 'creeper' || shape === 3) this.shape(0.5, CREEPER, explosion, true)
+      else this.burst(explosion)
+      const flash = this.engine.create('flash', this.x, this.y, this.z, 0, 0, 0, (explosion.colors?.[0] ?? FIREWORK_BLACK) | 0)
+      if (flash) flash.alpha = 1
+    }
+    if (++this.life > this.lifetime) this.remove()
+  }
+}
+
+// TotemParticle: a green, now and then yellow, spark flung out that falls
+class TotemParticle extends SimpleAnimatedParticle {
+  constructor (engine, x, y, z, xa, ya, za, sprites) {
+    super(engine, x, y, z, sprites, 1.25)
+    this.friction = 0.6
+    this.xd = xa
+    this.yd = ya
+    this.zd = za
+    this.quadSize *= 0.75
+    this.lifetime = 60 + random.nextInt(12)
+    this.setSpriteFromAge(sprites)
+    if (random.nextInt(4) === 0) this.setColor(0.6 + random.nextFloat() * 0.2, 0.6 + random.nextFloat() * 0.3, random.nextFloat() * 0.2)
+    else this.setColor(0.1 + random.nextFloat() * 0.2, 0.4 + random.nextFloat() * 0.3, random.nextFloat() * 0.2)
+  }
+}
+
+// AttackSweepParticle: the sweep of a sword, fully lit, its picture by its age, for four ticks
+class AttackSweepParticle extends Particle {
+  constructor (engine, x, y, z, size, sprites) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.sprites = sprites
+    this.lifetime = 4
+    const col = random.nextFloat() * 0.6 + 0.4
+    this.setColor(col, col, col)
+    this.quadSize = 1 - size * 0.5
+    this.setSpriteFromAge(sprites)
+  }
+
+  lightAt () {
+    return [15, 15]
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.age++ >= this.lifetime) this.remove()
+    else this.setSpriteFromAge(this.sprites)
+  }
+}
+
+// TrackingEmitter: not drawn, it throws a kind of particle out of an entity's middle for a few ticks, wherever
+// the entity goes (`boxOf()`: { x, y, z, width, height } of the entity, or null once it is gone)
+class TrackingEmitter extends Particle {
+  constructor (engine, boxOf, kind, lifeTime) {
+    const box = boxOf()
+    super(engine, box.x, box.y + box.height / 2, box.z)
+    this.boxOf = boxOf
+    this.kind = kind
+    this.life = 0
+    this.lifeTime = lifeTime
+    this.tick()
+  }
+
+  tick () {
+    const box = this.boxOf()
+    if (!box) {
+      this.remove()
+      return
+    }
+    for (let i = 0; i < 16; i++) {
+      const xa = random.nextFloat() * 2 - 1
+      const ya = random.nextFloat() * 2 - 1
+      const za = random.nextFloat() * 2 - 1
+      if (xa * xa + ya * ya + za * za > 1) continue
+      this.engine.addParticle(this.kind, box.x + box.width * xa / 4, box.y + box.height * (0.5 + ya / 4), box.z + box.width * za / 4, xa, ya + 0.2, za)
+    }
+    if (++this.life >= this.lifeTime) this.remove()
+  }
+}
+
+// TerrainParticle: a bit of a block, a quarter of its particle picture at random, greyed and tinted as the block
+// is, that falls (the picture is the terrain atlas's: `bits` as models.js particleOf gives them)
+class TerrainParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, bits) {
+    super(engine, x, y, z, [xa, ya, za])
+    this.gravity = 1
+    this.setColor(0.6 * bits.tint[0], 0.6 * bits.tint[1], 0.6 * bits.tint[2])
+    this.quadSize /= 2
+    const uo = random.nextFloat() * 3
+    const vo = random.nextFloat() * 3
+    const [u0, u1, v0, v1] = bits.sprite
+    const u = (f) => u0 + (u1 - u0) * f
+    const v = (f) => v0 + (v1 - v0) * f
+    this.sprite = [u((uo + 1) / 4), u(uo / 4), v(vo / 4), v((vo + 1) / 4)]
+    this.atlas = 'blocks'
+    this.layer = bits.translucent ? 'translucent' : 'opaque'
+  }
+}
+
+// FallingLeavesParticle: a leaf that falls slowly, spinning, blown away or swirling, gone where it lands
+class FallingLeavesParticle extends Particle {
+  constructor (engine, x, y, z, sprite, fallAcceleration, sideAcceleration, swirl, flowAway, scale, startVelocity) {
+    super(engine, x, y, z)
+    this.sprite = sprite
+    this.rotSpeed = (random.nextBoolean() ? -30 : 30) * Math.PI / 180
+    this.spinAcceleration = (random.nextBoolean() ? -5 : 5) * Math.PI / 180
+    this.windBig = sideAcceleration
+    this.swirl = swirl
+    this.flowAway = flowAway
+    this.lifetime = 300
+    this.gravity = fallAcceleration * 1.2 * 0.0025
+    const size = scale * (random.nextBoolean() ? 0.05 : 0.075)
+    this.quadSize = size
+    this.setSize(size, size)
+    this.friction = 1
+    this.yd = -startVelocity
+    const particleRandom = random.nextFloat()
+    this.xaFlowScale = Math.cos(particleRandom * 60 * Math.PI / 180) * this.windBig
+    this.zaFlowScale = Math.sin(particleRandom * 60 * Math.PI / 180) * this.windBig
+    this.swirlPeriod = (1000 + particleRandom * 3000) * Math.PI / 180
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    if (this.lifetime-- <= 0) this.remove()
+    if (this.removed) return
+    const relativeAge = Math.min((300 - this.lifetime) / 300, 1)
+    let xa = 0
+    let za = 0
+    if (this.flowAway) {
+      xa += this.xaFlowScale * Math.pow(relativeAge, 1.25)
+      za += this.zaFlowScale * Math.pow(relativeAge, 1.25)
+    }
+    if (this.swirl) {
+      xa += relativeAge * Math.cos(relativeAge * this.swirlPeriod) * this.windBig
+      za += relativeAge * Math.sin(relativeAge * this.swirlPeriod) * this.windBig
+    }
+    this.xd += xa * 0.0025
+    this.zd += za * 0.0025
+    this.yd -= this.gravity
+    this.rotSpeed += this.spinAcceleration / 20
+    this.oRoll = this.roll
+    this.roll += this.rotSpeed / 20
+    this.move(this.xd, this.yd, this.zd)
+    if (this.onGround || (this.lifetime < 299 && (this.xd === 0 || this.zd === 0))) this.remove()
+  }
+}
+
+// DripParticle: a drop that hangs and swells (`hang`: then falls as the kind given), falls (`land`: and lands
+// as the kind given, if any) or lies where it landed. `fluid`: what it falls into and is gone ('water', 'lava')
+class DripParticle extends Particle {
+  constructor (engine, x, y, z, fluid, sprite, { hang, land, landed = false, cooling = false, glowing = false } = {}) {
+    super(engine, x, y, z)
+    this.sprite = sprite
+    this.setSize(0.01, 0.01)
+    this.gravity = 0.06
+    this.fluid = fluid
+    this.hang = hang
+    this.land = land
+    this.cooling = cooling
+    this.glowing = glowing
+    if (hang) {
+      this.gravity *= 0.02
+      this.lifetime = 40
+    } else if (land !== undefined) {
+      this.lifetime = Math.floor(64 / (random.nextFloat() * 0.8 + 0.2))
+    } else if (landed) {
+      this.lifetime = Math.floor(16 / (random.nextFloat() * 0.8 + 0.2))
+    }
+  }
+
+  lightAt (partial) {
+    const light = super.lightAt(partial)
+    return this.glowing ? [15, light[1]] : light
+  }
+
+  tick () {
+    this.xo = this.x
+    this.yo = this.y
+    this.zo = this.z
+    // (a hanging drop of lava cools from yellow to red as it swells)
+    if (this.cooling) this.setColor(1, 16 / (40 - this.lifetime + 16), 4 / (40 - this.lifetime + 8))
+    if (this.lifetime-- <= 0) {
+      this.remove()
+      if (this.hang) this.engine.addParticle(this.hang, this.x, this.y, this.z, this.xd, this.yd, this.zd)
+      return
+    }
+    this.yd -= this.gravity
+    this.move(this.xd, this.yd, this.zd)
+    if (this.hang) {
+      this.xd *= 0.02
+      this.yd *= 0.02
+      this.zd *= 0.02
+    } else if (this.land !== undefined && this.onGround) {
+      this.remove()
+      if (this.land) this.engine.addParticle(this.land, this.x, this.y, this.z, 0, 0, 0)
+      return
+    }
+    this.xd *= 0.98
+    this.yd *= 0.98
+    this.zd *= 0.98
+    if (this.fluid) {
+      const fluid = this.engine.fluidAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))
+      if (fluid?.kind === this.fluid && this.y < Math.floor(this.y) + fluid.level) this.remove()
+    }
+  }
+}
+
+// DripParticle's providers: what drips, its colour, and how it goes on (DripParticle.*Provider)
+const WATER_BLUE = [0.2, 0.3, 1]
+const LAVA_RED = [1, 0.2857143, 0.083333336]
+const TEAR_PURPLE = [0.51171875, 0.03125, 0.890625]
+const drip = (fluid, colour, options = {}, after) => (engine, sprites, x, y, z) => {
+  const particle = new DripParticle(engine, x, y, z, fluid, sprites.pick(), options)
+  if (colour) particle.setColor(...colour)
+  after?.(particle)
+  return particle
+}
+
+// BreakingItemParticle: a bit of an item (eaten, broken, a snowball's), a quarter of its picture at random, that
+// falls; sent its way slowly
+class ItemBitParticle extends Particle {
+  constructor (engine, x, y, z, xa, ya, za, sprite, sent = true) {
+    super(engine, x, y, z, [0, 0, 0])
+    this.gravity = 1
+    this.quadSize /= 2
+    const uo = random.nextFloat() * 3
+    const vo = random.nextFloat() * 3
+    const [u0, u1, v0, v1] = sprite
+    const u = (f) => u0 + (u1 - u0) * f
+    const v = (f) => v0 + (v1 - v0) * f
+    this.sprite = [u((uo + 1) / 4), u(uo / 4), v(vo / 4), v((vo + 1) / 4)]
+    this.atlas = 'items'
+    if (sent) {
+      this.xd = this.xd * 0.1 + xa
+      this.yd = this.yd * 0.1 + ya
+      this.zd = this.zd * 0.1 + za
+    }
+  }
+}
+
+// An int colour (0xRRGGBB, with or without alpha) as [r, g, b, a] 0..1
+const rgba = (value) => [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255, ((value >>> 24) & 255) / 255]
+
+const suspendedTown = (colour) => (engine, sprites, x, y, z, xa, ya, za) => {
+  const particle = new SuspendedTownParticle(engine, x, y, z, xa, ya, za, sprites.pick())
+  if (colour) particle.setColor(...colour)
+  return particle
+}
+
+// SpellParticle's providers: of a colour and alpha (entity_effect: ColorParticleOption), of a colour and power
+// (effect, instant_effect: SpellParticleOption), as they are, or a witch's purple
+const spell = (how) => (engine, sprites, x, y, z, xa, ya, za, data) => {
+  const particle = new SpellParticle(engine, x, y, z, xa, ya, za, sprites)
+  if (how === 'colour' && typeof data === 'number') {
+    const [r, g, b, a] = rgba(data)
+    particle.setColor(r, g, b)
+    particle.setAlpha(a)
+  } else if (how === 'power' && data) {
+    const [r, g, b] = rgba(data.color ?? 0xffffff)
+    particle.setColor(r, g, b)
+    particle.setPower(data.power ?? 1)
+  } else if (how === 'witch') {
+    const brightness = random.nextFloat() * 0.5 + 0.35
+    particle.setColor(brightness, 0, brightness)
+  }
+  return particle
+}
+
+/**
+ * How each kind of particle is made (ParticleResources' providers): (engine, sprites, x, y, z, xAux, yAux,
+ * zAux, data) to a particle, or null. Kinds not here are not drawn.
+ */
+const PROVIDERS = {
+  flame: (engine, sprites, x, y, z, xa, ya, za) => new FlameParticle(engine, x, y, z, xa, ya, za, sprites.pick()),
+  soul_fire_flame: (engine, sprites, x, y, z, xa, ya, za) => new FlameParticle(engine, x, y, z, xa, ya, za, sprites.pick()),
+  copper_fire_flame: (engine, sprites, x, y, z, xa, ya, za) => new FlameParticle(engine, x, y, z, xa, ya, za, sprites.pick()),
+  small_flame: (engine, sprites, x, y, z, xa, ya, za) => new FlameParticle(engine, x, y, z, xa, ya, za, sprites.pick()).scale(0.5),
+  smoke: smoke(1),
+  large_smoke: smoke(2.5),
+  white_smoke: smoke(1, [0.7294118, 0.69411767, 0.7607843]),
+  lava: (engine, sprites, x, y, z) => new LavaParticle(engine, x, y, z, sprites.pick()),
+  // (AshParticle, WhiteAshParticle: drifting down, the white falling slowly and blown aside)
+  ash: (engine, sprites, x, y, z) => new AshSmokeParticle(engine, x, y, z, [0.1, -0.1, 0.1], 0, 0, 0, 1, sprites, 0.5, 20, 0.1, false),
+  white_ash: (engine, sprites, x, y, z) => {
+    const xa = random.nextFloat() * -1.9 * random.nextFloat() * 0.1
+    const ya = random.nextFloat() * -0.5 * random.nextFloat() * 0.1 * 5
+    const za = random.nextFloat() * -1.9 * random.nextFloat() * 0.1
+    const particle = new AshSmokeParticle(engine, x, y, z, [0.1, -0.1, 0.1], xa, ya, za, 1, sprites, 0, 20, 0.0125, false)
+    particle.setColor(0xba / 255, 0xb1 / 255, 0xc2 / 255)
+    return particle
+  },
+  crimson_spore: (engine, sprites, x, y, z) => {
+    const particle = new SuspendedParticle(engine, x, y, z, sprites.pick(), [random.nextGaussian() * 1e-6, random.nextGaussian() * 1e-4, random.nextGaussian() * 1e-6])
+    particle.setColor(0.9, 0.4, 0.5)
+    return particle
+  },
+  warped_spore: (engine, sprites, x, y, z) => {
+    const particle = new SuspendedParticle(engine, x, y, z, sprites.pick(), [0, random.nextFloat() * -1.9 * random.nextFloat() * 0.1, 0])
+    particle.setColor(0.1, 0.1, 0.3)
+    particle.setSize(0.001, 0.001)
+    return particle
+  },
+  spore_blossom_air: (engine, sprites, x, y, z) => {
+    const particle = new SuspendedParticle(engine, x, y, z, sprites.pick(), [0, -0.8, 0])
+    particle.lifetime = 500 + random.nextInt(501)
+    particle.gravity = 0.01
+    particle.setColor(0.32, 0.5, 0.22)
+    return particle
+  },
+  underwater: (engine, sprites, x, y, z) => {
+    const particle = new SuspendedParticle(engine, x, y, z, sprites.pick())
+    particle.setColor(0.4, 0.4, 0.7)
+    return particle
+  },
+  crit: (engine, sprites, x, y, z, xa, ya, za) => new CritParticle(engine, x, y, z, xa, ya, za, sprites.pick()),
+  enchanted_hit: (engine, sprites, x, y, z, xa, ya, za) => {
+    const particle = new CritParticle(engine, x, y, z, xa, ya, za, sprites.pick())
+    particle.rCol *= 0.3
+    particle.gCol *= 0.8
+    return particle
+  },
+  damage_indicator: (engine, sprites, x, y, z, xa, ya, za) => {
+    const particle = new CritParticle(engine, x, y, z, xa, ya + 1, za, sprites.pick())
+    particle.lifetime = 20
+    return particle
+  },
+  heart: (engine, sprites, x, y, z) => new HeartParticle(engine, x, y, z, sprites.pick()),
+  angry_villager: (engine, sprites, x, y, z) => new HeartParticle(engine, x, y + 0.5, z, sprites.pick()),
+  happy_villager: suspendedTown([1, 1, 1]),
+  mycelium: suspendedTown(),
+  egg_crack: suspendedTown([1, 1, 1]),
+  composter: (engine, sprites, x, y, z, xa, ya, za) => {
+    const particle = suspendedTown([1, 1, 1])(engine, sprites, x, y, z, xa, ya, za)
+    particle.lifetime = 3 + random.nextInt(5)
+    return particle
+  },
+  poof: (engine, sprites, x, y, z, xa, ya, za) => new ExplodeParticle(engine, x, y, z, xa, ya, za, sprites),
+  explosion: (engine, sprites, x, y, z, xa) => new HugeExplosionParticle(engine, x, y, z, xa, sprites),
+  explosion_emitter: (engine, sprites, x, y, z) => new HugeExplosionSeedParticle(engine, x, y, z),
+  cloud: (engine, sprites, x, y, z, xa, ya, za) => new PlayerCloudParticle(engine, x, y, z, xa, ya, za, sprites),
+  sneeze: (engine, sprites, x, y, z, xa, ya, za) => {
+    const particle = new PlayerCloudParticle(engine, x, y, z, xa, ya, za, sprites)
+    particle.setColor(0.22, 1, 0.53)
+    particle.alpha = 0.4
+    return particle
+  },
+  note: (engine, sprites, x, y, z, xa) => new NoteParticle(engine, x, y, z, xa, sprites.pick()),
+  portal: (engine, sprites, x, y, z, xa, ya, za) => new PortalParticle(engine, x, y, z, xa, ya, za, sprites.pick()),
+  entity_effect: spell('colour'),
+  effect: spell('power'),
+  instant_effect: spell('power'),
+  witch: spell('witch'),
+  infested: spell(),
+  raid_omen: spell(),
+  trial_omen: spell(),
+  rain: (engine, sprites, x, y, z) => new WaterDropParticle(engine, x, y, z, sprites.pick()),
+  splash: (engine, sprites, x, y, z, xa, ya, za) => new SplashParticle(engine, x, y, z, xa, ya, za, sprites.pick()),
+  bubble: (engine, sprites, x, y, z, xa, ya, za) => new BubbleParticle(engine, x, y, z, xa, ya, za, sprites.pick()),
+  campfire_cosy_smoke: (engine, sprites, x, y, z, xa, ya, za) => {
+    const particle = new CampfireSmokeParticle(engine, x, y, z, xa, ya, za, false, sprites.pick())
+    particle.alpha = 0.9
+    return particle
+  },
+  campfire_signal_smoke: (engine, sprites, x, y, z, xa, ya, za) => {
+    const particle = new CampfireSmokeParticle(engine, x, y, z, xa, ya, za, true, sprites.pick())
+    particle.alpha = 0.95
+    return particle
+  },
+  // (DustParticleOptions: a colour 0xRRGGBB and a scale, 0.01 to 4)
+  dust: (engine, sprites, x, y, z, xa, ya, za, data) => {
+    const [r, g, b] = rgba(typeof data?.color === 'number' ? data.color : 0xff0000)
+    return new DustParticle(engine, x, y, z, xa, ya, za, [r, g, b], clamp(data?.scale ?? 1, 0.01, 4), sprites)
+  },
+  end_rod: (engine, sprites, x, y, z, xa, ya, za) => new EndRodParticle(engine, x, y, z, xa, ya, za, sprites),
+  totem_of_undying: (engine, sprites, x, y, z, xa, ya, za) => new TotemParticle(engine, x, y, z, xa, ya, za, sprites),
+  firework: (engine, sprites, x, y, z, xa, ya, za) => new FireworkSpark(engine, x, y, z, xa, ya, za, sprites),
+  // (ColorParticleOption: the explosion's first colour)
+  flash: (engine, sprites, x, y, z, xa, ya, za, data) => {
+    const particle = new FireworkFlash(engine, x, y, z, sprites.pick())
+    if (typeof data === 'number') particle.setColor(...rgba(data).slice(0, 3))
+    return particle
+  },
+  sweep_attack: (engine, sprites, x, y, z, xa) => new AttackSweepParticle(engine, x, y, z, xa, sprites),
+  dripping_water: drip('water', WATER_BLUE, { hang: 'falling_water' }),
+  falling_water: drip('water', WATER_BLUE, { land: 'splash' }),
+  dripping_lava: drip('lava', null, { hang: 'falling_lava', cooling: true }),
+  falling_lava: drip('lava', LAVA_RED, { land: 'landing_lava' }),
+  landing_lava: drip('lava', LAVA_RED, { landed: true }),
+  dripping_dripstone_water: drip('water', WATER_BLUE, { hang: 'falling_dripstone_water' }),
+  falling_dripstone_water: drip('water', WATER_BLUE, { land: 'splash' }),
+  dripping_dripstone_lava: drip('lava', null, { hang: 'falling_dripstone_lava', cooling: true }),
+  falling_dripstone_lava: drip('lava', LAVA_RED, { land: 'landing_lava' }),
+  dripping_honey: drip(null, [0.622, 0.508, 0.082], { hang: 'falling_honey' }, (p) => { p.gravity *= 0.01; p.lifetime = 100 }),
+  falling_honey: drip(null, [0.582, 0.448, 0.082], { land: 'landing_honey' }, (p) => { p.gravity = 0.01 }),
+  landing_honey: drip(null, [0.522, 0.408, 0.082], { landed: true }, (p) => { p.lifetime = Math.floor(128 / (random.nextFloat() * 0.8 + 0.2)) }),
+  dripping_obsidian_tear: drip(null, TEAR_PURPLE, { hang: 'falling_obsidian_tear', glowing: true }, (p) => { p.gravity *= 0.01; p.lifetime = 100 }),
+  falling_obsidian_tear: drip(null, TEAR_PURPLE, { land: 'landing_obsidian_tear', glowing: true }, (p) => { p.gravity = 0.01 }),
+  landing_obsidian_tear: drip(null, TEAR_PURPLE, { landed: true, glowing: true }, (p) => { p.lifetime = Math.floor(28 / (random.nextFloat() * 0.8 + 0.2)) }),
+  falling_nectar: drip(null, [0.92, 0.782, 0.72], { land: null }, (p) => { p.lifetime = Math.floor(16 / (random.nextFloat() * 0.8 + 0.2)); p.gravity = 0.007 }),
+  falling_spore_blossom: drip(null, [0.32, 0.5, 0.22], { land: null }, (p) => { p.lifetime = Math.floor(64 / (0.1 + random.nextFloat() * 0.8)); p.gravity = 0.005 }),
+  cherry_leaves: (engine, sprites, x, y, z) => new FallingLeavesParticle(engine, x, y, z, sprites.pick(), 0.25, 2, false, true, 1, 0),
+  pale_oak_leaves: (engine, sprites, x, y, z) => new FallingLeavesParticle(engine, x, y, z, sprites.pick(), 0.07, 10, true, false, 2, 0.021),
+  // (ColorParticleOption: the leaves' tint, as an int or [r, g, b])
+  tinted_leaves: (engine, sprites, x, y, z, xa, ya, za, data) => {
+    const particle = new FallingLeavesParticle(engine, x, y, z, sprites.pick(), 0.07, 10, true, false, 2, 0.021)
+    const colour = Array.isArray(data) ? data : typeof data === 'number' ? rgba(data) : [1, 1, 1]
+    particle.setColor(colour[0], colour[1], colour[2])
+    return particle
+  }
+}
+
+// Which entities' events throw which particles (their handleEntityEvent): animals in love hearts (Animal, 18),
+// tamed ones hearts or, untamed, smoke (TamableAnimal, AbstractHorse: 7, 6), villagers their moods
+// (Villager: 12 to 14, and 42 splashing)
+const ANIMALS = /^(cow|mooshroom|pig|sheep|chicken|horse|donkey|mule|skeleton_horse|zombie_horse|llama|trader_llama|camel|camel_husk|rabbit|wolf|cat|ocelot|fox|panda|polar_bear|bee|turtle|strider|hoglin|goat|axolotl|frog|sniffer|armadillo|parrot|happy_ghast|nautilus|zombie_nautilus)$/
+const TAMED = /^(wolf|cat|parrot|horse|donkey|mule|skeleton_horse|zombie_horse|llama|trader_llama|camel|camel_husk|nautilus|zombie_nautilus)$/
+const VILLAGER_MOODS = { 12: 'heart', 13: 'angry_villager', 14: 'happy_villager', 42: 'splash' }
+
+// The kinds that are bits of a block (BlockParticleOption: the state, `data`), drawn once its look is known
+const BLOCK_PROVIDERS = {
+  block: (engine, bits, x, y, z, xa, ya, za) => new TerrainParticle(engine, x, y, z, xa, ya, za, bits),
+  // (crumbling: still, for up to half a second)
+  block_crumble: (engine, bits, x, y, z, xa, ya, za) => {
+    const particle = new TerrainParticle(engine, x, y, z, xa, ya, za, bits)
+    particle.xd = particle.yd = particle.zd = 0
+    particle.lifetime = random.nextInt(10) + 1
+    return particle
+  },
+  dust_pillar: (engine, bits, x, y, z, xa, ya, za) => {
+    const particle = new TerrainParticle(engine, x, y, z, xa, ya, za, bits)
+    particle.xd = random.nextGaussian() / 30
+    particle.yd = ya + random.nextGaussian() / 2
+    particle.zd = random.nextGaussian() / 30
+    particle.lifetime = random.nextInt(20) + 20
+    return particle
+  }
+}
+
+// How many ticks a block's bits wait for its look to be known before they are given up
+const BITS_WAIT_TICKS = 10
+
+// The kinds that are bits of an item: which (ItemParticleOption: `data.item`, its name; or one of its own), and
+// whether they are sent on their way
+const ITEM_KINDS = { item: [null, true], item_snowball: ['snowball', false], item_slime: ['slime_ball', false], item_cobweb: ['cobweb', false] }
+
+// The items' pictures, packed as they are first needed into cells of 16 texels
+const ITEM_CELL = 16
+const ITEM_ATLAS = 512
+
+// What the game's Particles option lets through (ClientLevel.calculateParticleLevel, addParticle): a particle
+// that must be shown may still be at Minimal one time in ten, as Decreased; Decreased shows two in three
+function shown (option, alwaysShow) {
+  let level = option
+  if (alwaysShow && level === 'minimal' && random.nextInt(10) === 0) level = 'decreased'
+  if (level === 'decreased' && random.nextInt(3) === 0) level = 'minimal'
+  return level !== 'minimal'
+}
+
+/**
+ * The particles there are, ticked and drawn. `world`: { levelsAt(x, y, z) -> [block, sky] or null,
+ * shapesAt(x, y, z) -> boxes or null, color(block, sky) -> [r, g, b] (the lightmap's for levels 0..15) };
+ * `sprites`: the models file's particleSprites; `version`: the textures' folder.
+ */
+class ParticleEngine {
+  constructor (scene, version, sprites = {}, world = {}) {
+    this.scene = scene
+    this.version = version
+    this.world = world
+    this.option = 'all'
+    this.particles = []
+    this.partial = 0
+    this.camera = new THREE.Vector3()
+    this.spriteSets = {}
+    this.meshes = {}
+    this.atlas = null
+    this.blockAtlas = null
+    this.waiting = []
+    this.loadAtlas(sprites)
+  }
+
+  setWorld (world) {
+    this.world = world
+  }
+
+  levelsAt (x, y, z) {
+    const levels = this.world.levelsAt?.(x, y, z)
+    return levels ? [levels.block ?? levels[0], levels.sky ?? levels[1]] : null
+  }
+
+  shapesAt (x, y, z) {
+    return this.world.shapesAt?.(x, y, z) ?? null
+  }
+
+  // What a block state's bits look like at a place (models.js particleOf): null while not known, false for none
+  bitsOf (stateId, x, y, z) {
+    return this.world.particleOf?.(stateId, x, y, z) ?? null
+  }
+
+  // Bits of a block, made once what they look like is known (within a few ticks, or not at all):
+  // `make(bits)` makes them
+  withBits (stateId, x, y, z, make) {
+    const bits = this.bitsOf(stateId, x, y, z)
+    if (bits) make(bits)
+    else if (bits === null) this.waiting.push({ stateId, x, y, z, make, ticks: 0 })
+  }
+
+  /**
+   * A block broken (LevelEventHandler's 2001, ClientLevel.addDestroyBlockEffect): bits over each of its boxes, at
+   * least two along each side of one and one more every quarter block, flung out from its middle. Whatever the
+   * Particles option.
+   */
+  destroyBlock (pos, stateId) {
+    this.withBits(stateId, pos.x, pos.y, pos.z, (bits) => {
+      for (const [x1, y1, z1, x2, y2, z2] of bits.shapes) {
+        const width = [Math.min(1, x2 - x1), Math.min(1, y2 - y1), Math.min(1, z2 - z1)]
+        const count = width.map((w) => Math.max(2, Math.ceil(w / 0.25)))
+        for (let xx = 0; xx < count[0]; xx++) {
+          for (let yy = 0; yy < count[1]; yy++) {
+            for (let zz = 0; zz < count[2]; zz++) {
+              const rel = [(xx + 0.5) / count[0], (yy + 0.5) / count[1], (zz + 0.5) / count[2]]
+              this.add(new TerrainParticle(this,
+                pos.x + rel[0] * width[0] + x1, pos.y + rel[1] * width[1] + y1, pos.z + rel[2] * width[2] + z1,
+                rel[0] - 0.5, rel[1] - 0.5, rel[2] - 0.5, bits))
+            }
+          }
+        }
+      }
+    })
+  }
+
+  /**
+   * What an entity's event throws out (ClientPacketListener.handleAnimate and handleEntityEvent): a critical hit
+   * ('crit', 'magic_crit'), a totem (35), a death (60: LivingEntity.makePoofParticles), love, taming and moods.
+   * `boxOf()`: { x, y, z, width, height } of the entity, or null once it is gone.
+   */
+  entityEvent (event, name, boxOf, { item, yaw = 0, pitch = 0, explosions } = {}) {
+    const box = boxOf()
+    if (!box) return
+    if (event === 'break' && item) {
+      this.itemBits(item, box, yaw, pitch)
+      return
+    }
+    if (event === 'firework') {
+      // (FireworkRocketEntity.handleEntityEvent 17, ClientLevel.createFireworks: a few puffs for a rocket of no
+      // explosions)
+      const [xd, yd, zd] = box.motion ?? [0, 0, 0]
+      if (!(explosions?.length > 0)) {
+        for (let i = 0; i < random.nextInt(3) + 2; i++) this.addParticle('poof', box.x, box.y, box.z, random.nextGaussian() * 0.05, 0.005, random.nextGaussian() * 0.05)
+      } else {
+        this.add(new FireworkStarter(this, box.x, box.y, box.z, xd, yd, zd, explosions))
+      }
+      return
+    }
+    if (event === 'burst') {
+      // (Snowball, ThrownEgg.handleEntityEvent: eight bits where it hit; an egg's flung a little)
+      for (let i = 0; i < 8; i++) {
+        if (name === 'snowball') this.addParticle('item_snowball', box.x, box.y, box.z, 0, 0, 0)
+        else this.addParticle('item', box.x, box.y, box.z, (random.nextFloat() - 0.5) * 0.08, (random.nextFloat() - 0.5) * 0.08, (random.nextFloat() - 0.5) * 0.08, { data: { item: name } })
+      }
+      return
+    }
+    if (event === 'crit' || event === 'magic_crit') {
+      this.add(new TrackingEmitter(this, boxOf, event === 'crit' ? 'crit' : 'enchanted_hit', 3))
+      return
+    }
+    if (event === 35) {
+      this.add(new TrackingEmitter(this, boxOf, 'totem_of_undying', 30))
+      return
+    }
+    // (Entity.getRandomX, getRandomY, getRandomZ: anywhere in its box, across and up)
+    const around = (kind, count, lift, speed = 0.02, back = 0) => {
+      for (let i = 0; i < count; i++) {
+        const xa = random.nextGaussian() * speed
+        const ya = random.nextGaussian() * speed
+        const za = random.nextGaussian() * speed
+        this.addParticle(kind,
+          box.x + box.width * (2 * Math.random() - 1) - xa * back, box.y + box.height * Math.random() + lift - ya * back, box.z + box.width * (2 * Math.random() - 1) - za * back,
+          xa, ya, za)
+      }
+    }
+    if (event === 60) around('poof', 20, 0, 0.02, 10)
+    else if (event === 18 && ANIMALS.test(name)) around('heart', 7, 0.5)
+    else if ((event === 6 || event === 7) && TAMED.test(name)) around(event === 7 ? 'heart' : 'smoke', 7, 0.5)
+    else if (VILLAGER_MOODS[event] && name === 'villager') around(VILLAGER_MOODS[event], 5, 1)
+  }
+
+  /**
+   * Bits of an item one eats or breaks (LivingEntity.spawnItemParticles): five, out from below their eyes along
+   * their look, flung up and on a little. `box` with `eye` (the eyes' height), `yaw` and `pitch` the game's degrees.
+   */
+  itemBits (item, box, yaw, pitch, count = 5) {
+    // (Vec3.xRot then yRot, by the look's angles taken the other way)
+    const turn = ([x, y, z]) => {
+      const xr = -pitch * Math.PI / 180
+      const yr = -yaw * Math.PI / 180
+      const y1 = y * Math.cos(xr) + z * Math.sin(xr)
+      const z1 = z * Math.cos(xr) - y * Math.sin(xr)
+      return [x * Math.cos(yr) + z1 * Math.sin(yr), y1, z1 * Math.cos(yr) - x * Math.sin(yr)]
+    }
+    for (let i = 0; i < count; i++) {
+      const d = turn([(random.nextFloat() - 0.5) * 0.1, random.nextFloat() * 0.1 + 0.1, 0])
+      const p = turn([(random.nextFloat() - 0.5) * 0.3, -random.nextFloat() * 0.6 - 0.3, 0.6])
+      this.addParticle('item', box.x + p[0], box.y + (box.eye ?? box.height * 0.85) + p[1], box.z + p[2], d[0], d[1] + 0.05, d[2], { data: { item } })
+    }
+  }
+
+  // { kind, level } of what fills the block at a place; false for nothing, null while not known
+  fluidAt (x, y, z) {
+    return this.world.fluidAt?.(x, y, z) ?? null
+  }
+
+  // The pictures of every sprite set, packed into one texture as they load
+  loadAtlas (sprites) {
+    const { loadPixels } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
+    const names = [...new Set(Object.values(sprites).flat())].sort()
+    const pictures = {}
+    let left = names.length
+    if (left === 0) return
+    for (const name of names) {
+      loadPixels(`textures/${this.version}/particle/${name}.png`, (image) => {
+        pictures[name] = image
+        if (--left === 0) this.packAtlas(sprites, pictures)
+      })
+    }
+  }
+
+  packAtlas (sprites, pictures) {
+    // (rows of pictures, as wide as the widest power of two that fits them all in a square or so)
+    const entries = Object.entries(pictures).filter(([, image]) => image && image.width > 0).sort((a, b) => b[1].height - a[1].height)
+    const area = entries.reduce((sum, [, image]) => sum + image.width * image.height, 0)
+    let width = 64
+    while (width * width < area * 1.3) width *= 2
+    const places = {}
+    let x = 0
+    let y = 0
+    let row = 0
+    for (const [name, image] of entries) {
+      if (x + image.width > width) {
+        x = 0
+        y += row
+        row = 0
+      }
+      places[name] = { x, y, image }
+      x += image.width
+      row = Math.max(row, image.height)
+    }
+    let height = 1
+    while (height < y + row) height *= 2
+    const data = new Uint8Array(width * height * 4)
+    const uv = {}
+    for (const [name, { x, y, image }] of Object.entries(places)) {
+      for (let row = 0; row < image.height; row++) {
+        data.set(image.data.subarray(row * image.width * 4, (row + 1) * image.width * 4), ((y + row) * width + x) * 4)
+      }
+      uv[name] = [x / width, (x + image.width) / width, y / height, (y + image.height) / height]
+    }
+    const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat)
+    texture.magFilter = THREE.NearestFilter
+    texture.minFilter = THREE.NearestFilter
+    texture.needsUpdate = true
+    this.atlas = texture
+    for (const [kind, list] of Object.entries(sprites)) {
+      const found = list.map((name) => uv[name]).filter(Boolean)
+      if (found.length > 0) this.spriteSets[kind] = new SpriteSet(found)
+    }
+    for (const [key, mesh] of Object.entries(this.meshes)) if (!key.startsWith('blocks') && !key.startsWith('items')) mesh.material.uniforms.map.value = texture
+  }
+
+  setOption (option) {
+    this.option = option ?? 'all'
+  }
+
+  /**
+   * A particle of a kind (its registry name) at a place, sent its way (ClientLevel.addParticle):
+   * `overrideLimiter` shows it however far and whatever the option, `alwaysShow` mostly even at Minimal.
+   */
+  addParticle (kind, x, y, z, xd = 0, yd = 0, zd = 0, { overrideLimiter = false, alwaysShow = false, data } = {}) {
+    if (!overrideLimiter) {
+      const dx = x - this.camera.x
+      const dy = y - this.camera.y
+      const dz = z - this.camera.z
+      if (dx * dx + dy * dy + dz * dz > 1024) return null
+      if (!shown(this.option, alwaysShow)) return null
+    }
+    return this.create(kind, x, y, z, xd, yd, zd, data)
+  }
+
+  // The terrain atlas, which bits of blocks are drawn from (sampled texel by texel)
+  setBlockAtlas (texture) {
+    if (!texture || this.blockAtlasSource === texture) return
+    this.blockAtlasSource = texture
+    this.blockAtlas = texture.clone()
+    this.blockAtlas.magFilter = THREE.NearestFilter
+    this.blockAtlas.minFilter = THREE.NearestFilter
+    this.blockAtlas.needsUpdate = true
+    for (const [key, mesh] of Object.entries(this.meshes)) if (key.startsWith('blocks')) mesh.material.uniforms.map.value = this.blockAtlas
+  }
+
+  /**
+   * Where an item's picture is in the items' atlas, [u0, u1, v0, v1] (the picture its model's particle is drawn
+   * with, as items_textures.json names it); null until it is loaded (it is asked for), false for none
+   */
+  itemSprite (name) {
+    if (this.itemSprites?.has(name)) return this.itemSprites.get(name)
+    if (!this.itemSprites) {
+      this.itemSprites = new Map()
+      this.itemCells = 0
+      this.itemData = new Uint8Array(ITEM_ATLAS * ITEM_ATLAS * 4)
+      const texture = new THREE.DataTexture(this.itemData, ITEM_ATLAS, ITEM_ATLAS, THREE.RGBAFormat)
+      texture.magFilter = THREE.NearestFilter
+      texture.minFilter = THREE.NearestFilter
+      this.itemAtlas = texture
+      const { loadJSON } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
+      this.itemTextures = null
+      const known = (list) => {
+        this.itemTextures = new Map((Array.isArray(list) ? list : []).map(({ name, texture }) => [name, texture]))
+        for (const waiting of this.itemsWaiting ?? []) this.itemSprite(waiting)
+        this.itemsWaiting = []
+      }
+      try {
+        loadJSON(`textures/${this.version}/items_textures.json`, known)
+      } catch {
+        known([])
+      }
+    }
+    if (!this.itemTextures) {
+      (this.itemsWaiting ??= []).push(name)
+      return null
+    }
+    // (named 'block/stone' or 'items/apple')
+    const texture = /^(minecraft:)?(block|item)s?\/(.+)$/.exec(this.itemTextures.get(name) ?? '')
+    if (!texture || this.itemCells >= (ITEM_ATLAS / ITEM_CELL) ** 2) {
+      this.itemSprites.set(name, false)
+      return false
+    }
+    this.itemSprites.set(name, null)
+    const { loadPixels } = globalThis.isElectron ? require('./utils.electron.js') : require('./utils')
+    loadPixels(`textures/${this.version}/${texture[2] === 'block' ? 'blocks' : 'items'}/${texture[3]}.png`, (image) => {
+      if (!image || !image.width) {
+        this.itemSprites.set(name, false)
+        return
+      }
+      // (its first square, a cell's worth of it: an animated picture's first frame)
+      const cell = this.itemCells++
+      const perRow = ITEM_ATLAS / ITEM_CELL
+      const cx = (cell % perRow) * ITEM_CELL
+      const cy = Math.floor(cell / perRow) * ITEM_CELL
+      const side = Math.min(image.width, image.height)
+      for (let y = 0; y < ITEM_CELL; y++) {
+        for (let x = 0; x < ITEM_CELL; x++) {
+          const from = (Math.floor(y * side / ITEM_CELL) * image.width + Math.floor(x * side / ITEM_CELL)) * 4
+          this.itemData.set(image.data.subarray(from, from + 4), ((cy + y) * ITEM_ATLAS + cx + x) * 4)
+        }
+      }
+      this.itemAtlas.needsUpdate = true
+      this.itemSprites.set(name, [cx / ITEM_ATLAS, (cx + ITEM_CELL) / ITEM_ATLAS, cy / ITEM_ATLAS, (cy + ITEM_CELL) / ITEM_ATLAS])
+    })
+    return this.itemSprites.get(name)
+  }
+
+  // Bits of an item, made once its picture is loaded (within a few ticks, or not at all)
+  withItem (name, make) {
+    const sprite = this.itemSprite(name)
+    if (sprite) make(sprite)
+    else if (sprite === null) this.waiting.push({ item: name, make, ticks: 0 })
+  }
+
+  // ParticleEngine.createParticle and add
+  create (kind, x, y, z, xd, yd, zd, data) {
+    if (ITEM_KINDS[kind]) {
+      const [own, sent] = ITEM_KINDS[kind]
+      const name = own ?? data?.item
+      if (typeof name !== 'string') return null
+      let made = null
+      this.withItem(name, (sprite) => {
+        made = new ItemBitParticle(this, x, y, z, xd, yd, zd, sprite, sent)
+        this.add(made)
+      })
+      return made
+    }
+    if (BLOCK_PROVIDERS[kind]) {
+      if (typeof data !== 'number') return null
+      let made = null
+      this.withBits(data, x, y, z, (bits) => {
+        made = BLOCK_PROVIDERS[kind](this, bits, x, y, z, xd, yd, zd)
+        this.add(made)
+      })
+      return made
+    }
+    const provider = PROVIDERS[kind]
+    const sprites = this.spriteSets[kind]
+    if (!provider || !sprites) return null
+    const particle = provider(this, sprites, x, y, z, xd, yd, zd, data)
+    if (particle) this.add(particle)
+    return particle
+  }
+
+  add (particle) {
+    // (ParticleEngine's limit of 16384 a group: the oldest go first)
+    if (this.particles.length >= 16384) this.particles.shift()
+    this.particles.push(particle)
+  }
+
+  /**
+   * A particle event from the server (ClientPacketListener.handleParticleEvent): none of `count` spreads
+   * one particle sent at `speed` times the offset; more are scattered by the offset and sent at random.
+   */
+  serverParticles ({ kind, x, y, z, offset = [0, 0, 0], speed = 0, count = 0, longDistance = false, alwaysShow = false, data }) {
+    const options = { overrideLimiter: longDistance, alwaysShow, data }
+    if (count === 0) {
+      this.addParticle(kind, x, y, z, speed * offset[0], speed * offset[1], speed * offset[2], options)
+      return
+    }
+    for (let i = 0; i < count; i++) {
+      this.addParticle(kind,
+        x + random.nextGaussian() * offset[0], y + random.nextGaussian() * offset[1], z + random.nextGaussian() * offset[2],
+        random.nextGaussian() * speed, random.nextGaussian() * speed, random.nextGaussian() * speed, options)
+    }
+  }
+
+  // Let `ticks` go by (a fraction counts towards the next); how many whole ticks did
+  advance (ticks) {
+    this.partial += ticks
+    const whole = Math.min(20, Math.floor(this.partial))
+    this.partial -= Math.floor(this.partial)
+    for (let i = 0; i < whole; i++) this.tick()
+    return whole
+  }
+
+  tick () {
+    // (bits whose look has come, or that have waited long enough)
+    if (this.waiting.length > 0) {
+      const still = []
+      for (const wait of this.waiting) {
+        const found = wait.item !== undefined ? this.itemSprite(wait.item) : this.bitsOf(wait.stateId, wait.x, wait.y, wait.z)
+        if (found) wait.make(found)
+        else if (found === null && ++wait.ticks < BITS_WAIT_TICKS) still.push(wait)
+      }
+      this.waiting = still
+    }
+    for (const particle of this.particles.slice()) particle.tick()
+    this.particles = this.particles.filter((particle) => !particle.removed)
+  }
+
+  /** Lay every particle out facing the camera (SingleQuadParticle.extract, QuadParticleRenderState). */
+  draw (camera) {
+    this.camera.copy(camera.position)
+    // (by the atlas each is drawn from, and whether it is blended)
+    const layers = { opaque: [], translucent: [], blocks_opaque: [], blocks_translucent: [], items_opaque: [] }
+    for (const particle of this.particles) {
+      if (!particle.sprite || particle.hidden) continue
+      const key = (particle.atlas ? particle.atlas + '_' : '') + (particle.layer === 'translucent' ? 'translucent' : 'opaque')
+      layers[key].push(particle)
+    }
+    for (const [layer, list] of Object.entries(layers)) this.drawLayer(layer, list, camera)
+  }
+
+  drawLayer (layer, list, camera) {
+    const atlas = layer.startsWith('blocks') ? this.blockAtlas : layer.startsWith('items') ? this.itemAtlas : this.atlas
+    let mesh = this.meshes[layer]
+    if (!mesh) {
+      if (list.length === 0) return
+      mesh = this.meshes[layer] = new THREE.Mesh(new THREE.BufferGeometry(), particleMaterial(atlas, layer.endsWith('translucent')))
+      mesh.frustumCulled = false
+      mesh.renderOrder = layer.endsWith('translucent') ? 2 : 1
+      this.scene.add(mesh)
+    }
+    if (mesh.material.uniforms.map.value !== atlas) mesh.material.uniforms.map.value = atlas
+    mesh.visible = list.length > 0 && !!atlas
+    if (!mesh.visible) return
+    const count = list.length * 4
+    const geometry = mesh.geometry
+    if (!geometry.getAttribute('position') || geometry.getAttribute('position').count < count) {
+      const room = Math.max(64, count * 2)
+      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(room * 3), 3))
+      geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(room * 2), 2))
+      geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(room * 4), 4))
+      const indices = new Uint32Array(room / 4 * 6)
+      for (let i = 0, v = 0; i < indices.length; i += 6, v += 4) indices.set([v, v + 1, v + 2, v, v + 2, v + 3], i)
+      geometry.setIndex(new THREE.BufferAttribute(indices, 1))
+    }
+    const positions = geometry.getAttribute('position').array
+    const uvs = geometry.getAttribute('uv').array
+    const colors = geometry.getAttribute('color').array
+    const partial = this.partial
+    const turn = new THREE.Quaternion()
+    const corner = new THREE.Vector3()
+    const CORNERS = [[1, -1, 1, 3], [1, 1, 1, 2], [-1, 1, 0, 2], [-1, -1, 0, 3]]
+    list.forEach((particle, index) => {
+      turn.copy(camera.quaternion)
+      const roll = particle.oRoll + (particle.roll - particle.oRoll) * partial
+      if (roll !== 0) turn.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), roll))
+      const x = particle.xo + (particle.x - particle.xo) * partial
+      const y = particle.yo + (particle.y - particle.yo) * partial
+      const z = particle.zo + (particle.z - particle.zo) * partial
+      const size = particle.quadSizeAt(partial)
+      const [block, sky] = particle.lightAt(partial)
+      const light = this.world.color?.(block, sky) ?? [1, 1, 1]
+      const sprite = particle.sprite
+      CORNERS.forEach(([nx, ny, u, v], i) => {
+        corner.set(nx, ny, 0).applyQuaternion(turn).multiplyScalar(size)
+        const at = (index * 4 + i)
+        positions.set([x + corner.x, y + corner.y, z + corner.z], at * 3)
+        uvs.set([sprite[u], sprite[v]], at * 2)
+        colors.set([particle.rCol * light[0], particle.gCol * light[1], particle.bCol * light[2], particle.alpha], at * 4)
+      })
+    })
+    geometry.setDrawRange(0, list.length * 6)
+    for (const name of ['position', 'uv', 'color']) geometry.getAttribute(name).needsUpdate = true
+  }
+
+  clear () {
+    this.particles = []
+    this.waiting = []
+  }
+}
+
+// The particle pipelines (particle.vsh, particle.fsh): the picture times the colour, cut out under alpha 0.1, fogged;
+// the translucent one blended, both writing depth
+function particleMaterial (map, translucent) {
+  const material = new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { map: { value: null } }]),
+    vertexShader: `
+      attribute vec4 color;
+      varying vec2 vUv;
+      varying vec4 vColor;
+      #include <fog_pars_vertex>
+      void main () {
+        vUv = uv;
+        vColor = color;
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `
+      uniform sampler2D map;
+      varying vec2 vUv;
+      varying vec4 vColor;
+      #include <fog_pars_fragment>
+      void main () {
+        vec4 color = texture2D(map, vUv) * vColor;
+        if (color.a < 0.1) discard;
+        gl_FragColor = color;
+        #include <fog_fragment>
+      }`,
+    fog: true,
+    transparent: translucent,
+    depthWrite: true
+  })
+  material.uniforms.map.value = map
+  return material
+}
+
+module.exports = { ParticleEngine, Particle, SpriteSet, collide, shown, PROVIDERS }

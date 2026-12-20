@@ -403,14 +403,30 @@ Minecraft 26.1.2 (the class, shader or data file is named in the code):
   `LightningBoltRenderer` draws a bolt, flashing once or more as `LightningBolt` does, and the sky flashes
   with it (pale and fully lit for its flashes and two ticks after); the shape of each flash is the client's
   own random pick in the game too, so no two clients draw a bolt alike.
+- **Particles** (`viewer/lib/particles.js`, `viewer/lib/ambient.js`): quads turned to the camera in the light
+  where they are, that move, fall and bump into blocks as `Particle.tick` has them, with the pictures of the
+  game's sprite sets, shown as the game's Particles option says (`particles`: `'all'`, `'decreased'` or
+  `'minimal'`). Drawn: those the server sends of the commoner kinds (flames, smoke, sparks of lava, crits,
+  hearts, villagers' moods, puffs, explosions, notes, portals, effects' swirls, rain, splashes, bubbles, dust,
+  end rods, campfire smoke, drips of water, lava, honey and tears, falling leaves, a totem's sparks, a sword's
+  sweep, bits of blocks and of items); a broken block's bits; what entities throw out (sparks of a critical
+  hit, a death's puffs, hearts of love and taming, villagers' moods, a totem's sparks, the swirls of the
+  effects one is under, bits of what is eaten or breaks, a snowball's or an egg's burst, fireworks as their
+  rockets' explosions have them, and the sparks a rocket leaves); what blocks give off on their own about the
+  player (torches, fire, lit furnaces and candles, campfires, lava, end rods, nether portals, falling leaves,
+  water and lava dripping through ceilings, specks in water) and the nether's biomes fill the air with (ash,
+  spores); and rain splashing where it lands. They tick at the world's tick rate, and not at all while it is
+  frozen (`/tick`), as the client's do.
 
 Players without skin data wear the game's default skin for their UUID (`DefaultPlayerSkin`), at the game's
 15/16 scale, their heads nodding with their pitch.
 
 Known to differ from the game: characters the game takes from GNU Unifont (written in a font of the
-machine's); the skin a player's head has once the game has looked its profile up online, and particles (rain
-splashes among them). prismarine-chunk (seen in 1.41.0) loads light arrays in the wrong byte order; the viewer
-detects and corrects that.
+machine's); the skin a player's head has once the game has looked its profile up online, and the particles of
+the kinds not drawn yet (sculk, and others more rarely seen) and those blocks other than those above give off.
+Particles go where the game's own random puts them, so unit tests hold them, not the screenshot tests (whose
+world is frozen, where the client makes and moves none). prismarine-chunk (seen in 1.41.0) loads light arrays
+in the wrong byte order; the viewer detects and corrects that.
 
 ## Rendering beside a bot without slowing it
 

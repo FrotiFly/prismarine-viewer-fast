@@ -1037,6 +1037,28 @@ function matchProperties (block, properties) {
   return true
 }
 
+/**
+ * What a block state's bits look like where it breaks or is struck (TerrainParticle): the picture of its model's
+ * particle texture in the atlas ([u0, u1, v0, v1]), whether it is blended (SingleQuadParticle.Layer.bySprite),
+ * and the tint of its first layer there (BlockTintSource.colorAsTerrainParticle: none for a grass block, the
+ * water's for water). Null where the block states are not loaded yet, false for a state with no bits.
+ */
+function particleOf (world, blocksStates, stateId, x, y, z) {
+  if (!blocksStates) return null
+  const block = world.blockCache?.[stateId] ?? world.blocksByStateId?.[stateId]
+  if (!block || block.name === 'air' || block.name === 'cave_air' || block.name === 'void_air' || block.name === 'moving_piston') return false
+  if (!block.getProperties) block.getProperties = () => ({})
+  const texture = getModelVariants(block, blocksStates).slots[0]?.[0]?.model?.textures?.particle
+  if (!texture) return false
+  const biome = world.biomeNameAt?.(x, y, z)
+  let tint = WHITE
+  if (block.name === 'water' || block.name === 'bubble_column') tint = waterTint(world, biome)
+  else if (block.name !== 'grass_block') tint = tintOf(world, block, 0, biome, x, z)
+  // (and its boxes, which it breaks over: its collision boxes, the whole block for one with none)
+  const shapes = block.shapes?.length > 0 ? block.shapes : [[0, 0, 0, 1, 1, 1]]
+  return { sprite: [texture.u, texture.u + texture.su, texture.v, texture.v + texture.sv], tint: [...tint], translucent: isTranslucentTexture(world, texture), shapes }
+}
+
 // The models a block state may be drawn with: { slots, multipart }. A slot is a list of weighted
 // options of which the game draws one, chosen by the block's position (blockRandom.js); a state with
 // plain variants has one slot, a multipart state one per part that applies.
@@ -1060,4 +1082,4 @@ function getModelVariants (block, blockStates) {
   return { slots: [], multipart: false }
 }
 
-module.exports = { getSectionGeometry, cardinalShade, CARDINAL, rescaleRotation, insetUv, fluidFlow, ownFluidHeight, elemFaces, wholeSixteenths, lightingCorners }
+module.exports = { getSectionGeometry, particleOf, cardinalShade, CARDINAL, rescaleRotation, insetUv, fluidFlow, ownFluidHeight, elemFaces, wholeSixteenths, lightingCorners }

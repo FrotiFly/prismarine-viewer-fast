@@ -7,9 +7,19 @@ const { getVersion } = require('./version')
 const { Vec3 } = require('vec3')
 const { computeEnvironment, computeFog, lightmapColor, DAYLIGHT, effectsLight } = require('./environment')
 const { flashedEnvironment } = require('./lightning')
+const { ParticleEngine } = require('./particles')
+const { campfireTick } = require('./ambient')
+const { precipitationAt: precipitationKindAt } = require('./biomeTemperature')
+
+// A normally spread number (java.util.Random.nextGaussian's kind)
+function gaussian () {
+  let u = 0
+  while (u === 0) u = Math.random()
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random())
+}
 const { installShading, fogUniforms, setEntityLights } = require('./shading')
 const { EntityOutline } = require('./outline')
-const { animateGlint } = require('./gameModels')
+const { animateGlint, gameData, gameEntity } = require('./gameModels')
 const { Sky } = require('./sky')
 const { Precipitation } = require('./precipitation')
 
@@ -85,7 +95,10 @@ class Viewer {
   // `hold`: with `animationTicks`, the moment everything that moves is held at: { age, attack, hurt, walk, ... }
   // (Entities.hold) and { lid, bell, pot, book } (BlockEntities.hold).
   // `biome`: the biome the camera is in, for a viewer without a world of its own to ask (the browser page).
-  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, hold, biome, effects = {}, spectator = false, mipmaps } = {}) {
+  // `particles`: the game's Particles option, 'all' (the game's own default), 'decreased' or 'minimal'.
+  setEnvironment ({ timeline, dimension, ticks, rain = 0, thunder = 0, fogDistance, moonPhase = 'full_moon', gameTime = 0, clouds = true, animationTicks, weatherTicks, flat = false, waterVision = 1, smoothLighting = true, nameTags = true, hold, biome, effects = {}, spectator = false, mipmaps, particles = 'all' } = {}) {
+    this.particleOption = particles
+    this.particles?.setOption(particles)
     this.environmentInputs = timeline ? { timeline, dimension, ticks, rain, thunder } : null
     this.plainWeather = { rain, thunder }
     this.cameraBiome = biome ?? this.biomeAtCamera()
@@ -138,6 +151,144 @@ class Viewer {
   biomeAtCamera () {
     if (!this.lightSource || typeof this.lightSource.biomeAt !== 'function') return undefined
     return this.lightSource.biomeAt(this.camera.position)
+  }
+
+  // The particles there are, once the game's sprite sets are loaded (the models file's): ticked, and laid out
+  // facing the camera
+  animateParticles () {
+    if (!this.particles) {
+      const sprites = gameData()?.particleSprites
+      if (!sprites || !this.assetsVersion) return
+      this.particles = new ParticleEngine(this.scene, this.assetsVersion, sprites, {
+        levelsAt: (x, y, z) => this.lightSource?.lightAt({ x, y, z }) ?? null,
+        shapesAt: (x, y, z) => this.lightSource?.shapesAt?.(x, y, z) ?? null,
+        fluidAt: (x, y, z) => this.lightSource?.fluidAt?.(x, y, z) ?? null,
+        // (the mesher's workers know the block models, wherever the world is)
+        particleOf: (stateId, x, y, z) => this.world.asked?.particleOf(stateId, x, y, z) ?? null,
+        color: (block, sky) => lightmapColor(block / 15, sky / 15, this.environment)
+      })
+      this.particles.setOption(this.particleOption)
+      this.particlesAt = performance.now()
+      this.world.onAmbient = (spawns) => {
+        for (const [kind, x, y, z, xd, yd, zd, data] of spawns) this.particles?.addParticle(kind, x, y, z, xd, yd, zd, { data })
+      }
+    }
+    this.particles.setBlockAtlas(this.world.atlas)
+    // (at the world's tick rate; not at all while it is frozen, as the client neither ticks its particles nor
+    // has blocks give any off then: Minecraft.isLevelRunningNormally)
+    const now = performance.now()
+    const { rate = 20, frozen = false } = this.ticking ?? {}
+    const ticks = frozen ? 0 : this.particles.advance((now - this.particlesAt) * rate / 1000)
+    this.particlesAt = now
+    if (ticks > 0) {
+      // (what blocks give off, but at Minimal, where none of it is shown; a lit campfire's smoke, always)
+      if (this.particleOption !== 'minimal') this.world.askAmbient?.(this.camera.position, ticks)
+      const add = (kind, x, y, z, xd, yd, zd, options) => this.particles.addParticle(kind, x, y, z, xd, yd, zd, options)
+      for (let i = 0; i < ticks; i++) this.rainSplashes()
+      for (let i = 0; i < ticks; i++) this.effectSwirls()
+      for (let i = 0; i < ticks; i++) this.eatingBits()
+      for (let i = 0; i < ticks; i++) this.rocketTrails()
+      for (let i = 0; i < ticks; i++) {
+        for (const group of Object.values(this.world.blockEntities?.meshes ?? {})) {
+          if (!/campfire$/.test(group.blockName ?? '') || !(group.properties?.lit === true || group.properties?.lit === 'true') || !group.lightAt) continue
+          const signal = group.properties.signal_fire === true || group.properties.signal_fire === 'true'
+          campfireTick({ x: group.lightAt.x - 0.5, y: group.lightAt.y - 0.5, z: group.lightAt.z - 0.5 }, { signal, facing: group.properties.facing, cooking: group.cooking ?? [] }, add)
+        }
+      }
+    }
+    this.particles.draw(this.camera)
+  }
+
+  // Where an entity is and how big, as the game's particles about it take it: { x, y, z, width, height } or null
+  entityBox (id) {
+    const mesh = this.entities.entities[id]
+    const known = this.entities.known?.[id]
+    if (!mesh) return null
+    const eye = mesh.modelKey ? gameEntity(mesh.modelKey)?.eye : undefined
+    return { x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, width: known?.width ?? 0.6, height: known?.height ?? 1.8, eye }
+  }
+
+  // The swirls about whoever is under an effect, a tick's (LivingEntity.tickEffects): one in four ticks, of a kind
+  // of theirs at random, anywhere in the middle of their box; fewer for the invisible, and for faint effects
+  effectSwirls () {
+    for (const [id, record] of Object.entries(this.entities.known ?? {})) {
+      const swirls = record.meta?.effect_particles
+      if (!Array.isArray(swirls) || swirls.length === 0) continue
+      const invisible = typeof record.meta.shared_flags === 'number' && (record.meta.shared_flags & 0x20) !== 0
+      if (Math.floor(Math.random() * (invisible ? 15 : 4) * (record.meta.effect_ambience ? 5 : 1)) !== 0) continue
+      const box = this.entityBox(id)
+      if (!box) continue
+      const { kind, data } = swirls[Math.floor(Math.random() * swirls.length)]
+      if (!kind) continue
+      this.particles.addParticle(kind,
+        box.x + box.width * (2 * Math.random() - 1) * 0.5, box.y + box.height * Math.random(), box.z + box.width * (2 * Math.random() - 1) * 0.5,
+        1, 1, 1, { data })
+    }
+  }
+
+  // The bits of what is being eaten, a tick's (Consumable.shouldEmitParticlesAndSounds, emitParticlesAndSounds): five
+  // every fourth tick once the first fifth or so of the eating is over, for what throws bits (the models file's
+  // consumables: [ticks, animation, bits])
+  eatingBits () {
+    const consumables = gameData()?.consumables
+    if (!consumables) return
+    for (const [id, mesh] of Object.entries(this.entities.entities)) {
+      const living = mesh.living
+      const record = this.entities.known?.[id]
+      if (!living?.using || !record) continue
+      const slot = record.equipment?.[living.using === 'off' ? 1 : 0]
+      const item = slot ? (typeof slot === 'string' ? slot : slot.name) : null
+      const [ticks, , bits] = consumables[item] ?? []
+      if (!bits) continue
+      const remaining = ticks - Math.floor(living.useTicks)
+      if (!(ticks - remaining > Math.floor(ticks * 0.21875) && remaining % 4 === 0) || living.bitsAt === living.useTicks) continue
+      living.bitsAt = living.useTicks
+      const box = this.entityBox(id)
+      if (box) this.particles.itemBits(item, box, 180 - (record.headYaw ?? record.yaw ?? 0) * 180 / Math.PI, -(record.pitch ?? 0) * 180 / Math.PI)
+    }
+  }
+
+  // The sparks a firework rocket leaves behind as it flies, every tick (FireworkRocketEntity.tick): falling back
+  // at half the speed it rises
+  rocketTrails () {
+    for (const [id, mesh] of Object.entries(this.entities.entities)) {
+      if (this.entities.known?.[id]?.name !== 'firework_rocket') continue
+      const p = mesh.position
+      const yd = mesh.rocketY === undefined ? 0 : p.y - mesh.rocketY
+      mesh.rocketY = p.y
+      this.particles.addParticle('firework', p.x, p.y, p.z, gaussian() * 0.05, -yd * 0.5, gaussian() * 0.05)
+    }
+  }
+
+  // Drops of rain splashing where it lands around the camera, a tick's (WeatherEffectRenderer.tickRainParticles):
+  // some 99 a tick in full rain within ten blocks (the game's Weather Radius), half at Decreased, none at Minimal,
+  // where the ground is within ten blocks up or down and rain (not snow) falls on it; smoke off lava
+  rainSplashes () {
+    const rain = this.environment?.rain ?? 0
+    if (!(rain > 0) || this.particleOption === 'minimal' || !this.lightSource?.precipitationAt) return
+    const radius = 10
+    const diameter = radius * 2 + 1
+    const count = Math.floor(0.225 * diameter * diameter * rain * rain) / (this.particleOption === 'decreased' ? 2 : 1)
+    const cx = Math.floor(this.camera.position.x)
+    const cy = Math.floor(this.camera.position.y)
+    const cz = Math.floor(this.camera.position.z)
+    const seaLevel = this.seaLevel ?? (this.fogSettings && this.fogSettings.flat ? -63 : 63)
+    for (let i = 0; i < count; i++) {
+      const x = cx + Math.floor(Math.random() * diameter) - radius
+      const z = cz + Math.floor(Math.random() * diameter) - radius
+      const column = this.lightSource.precipitationAt(x, z)
+      if (!column || column.top <= this.world.minY || Math.abs(column.top - cy) > 10) continue
+      if (precipitationKindAt(column.biome, x, column.top, z, seaLevel) !== 'rain') continue
+      const y = column.top - 1
+      const bx = Math.random()
+      const bz = Math.random()
+      // (on the top of what is there, or of what fills it)
+      let top = 0
+      for (const box of this.lightSource.shapesAt?.(x, y, z) ?? []) if (bx >= box[0] && bx <= box[3] && bz >= box[2] && bz <= box[5]) top = Math.max(top, box[4])
+      const fluid = this.lightSource.fluidAt?.(x, y, z)
+      if (fluid) top = Math.max(top, fluid.level)
+      this.particles.addParticle(fluid?.kind === 'lava' ? 'smoke' : 'rain', x + bx, y + top, z + bz, 0, 0, 0)
+    }
   }
 
   // The environment as it is now: the time's, the weather's and the biome's the camera is in, the sky as a bolt
@@ -234,6 +385,11 @@ class Viewer {
     this.entities.setVersion(assetsVersion)
     this.sky.setVersion(assetsVersion)
     this.precipitation.setVersion(assetsVersion)
+    this.assetsVersion = assetsVersion
+    if (this.particles) {
+      this.scene.remove(...Object.values(this.particles.meshes))
+      this.particles = null
+    }
     this.primitives.clear()
     return true
   }
@@ -292,7 +448,9 @@ class Viewer {
       precipitationAt: (x, z) => world.precipitationAt(x, z),
       inWater: (pos) => world.inWater(pos.x, pos.y, pos.z),
       fogTypeAt: (pos) => world.fogTypeAt(pos.x, pos.y, pos.z),
-      biomeAt: (pos) => world.biomeNameAt(pos.x, pos.y, pos.z)
+      biomeAt: (pos) => world.biomeNameAt(pos.x, pos.y, pos.z),
+      shapesAt: (x, y, z) => world.shapesAt(Math.floor(x), Math.floor(y), Math.floor(z)),
+      fluidAt: (x, y, z) => world.columnAt(Math.floor(x), Math.floor(z)) ? world.fluidAt(x, y, z) ?? false : null
     }
     this.localWorldHandlers = {
       loadChunk: ({ x, z, chunk }) => {
@@ -406,6 +564,10 @@ class Viewer {
 
     emitter.on('biomeSeed', ({ hashedSeed }) => this.setBiomeZoomSeed(hashedSeed))
     emitter.on('seaLevel', ({ seaLevel }) => { this.seaLevel = seaLevel })
+    emitter.on('particle', (particle) => this.particles?.serverParticles(particle))
+    emitter.on('blockBreak', ({ pos, stateId }) => this.particles?.destroyBlock(pos, stateId))
+    emitter.on('entityEvent', ({ id, name, event, item, yaw, pitch, explosions }) => this.particles?.entityEvent(event, name, () => this.entityBox(id), { item, yaw, pitch, explosions }))
+    emitter.on('tickingState', ({ rate = 20, frozen = false } = {}) => { this.ticking = { rate, frozen } })
 
     emitter.on('loadChunk', ({ x, z, chunk }) => {
       this.addColumn(x, z, chunk)
@@ -461,6 +623,7 @@ class Viewer {
     this.world.updateSight(this.camera.position)
     this.world.faceTheCamera(this.camera.position)
     this.entities.animate(this.camera)
+    this.animateParticles()
     this.world.blockEntities.animate((x, y, z) => this.nearestPlayer(x, y, z))
     // (the glint runs with the time the game has run, times its speed, 0.5 by default; a still picture holds it)
     animateGlint(this.entities.stillItems ? 0 : performance.now() * 0.5 * 8)

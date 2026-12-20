@@ -307,6 +307,9 @@ class BlockEntities {
     // (a campfire itself is a block the mesher draws: here only what cooks on it, an empty group for nothing)
     if (/campfire$/.test(blockName)) {
       const items = campfireItems(this.blockData.get(posKey), states.facing, this.version) ?? new THREE.Group()
+      // (which of its four slots hold something: they smoke as they cook)
+      const held = plain(this.blockData.get(posKey))?.Items
+      items.cooking = [0, 1, 2, 3].map((slot) => Array.isArray(held) && held.some((item) => item?.Slot === slot && item.id))
       items.lightAt = { x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 }
       items.position.set(pos.x, pos.y, pos.z)
       items.blockName = blockName

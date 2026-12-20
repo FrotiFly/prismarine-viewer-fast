@@ -222,3 +222,12 @@ describe('what WorldView tells of entities and blocks', () => {
     expect(shownItem({ name: 'iron_sword', nbt: { value: { Enchantments: { value: { value: [{ id: { value: 'minecraft:sharpness' } }] } } } } }, registry)).toEqual({ name: 'iron_sword', glint: true })
   })
 })
+
+describe('the swirls of the effects an entity is under (LivingEntity.tickEffects)', () => {
+  test('are carried with its look, each particle by kind and what it carries, and whether they are faint', () => {
+    const registry = { entitiesByName: { zombie: { metadataKeys: ['shared_flags', 'effect_particles', 'effect_ambience'] } }, particles: { 21: { name: 'entity_effect' } } }
+    const { meta } = entityLook(registry, { name: 'zombie', metadata: [0, [{ type: 'entity_effect', data: -16711681 }, { type: 21, data: 255 }], true] })
+    expect(meta.effect_particles).toEqual([{ kind: 'entity_effect', data: -16711681 }, { kind: 'entity_effect', data: 255 }])
+    expect(meta.effect_ambience).toBe(true)
+  })
+})

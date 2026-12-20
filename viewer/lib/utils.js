@@ -132,12 +132,13 @@ function loadPixels (texture, cb) {
   if (pixelCache[texture]) {
     cb(pixelCache[texture])
   } else {
+    // (null for a picture there is not)
     loadPicture(path.resolve(__dirname, '../../public/' + texture)).then(image => {
       const canvas = createCanvas(image.width, image.height)
       canvas.getContext('2d').drawImage(image, 0, 0)
       pixelCache[texture] = canvas.getContext('2d').getImageData(0, 0, image.width, image.height)
       cb(pixelCache[texture])
-    })
+    }, () => cb(null))
   }
 }
 

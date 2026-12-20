@@ -12,9 +12,33 @@ if (!global.self) {
 
 const { Vec3 } = require('vec3')
 const { World } = require('./world')
-const { getSectionGeometry } = require('./models')
+const { getSectionGeometry, particleOf } = require('./models')
 const { lazyJson } = require('./lazyJson')
 const { answer } = require('./askedWorld')
+const { animateAround } = require('./ambient')
+
+// What ambient.js needs of a block, by state: { name, props, full (a whole-block collision box), air }
+const blocksAround = new Map()
+function ambientBlockAt (x, y, z) {
+  const state = world.stateAt(x, y, z)
+  if (state === undefined) return null
+  let found = blocksAround.get(state)
+  if (!found) {
+    const block = world.blockCache[state] ?? world.columnAt(x, z)?.getBlock(new Vec3(x & 15, y, z & 15))
+    if (!block) return null
+    const box = block.shapes?.length === 1 ? block.shapes[0] : null
+    found = {
+      name: block.name,
+      props: block.getProperties?.() ?? {},
+      full: !!box && box[0] === 0 && box[1] === 0 && box[2] === 0 && box[3] === 1 && box[4] === 1 && box[5] === 1,
+      air: block.name === 'air' || block.name === 'cave_air' || block.name === 'void_air',
+      shapes: block.shapes ?? [],
+      fluid: block.name === 'water' || block.name === 'lava' || block.name === 'bubble_column' || block.getProperties?.().waterlogged === true
+    }
+    blocksAround.set(state, found)
+  }
+  return found
+}
 
 let blocksStates = null
 let world = null
@@ -109,6 +133,7 @@ function run () {
 self.onmessage = ({ data }) => {
   if (data.type === 'version') {
     world = new World(data.version)
+    blocksAround.clear()
     world.smoothLighting = smoothLighting
     world.biomeColors = biomeColors
     world.setBiomeZoomSeed(biomeSeed)
@@ -143,9 +168,19 @@ self.onmessage = ({ data }) => {
     schedule()
   } else if (data.type === 'dirty') {
     setDirty(data.sections)
+  } else if (data.type === 'ambient') {
+    // the particles blocks give off around the player (ambient.js), for the viewer's particles
+    if (world) {
+      // (leaves fall in their own colour there: models.js particleOf)
+      const tintAt = (x, y, z) => particleOf(world, blocksStates, world.stateAt(x, y, z), x, y, z)?.tint ?? null
+      // (the biomes' own particles, where any has some)
+      const withParticles = world.biomeColors && Object.values(world.biomeColors).some((biome) => biome.particles)
+      const biomeParticlesAt = withParticles ? (x, y, z) => world.biomeColors[world.biomeNameAt(x, y, z)]?.particles : undefined
+      postMessage({ type: 'ambient', spawns: animateAround(ambientBlockAt, [data.x, data.y, data.z], data.ticks, tintAt, biomeParticlesAt) })
+    }
   } else if (data.type === 'question') {
     // from a viewer with no world of its own (askedWorld.js)
-    if (world) postMessage({ type: 'answer', ...answer(world, data.question) })
+    if (world) postMessage({ type: 'answer', ...answer(world, data.question, (stateId, x, y, z) => particleOf(world, blocksStates, stateId, x, y, z)) })
   } else if (data.type === 'near') {
     near = data
   } else if (data.type === 'chunk') {

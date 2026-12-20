@@ -19,6 +19,8 @@ class AskedWorld {
     this.lights = new Map() // 'x,y,z' -> { at, answer, used, asked }
     this.columns = new Map() // 'x,z' -> the same
     this.waters = new Map() // 'x,y,z' -> the same
+    this.shapes = new Map() // 'x,y,z' -> the same
+    this.bits = new Map() // 'state,x,y,z' -> the same
     this.wasInWater = false
     this.refreshed = -Infinity
   }
@@ -41,6 +43,21 @@ class AskedWorld {
     return this.look(this.columns, [x, z])
   }
 
+  // A block's collision boxes, as World.shapesAt has them; null while not known
+  shapesAt (x, y, z) {
+    return this.look(this.shapes, [Math.floor(x), Math.floor(y), Math.floor(z)])
+  }
+
+  // What a block state's bits look like at a place (models.js particleOf); null while not known
+  particleOf (stateId, x, y, z) {
+    return this.look(this.bits, [stateId, Math.floor(x), Math.floor(y), Math.floor(z)])
+  }
+
+  // What fills a block, as World.fluidAt has it (false for nothing); null while not known
+  fluidAt (x, y, z) {
+    return this.look(this.waters, [Math.floor(x), Math.floor(y), Math.floor(z)])
+  }
+
   // As World.inWater. Where it is not known yet, as it was: the camera has moved on by a block, most often
   inWater (at) {
     return this.fogTypeAt(at) === 'water'
@@ -57,8 +74,8 @@ class AskedWorld {
   update (now = performance.now()) {
     const again = now - this.refreshed > AGAIN_MS
     if (again) this.refreshed = now
-    const question = { epoch: this.epoch, lights: [], columns: [], waters: [] }
-    for (const name of ['lights', 'columns', 'waters']) {
+    const question = { epoch: this.epoch, lights: [], columns: [], waters: [], shapes: [], bits: [] }
+    for (const name of ['lights', 'columns', 'waters', 'shapes', 'bits']) {
       for (const [key, entry] of this[name]) {
         if (again && !entry.used) this[name].delete(key)
         else if (again || !entry.asked) question[name].push(...entry.at)
@@ -66,12 +83,14 @@ class AskedWorld {
         if (again) entry.used = false
       }
     }
-    if (question.lights.length + question.columns.length + question.waters.length > 0) this.ask(question)
+    if (question.lights.length + question.columns.length + question.waters.length + question.shapes.length + question.bits.length > 0) this.ask(question)
   }
 
   // The answer to a question: an array of what was found for each place, in its order
-  hear ({ epoch, question, lights, columns, waters }) {
+  hear ({ epoch, question, lights, columns, waters, shapes = [], bits = [] }) {
     if (epoch !== this.epoch) return
+    bits.forEach((answer, i) => this.learn(this.bits, question.bits.slice(i * 4, i * 4 + 4), answer))
+    shapes.forEach((answer, i) => this.learn(this.shapes, question.shapes.slice(i * 3, i * 3 + 3), answer))
     lights.forEach((answer, i) => this.learn(this.lights, question.lights.slice(i * 3, i * 3 + 3), answer))
     columns.forEach((answer, i) => this.learn(this.columns, question.columns.slice(i * 2, i * 2 + 2), answer))
     waters.forEach((answer, i) => this.learn(this.waters, question.waters.slice(i * 3, i * 3 + 3), answer))
@@ -83,10 +102,12 @@ class AskedWorld {
   }
 }
 
-/** The answer to a question, from a World (world.js). */
-function answer (world, question) {
-  const { epoch, lights, columns, waters } = question
-  const found = { epoch, question, lights: [], columns: [], waters: [] }
+/** The answer to a question, from a World (world.js) and, for what blocks' bits look like, `bitsOf(stateId, x, y, z)`. */
+function answer (world, question, bitsOf = () => null) {
+  const { epoch, lights, columns, waters, shapes = [], bits = [] } = question
+  const found = { epoch, question, lights: [], columns: [], waters: [], shapes: [], bits: [] }
+  for (let i = 0; i < bits.length; i += 4) found.bits.push(bitsOf(bits[i], bits[i + 1], bits[i + 2], bits[i + 3]))
+  for (let i = 0; i < shapes.length; i += 3) found.shapes.push(world.shapesAt(shapes[i], shapes[i + 1], shapes[i + 2]))
   for (let i = 0; i < lights.length; i += 3) found.lights.push(world.lightAt(lights[i], lights[i + 1], lights[i + 2]))
   for (let i = 0; i < columns.length; i += 2) found.columns.push(world.precipitationAt(columns[i], columns[i + 1]))
   // (false for nothing there: null is what is not known yet)

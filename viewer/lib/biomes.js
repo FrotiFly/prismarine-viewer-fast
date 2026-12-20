@@ -109,6 +109,11 @@ function biomeColors (biome, maps = {}) {
   if (sky) colors.skyColor = sky
   if (fog) colors.fogColor = fog
   if (waterFog) colors.waterFogColor = waterFog
+  // (and the particles it fills the air with: [[kind, chance per block picked]], visual/ambient_particles)
+  const particles = attributes['minecraft:visual/ambient_particles']
+  if (Array.isArray(particles) && particles.length > 0) {
+    colors.particles = particles.map(({ particle, probability }) => [String(particle?.type ?? '').replace(/^minecraft:/, ''), probability ?? 0]).filter(([kind]) => kind)
+  }
   const fogEnd = attributes['minecraft:visual/water_fog_end_distance']
   if (fogEnd && typeof fogEnd === 'object' && fogEnd.modifier === 'multiply') colors.waterFogEndScale = fogEnd.argument
   return colors

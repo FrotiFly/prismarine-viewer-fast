@@ -15,13 +15,14 @@ function loadTexture (texture, cb) {
 const pixelCache = {}
 function loadPixels (texture, cb) {
   if (!pixelCache[texture]) {
+    // (null for a picture there is not)
     pixelCache[texture] = new Promise(resolve => new THREE.TextureLoader().load(texture, ({ image }) => {
       const canvas = document.createElement('canvas')
       canvas.width = image.width
       canvas.height = image.height
       canvas.getContext('2d').drawImage(image, 0, 0)
       resolve(canvas.getContext('2d').getImageData(0, 0, image.width, image.height))
-    }))
+    }, undefined, () => resolve(null)))
   }
   pixelCache[texture].then(cb)
 }
